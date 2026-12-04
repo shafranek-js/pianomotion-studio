@@ -20,6 +20,7 @@ import {
 } from "@handthesia/contracts";
 import { z } from "zod";
 import {
+  MAX_SOURCE_MUSICXML_CHARS,
   openProjectDb,
   SESSION_STORE,
   wrapQuotaError,
@@ -56,6 +57,8 @@ export interface SessionSnapshot {
   viewMode?: StudioView | "split";
   sceneView?: { dimension: "2d" | "3d"; cameraPreset: "concert" | "overhead" | "pov" | "side_arch" };
   practiceState?: PracticeState;
+  /** Original MusicXML text when the session was imported from MusicXML/MXL. */
+  sourceMusicXml?: string;
   recoveryCorruptReason?: string;
 }
 
@@ -87,6 +90,10 @@ const SessionSnapshotBaseSchema = z.object({
     cameraPreset: z.enum(["concert", "overhead", "pov", "side_arch"]),
   }).optional(),
   practiceState: PracticeStateSchema.optional(),
+  sourceMusicXml: z
+    .string()
+    .max(MAX_SOURCE_MUSICXML_CHARS, "Session sourceMusicXml exceeds the 10 MiB limit.")
+    .optional(),
 }).passthrough();
 
 /**
@@ -218,6 +225,9 @@ async function writeSessionSnapshot(snapshot: SessionSnapshot): Promise<void> {
       keyStyle: validated.keyStyle ?? "realistic",
       viewMode: validated.viewMode ?? "performance",
     };
+    if (typeof record.sourceMusicXml !== "string" || record.sourceMusicXml.length === 0) {
+      delete record.sourceMusicXml;
+    }
 
     let request: IDBRequest;
     try {
@@ -263,6 +273,14 @@ export async function loadSessionSnapshot(): Promise<SessionSnapshot | null> {
       }
       const snapshot = { ...raw };
       Reflect.deleteProperty(snapshot, "id");
+      if (
+        "sourceMusicXml" in snapshot &&
+        (typeof snapshot.sourceMusicXml !== "string" ||
+          snapshot.sourceMusicXml.length === 0 ||
+          snapshot.sourceMusicXml.length > MAX_SOURCE_MUSICXML_CHARS)
+      ) {
+        Reflect.deleteProperty(snapshot, "sourceMusicXml");
+      }
       resolve(snapshot);
     };
 

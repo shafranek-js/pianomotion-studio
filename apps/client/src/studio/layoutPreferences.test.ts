@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_STUDIO_LAYOUT_PREFERENCES,
   loadStudioLayoutPreferences,
+  patchStudioLayoutPreferences,
   sanitizeStudioLayoutPreferences,
   saveStudioLayoutPreferences,
   STUDIO_LAYOUT_DB_KEY,
@@ -39,6 +40,113 @@ describe("studio layout preferences", () => {
       splitRatio: 0.75,
       inspectorTab: "audio",
       focusMode: true,
+      staffLayout: "split",
+      staffTheme: "paper",
+      staffSplitRatio: 0.6,
+      staffZoom: "auto",
+      staffFingeringMode: "key",
+      staffShowFallingNotesInSplit: false,
+    });
+  });
+
+  it("sanitizes valid staff notation layout preferences", () => {
+    expect(sanitizeStudioLayoutPreferences({
+      staffLayout: "sheet",
+      staffTheme: "dark",
+      staffSplitRatio: 0.546,
+      staffZoom: 1.25,
+      staffFingeringMode: "all",
+      staffShowFallingNotesInSplit: true,
+    })).toMatchObject({
+      staffLayout: "sheet",
+      staffTheme: "dark",
+      staffSplitRatio: 0.55,
+      staffZoom: 1.25,
+      staffFingeringMode: "all",
+      staffShowFallingNotesInSplit: true,
+    });
+
+    expect(sanitizeStudioLayoutPreferences({
+      staffLayout: "ribbon",
+      staffTheme: "paper",
+      staffZoom: "auto",
+      staffFingeringMode: "off",
+      staffShowFallingNotesInSplit: false,
+    })).toMatchObject({
+      staffLayout: "ribbon",
+      staffTheme: "paper",
+      staffZoom: "auto",
+      staffFingeringMode: "off",
+      staffShowFallingNotesInSplit: false,
+    });
+  });
+
+  it("clamps staffSplitRatio and staffZoom bounds and falls back on malformed staff fields", () => {
+    expect(sanitizeStudioLayoutPreferences({
+      staffSplitRatio: 0.1,
+      staffZoom: 0.2,
+    })).toMatchObject({
+      staffSplitRatio: 0.35,
+      staffZoom: 0.5,
+    });
+
+    expect(sanitizeStudioLayoutPreferences({
+      staffSplitRatio: 0.95,
+      staffZoom: 2.75,
+    })).toMatchObject({
+      staffSplitRatio: 0.8,
+      staffZoom: 1.8,
+    });
+
+    expect(sanitizeStudioLayoutPreferences({
+      staffLayout: "compact",
+      staffTheme: "sepia",
+      staffSplitRatio: Number.NaN,
+      staffZoom: "wide",
+      staffFingeringMode: "smart",
+      staffShowFallingNotesInSplit: "yes",
+    })).toMatchObject({
+      staffLayout: "split",
+      staffTheme: "paper",
+      staffSplitRatio: 0.6,
+      staffZoom: "auto",
+      staffFingeringMode: "key",
+      staffShowFallingNotesInSplit: false,
+    });
+
+    expect(sanitizeStudioLayoutPreferences({
+      staffSplitRatio: Number.POSITIVE_INFINITY,
+      staffZoom: Number.NaN,
+    })).toMatchObject({
+      staffSplitRatio: 0.6,
+      staffZoom: "auto",
+    });
+  });
+
+  it("populates clean staff defaults when loading legacy layout records without staff fields", async () => {
+    getDbSetting.mockResolvedValue({
+      activePanel: "projects",
+      pinnedSide: "left",
+      leftWidth: 340,
+      rightWidth: 360,
+      splitRatio: 0.5,
+      inspectorTab: "pianist",
+      focusMode: false,
+    });
+    await expect(loadStudioLayoutPreferences()).resolves.toEqual({
+      activePanel: "projects",
+      pinnedSide: "left",
+      leftWidth: 340,
+      rightWidth: 360,
+      splitRatio: 0.5,
+      inspectorTab: "pianist",
+      focusMode: false,
+      staffLayout: "split",
+      staffTheme: "paper",
+      staffSplitRatio: 0.6,
+      staffZoom: "auto",
+      staffFingeringMode: "key",
+      staffShowFallingNotesInSplit: false,
     });
   });
 
@@ -95,5 +203,101 @@ describe("studio layout preferences", () => {
       leftWidth: 390,
       focusMode: true,
     }));
+  });
+
+  it("patches staff preferences without clobbering shell fields and vice versa", async () => {
+    let persisted: unknown = {
+      activePanel: "projects",
+      pinnedSide: "left",
+      leftWidth: 355,
+      rightWidth: 380,
+      inspectorTab: "audio",
+      focusMode: false,
+      staffLayout: "split",
+      staffTheme: "paper",
+      staffSplitRatio: 0.6,
+    };
+    getDbSetting.mockImplementation(async () => persisted);
+    saveDbSetting.mockImplementation(async (_key: string, value: unknown) => {
+      persisted = value;
+    });
+
+    const afterStaffPatch = await patchStudioLayoutPreferences({
+      staffLayout: "sheet",
+      staffSplitRatio: 0.72,
+      staffTheme: "dark",
+    });
+
+    expect(afterStaffPatch).toMatchObject({
+      activePanel: "projects",
+      pinnedSide: "left",
+      leftWidth: 355,
+      rightWidth: 380,
+      inspectorTab: "audio",
+      staffLayout: "sheet",
+      staffSplitRatio: 0.72,
+      staffTheme: "dark",
+    });
+
+    const afterShellPatch = await patchStudioLayoutPreferences({
+      activePanel: "inspector",
+      pinnedSide: "right",
+      leftWidth: 310,
+    });
+
+    expect(afterShellPatch).toMatchObject({
+      activePanel: "inspector",
+      pinnedSide: "right",
+      leftWidth: 310,
+      rightWidth: 380,
+      inspectorTab: "audio",
+      staffLayout: "sheet",
+      staffSplitRatio: 0.72,
+      staffTheme: "dark",
+    });
+    expect(persisted).toEqual(afterShellPatch);
+  });
+
+  it("serializes concurrent patches from shell and staff owners without losing updates", async () => {
+    let persisted: unknown = null;
+    let releaseFirstSave!: () => void;
+    let saveCount = 0;
+
+    getDbSetting.mockImplementation(async () => persisted);
+    saveDbSetting.mockImplementation(async (_key: string, value: unknown) => {
+      saveCount += 1;
+      if (saveCount === 1) {
+        await new Promise<void>((resolve) => { releaseFirstSave = resolve; });
+      }
+      persisted = value;
+    });
+
+    const staffWrite = patchStudioLayoutPreferences({
+      staffLayout: "ribbon",
+      staffSplitRatio: 0.45,
+      staffFingeringMode: "all",
+    });
+    const shellWrite = patchStudioLayoutPreferences({
+      activePanel: "practice",
+      leftWidth: 375,
+    });
+
+    await vi.waitFor(() => expect(saveDbSetting).toHaveBeenCalledTimes(1));
+    releaseFirstSave();
+
+    const [firstResult, secondResult] = await Promise.all([staffWrite, shellWrite]);
+    expect(firstResult).toMatchObject({
+      staffLayout: "ribbon",
+      staffSplitRatio: 0.45,
+      staffFingeringMode: "all",
+    });
+    expect(secondResult).toMatchObject({
+      activePanel: "practice",
+      leftWidth: 375,
+      staffLayout: "ribbon",
+      staffSplitRatio: 0.45,
+      staffFingeringMode: "all",
+    });
+    expect(persisted).toEqual(secondResult);
   });
 });

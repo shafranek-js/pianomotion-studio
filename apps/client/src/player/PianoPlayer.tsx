@@ -91,8 +91,23 @@ import { ProjectsPanel } from "../studio/ProjectsPanel";
 import { StudioInspector } from "../studio/StudioInspector";
 import type { RiggedPoseEditorPanelProps } from "../studio/RiggedPoseEditorPanel";
 import { StudioReleaseDetails, StudioShell } from "../studio/StudioShell";
+import {
+  DEFAULT_STUDIO_LAYOUT_PREFERENCES,
+  loadStudioLayoutPreferences,
+  patchStudioLayoutPreferences,
+} from "../studio/layoutPreferences";
 import { StudioTransport } from "../studio/StudioTransport";
-import { type InspectorTab, type StudioStatus, type StudioView, normalizeStudioView } from "../studio/types";
+import {
+  type InspectorTab,
+  type StaffFingeringMode,
+  type StaffLayoutMode,
+  type StaffThemeMode,
+  type StaffZoomSetting,
+  type StudioLayoutPreferences,
+  type StudioStatus,
+  type StudioView,
+  normalizeStudioView,
+} from "../studio/types";
 import { StudioWorkspace } from "../studio/StudioWorkspace";
 import { useI18n } from "../i18n";
 import { runWorkerJob } from "./workerJob";
@@ -112,7 +127,8 @@ import { playbackBlocker, type PlaybackBlocker } from "./playbackReadiness";
 import { analyzePieceHarmony } from "../harmony/harmonyAnalyzer";
 import { ChordRibbon } from "../harmony/ChordRibbon";
 import { buildStaffNotation, type StaffQuantizationMode } from "../notation/staffNotationBuilder";
-import { StaffRibbon } from "../notation/StaffRibbon";
+import type { SparseFingeringNote } from "../notation/sparseFingering";
+import { StaffRibbon, type StaffWrongNoteEvent } from "../notation/StaffRibbon";
 import { playMetronomeClick } from "../audio/metronomeAudio";
 import { canUsePlaybackInput, isPlaybackToggleKey, PLAYBACK_CONTROL_SELECTOR, PLAYBACK_DIALOG_SELECTOR, shouldStartFromMidi } from "./playbackInput";
 
@@ -121,6 +137,7 @@ export interface PianoPlayerProps {
   projectName: string;
   rawMidiBytes: ArrayBuffer | null;
   sourceContext: ProjectSourceContext;
+  sourceMusicXml?: string;
   engineVersion: string;
   initialSession?: SessionSnapshot | null;
   initialViewMode?: StudioView;
@@ -183,6 +200,16 @@ interface RiggedPoseEditDraft {
   sourceHashes: Readonly<{ left: string | null; right: string | null }>;
   editorProvenance: RiggedHandPoseEditorProvenance;
 }
+
+type StaffPreferenceFields = Pick<
+  StudioLayoutPreferences,
+  | "staffLayout"
+  | "staffTheme"
+  | "staffSplitRatio"
+  | "staffZoom"
+  | "staffFingeringMode"
+  | "staffShowFallingNotesInSplit"
+>;
 
 declare global {
   interface Window {
@@ -314,6 +341,7 @@ export function PianoPlayer({
   projectName,
   rawMidiBytes,
   sourceContext: initialSourceContext,
+  sourceMusicXml,
   engineVersion,
   initialSession,
   initialViewMode,
@@ -374,6 +402,10 @@ export function PianoPlayer({
   const [practiceState, setPracticeState] = useState<PracticeState>(initialPractice.practiceState);
   const practiceStateRef = useRef(practiceState);
   const lastPracticeAutosaveRef = useRef(practiceState);
+  const normalizedSourceMusicXml = useMemo(() => {
+    const raw = sourceMusicXml ?? initialSession?.sourceMusicXml;
+    return typeof raw === "string" && raw.length > 0 ? raw : undefined;
+  }, [sourceMusicXml, initialSession?.sourceMusicXml]);
   const latestStateRef = useRef({
     analysis: result,
     draftPlan: initialSession?.draftFingeringPlan ?? result.fingeringPlan!,
@@ -383,6 +415,7 @@ export function PianoPlayer({
     rawMidiBytes,
     keyStyle: initialSession?.keyStyle ?? initialSourceContext.keyStyle,
     sourceContext: initialSourceContext,
+    sourceMusicXml: normalizedSourceMusicXml,
     viewMode: normalizeStudioView(initialViewMode ?? initialSession?.viewMode),
     sceneView: {
       dimension: initialSession?.sceneView?.dimension ?? "3d",
@@ -522,6 +555,111 @@ export function PianoPlayer({
   const camera3DPresetRef = useRef<Camera3DPreset>(camera3DPreset);
   useEffect(() => { camera3DPresetRef.current = camera3DPreset; }, [camera3DPreset]);
 
+  const [chordsEnabled, setChordsEnabled] = useState(false);
+  const [staffEnabled, setStaffEnabled] = useState(false);
+  const [staffQuantization, setStaffQuantization] = useState<StaffQuantizationMode>("auto");
+  const [staffShowNoteNames, setStaffShowNoteNames] = useState(false);
+  const [staffLayout, setStaffLayout] = useState<StaffLayoutMode>(
+    DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffLayout,
+  );
+  const [staffTheme, setStaffTheme] = useState<StaffThemeMode>(
+    DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffTheme,
+  );
+  const [staffSplitRatio, setStaffSplitRatio] = useState<number>(
+    DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffSplitRatio,
+  );
+  const [staffZoom, setStaffZoom] = useState<StaffZoomSetting>(
+    DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffZoom,
+  );
+  const [staffFingeringMode, setStaffFingeringMode] = useState<StaffFingeringMode>(
+    DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffFingeringMode,
+  );
+  const [staffShowFallingNotesInSplit, setStaffShowFallingNotesInSplit] = useState<boolean>(
+    DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffShowFallingNotesInSplit,
+  );
+  const touchedStaffPrefsRef = useRef<Set<keyof StaffPreferenceFields>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadStudioLayoutPreferences()
+      .then((loaded) => {
+        if (cancelled) return;
+        const touched = touchedStaffPrefsRef.current;
+        if (!touched.has("staffLayout")) setStaffLayout(loaded.staffLayout);
+        if (!touched.has("staffTheme")) setStaffTheme(loaded.staffTheme);
+        if (!touched.has("staffSplitRatio")) setStaffSplitRatio(loaded.staffSplitRatio);
+        if (!touched.has("staffZoom")) setStaffZoom(loaded.staffZoom);
+        if (!touched.has("staffFingeringMode")) setStaffFingeringMode(loaded.staffFingeringMode);
+        if (!touched.has("staffShowFallingNotesInSplit")) {
+          setStaffShowFallingNotesInSplit(loaded.staffShowFallingNotesInSplit);
+        }
+      })
+      .catch(() => {
+        // Keep defaults if persisted layout preferences cannot be read.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const updateStaffPreference = useCallback((patch: Partial<StaffPreferenceFields>) => {
+    if (patch.staffLayout !== undefined) {
+      touchedStaffPrefsRef.current.add("staffLayout");
+      setStaffLayout(patch.staffLayout);
+    }
+    if (patch.staffTheme !== undefined) {
+      touchedStaffPrefsRef.current.add("staffTheme");
+      setStaffTheme(patch.staffTheme);
+    }
+    if (patch.staffSplitRatio !== undefined) {
+      touchedStaffPrefsRef.current.add("staffSplitRatio");
+      setStaffSplitRatio(patch.staffSplitRatio);
+    }
+    if (patch.staffZoom !== undefined) {
+      touchedStaffPrefsRef.current.add("staffZoom");
+      setStaffZoom(patch.staffZoom);
+    }
+    if (patch.staffFingeringMode !== undefined) {
+      touchedStaffPrefsRef.current.add("staffFingeringMode");
+      setStaffFingeringMode(patch.staffFingeringMode);
+    }
+    if (patch.staffShowFallingNotesInSplit !== undefined) {
+      touchedStaffPrefsRef.current.add("staffShowFallingNotesInSplit");
+      setStaffShowFallingNotesInSplit(patch.staffShowFallingNotesInSplit);
+    }
+    void patchStudioLayoutPreferences(patch).catch(() => {
+      // Non-fatal persistence failure; keep local UI state responsive.
+    });
+  }, []);
+
+  const effectiveShowFallingNotes = !(
+    staffEnabled &&
+    viewMode !== "editor" &&
+    staffLayout === "split" &&
+    !staffShowFallingNotesInSplit
+  );
+  const effectiveShowFallingNotesRef = useRef(effectiveShowFallingNotes);
+  useLayoutEffect(() => {
+    effectiveShowFallingNotesRef.current = effectiveShowFallingNotes;
+  }, [effectiveShowFallingNotes]);
+
+  const [staffWrongNote, setStaffWrongNote] = useState<StaffWrongNoteEvent | null>(null);
+  const wrongNoteSeqRef = useRef(0);
+  const wrongNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearStaffWrongNote = useCallback(() => {
+    if (wrongNoteTimerRef.current !== null) {
+      clearTimeout(wrongNoteTimerRef.current);
+      wrongNoteTimerRef.current = null;
+    }
+    setStaffWrongNote(null);
+  }, []);
+  useEffect(() => () => {
+    if (wrongNoteTimerRef.current !== null) {
+      clearTimeout(wrongNoteTimerRef.current);
+      wrongNoteTimerRef.current = null;
+    }
+  }, []);
+
   const baseDocument = useMemo(
     () => initialSession?.result?.document ?? initialSession?.document ?? result.document ?? null,
     [initialSession, result],
@@ -598,11 +736,12 @@ export function PianoPlayer({
       rawMidiBytes,
       keyStyle,
       sourceContext,
+      sourceMusicXml: normalizedSourceMusicXml,
       viewMode,
       sceneView: { dimension: is3DView ? "3d" : "2d", cameraPreset: camera3DPreset },
       practiceState,
     };
-  }, [analysis, draftPlan, activeProfile, document, projectName, rawMidiBytes, keyStyle, sourceContext, viewMode, is3DView, camera3DPreset, practiceState]);
+  }, [analysis, draftPlan, activeProfile, document, projectName, rawMidiBytes, keyStyle, sourceContext, normalizedSourceMusicXml, viewMode, is3DView, camera3DPreset, practiceState]);
 
   const markModified = useCallback((message = "Unsaved project changes.") => {
     editVersionRef.current += 1;
@@ -743,21 +882,24 @@ export function PianoPlayer({
   const persistPracticeRecovery = useCallback(async (nextPracticeState: PracticeState) => {
     const current = latestStateRef.current;
     if (!current.document || !current.rawMidiBytes) return;
-    autosaveService.schedule(buildRecoverySnapshot({
-      projectName: current.projectName,
-      updatedAt: Date.now(),
-      document: current.document,
-      draftFingeringPlan: current.draftPlan,
-      result: current.analysis,
-      rawMidiBytes: current.rawMidiBytes,
-      profile: current.profile,
-      plansState: needsReplanRef.current ? "recompute-required" : "valid",
-      keyStyle: current.keyStyle,
-      sourceContext: current.sourceContext,
-      viewMode: current.viewMode,
-      sceneView: current.sceneView,
-      practiceState: nextPracticeState,
-    }));
+    autosaveService.schedule({
+      ...buildRecoverySnapshot({
+        projectName: current.projectName,
+        updatedAt: Date.now(),
+        document: current.document,
+        draftFingeringPlan: current.draftPlan,
+        result: current.analysis,
+        rawMidiBytes: current.rawMidiBytes,
+        profile: current.profile,
+        plansState: needsReplanRef.current ? "recompute-required" : "valid",
+        keyStyle: current.keyStyle,
+        sourceContext: current.sourceContext,
+        viewMode: current.viewMode,
+        sceneView: current.sceneView,
+        practiceState: nextPracticeState,
+      }),
+      ...(current.sourceMusicXml ? { sourceMusicXml: current.sourceMusicXml } : {}),
+    });
     await autosaveService.flush({ throwOnError: true });
   }, [autosaveService]);
 
@@ -800,6 +942,7 @@ export function PianoPlayer({
     sceneRef.current?.setDisplaySettings({
       showFingerLabels: next.showFingerLabels,
       showNoteNames: next.showNoteNames,
+      showFallingNotes: effectiveShowFallingNotesRef.current,
       skinStyle: next.skinStyle,
       showHandShadow: next.showHandShadow,
       renderCapFps: next.renderCapFps,
@@ -1004,6 +1147,7 @@ export function PianoPlayer({
         displaySettings: {
           showFingerLabels: settings.showFingerLabels,
           showNoteNames: settings.showNoteNames,
+          showFallingNotes: effectiveShowFallingNotesRef.current,
           skinStyle: settings.skinStyle,
           showHandShadow: settings.showHandShadow,
           renderCapFps: settings.renderCapFps,
@@ -1035,6 +1179,7 @@ export function PianoPlayer({
         scene.setDisplaySettings({
           showFingerLabels: settings.showFingerLabels,
           showNoteNames: settings.showNoteNames,
+          showFallingNotes: effectiveShowFallingNotesRef.current,
           skinStyle: settings.skinStyle,
           showHandShadow: settings.showHandShadow,
           renderCapFps: settings.renderCapFps,
@@ -1208,6 +1353,7 @@ export function PianoPlayer({
     sceneRef.current?.setDisplaySettings({
       showFingerLabels: settings.showFingerLabels,
       showNoteNames: settings.showNoteNames,
+      showFallingNotes: effectiveShowFallingNotesRef.current,
       skinStyle: settings.skinStyle,
       showHandShadow: settings.showHandShadow,
       renderCapFps: settings.renderCapFps,
@@ -1222,6 +1368,17 @@ export function PianoPlayer({
     sceneRef.current?.setLeadInDurationSeconds(Math.abs(settings.leadInSeconds));
     refreshPoseEditTimepoints();
   }, [settings, poseEditActive, saveCurrentPoseEditDraft, refreshPoseEditTimepoints]);
+
+  useEffect(() => {
+    sceneRef.current?.setDisplaySettings({ showFallingNotes: effectiveShowFallingNotes });
+  }, [effectiveShowFallingNotes, sceneRevision]);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      sceneRef.current?.resize();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [staffEnabled, staffLayout, staffSplitRatio]);
 
   useEffect(() => {
     if (settings.soundOutput !== "webmidi") return;
@@ -1538,22 +1695,25 @@ export function PianoPlayer({
 
   useEffect(() => {
     if (!rawMidiBytes || !document) return;
-    autosaveService.schedule(buildRecoverySnapshot({
-      projectName,
-      updatedAt: Date.now(),
-      document,
-      draftFingeringPlan: draftPlan,
-      result: analysis,
-      rawMidiBytes,
-      profile: activeProfile,
-      plansState: needsReplan ? "recompute-required" : "valid",
-      keyStyle,
-      sourceContext,
-      viewMode,
-      sceneView: currentSceneView,
-      practiceState,
-    }));
-  }, [analysis, document, draftPlan, rawMidiBytes, activeProfile, keyStyle, sourceContext, viewMode, currentSceneView, is3DView, camera3DPreset, needsReplan, autosaveService, projectName, practiceState]);
+    autosaveService.schedule({
+      ...buildRecoverySnapshot({
+        projectName,
+        updatedAt: Date.now(),
+        document,
+        draftFingeringPlan: draftPlan,
+        result: analysis,
+        rawMidiBytes,
+        profile: activeProfile,
+        plansState: needsReplan ? "recompute-required" : "valid",
+        keyStyle,
+        sourceContext,
+        viewMode,
+        sceneView: currentSceneView,
+        practiceState,
+      }),
+      ...(normalizedSourceMusicXml ? { sourceMusicXml: normalizedSourceMusicXml } : {}),
+    });
+  }, [analysis, document, draftPlan, rawMidiBytes, activeProfile, keyStyle, sourceContext, normalizedSourceMusicXml, viewMode, currentSceneView, is3DView, camera3DPreset, needsReplan, autosaveService, projectName, practiceState]);
 
   useEffect(() => {
     if (lastPracticeAutosaveRef.current === practiceState) return;
@@ -1587,6 +1747,8 @@ export function PianoPlayer({
       return targetMap;
     };
 
+    let lastNotifiedStepIndex: number | null = null;
+
     const engine = new PlayAlongEngine({
       notes: document.notes,
       fingeringPlan: draftPlan,
@@ -1594,6 +1756,11 @@ export function PianoPlayer({
       handMode: playAlongHandMode,
       autoPlayOtherHand,
       onStepChange: (step, state) => {
+        const nextStepIndex = step?.index ?? null;
+        if (nextStepIndex !== lastNotifiedStepIndex || state === "completed" || state === "idle") {
+          clearStaffWrongNote();
+        }
+        lastNotifiedStepIndex = nextStepIndex;
         setPlayAlongStep(step);
         setPlayAlongState(state);
         setPlayAlongHeldPitches(new Set(engine.getHeldUserPitches()));
@@ -1653,6 +1820,14 @@ export function PianoPlayer({
       },
       onWrongNote: (pitch) => {
         wrongPitchesRef.current.add(pitch);
+        if (wrongNoteTimerRef.current !== null) {
+          clearTimeout(wrongNoteTimerRef.current);
+        }
+        setStaffWrongNote({ pitch, id: ++wrongNoteSeqRef.current });
+        wrongNoteTimerRef.current = setTimeout(() => {
+          wrongNoteTimerRef.current = null;
+          setStaffWrongNote(null);
+        }, 650);
         const step = engine.getCurrentStep();
         const targetMap = buildStepTargetMap(step, engine);
         sceneRef.current?.setPlayAlongState(targetMap, new Set(wrongPitchesRef.current));
@@ -1667,6 +1842,9 @@ export function PianoPlayer({
             wrongPitchesRef.current.size > 0 ? new Set(wrongPitchesRef.current) : null,
           );
         }, 400);
+      },
+      onChordHit: () => {
+        clearStaffWrongNote();
       },
     });
 
@@ -1693,12 +1871,20 @@ export function PianoPlayer({
     }
     playAlongProjectIdRef.current = analysis.projectId;
     return () => {
+      clearStaffWrongNote();
       engine.dispose();
       playAlongEngineRef.current = null;
       setPlayAlongTotalSteps(0);
       setPlayAlongStepTimes([]);
     };
-  }, [document, draftPlan, analysis, playAlongHandMode, autoPlayOtherHand, libraryOpen]);
+  }, [document, draftPlan, analysis, playAlongHandMode, autoPlayOtherHand, libraryOpen, clearStaffWrongNote]);
+
+  useEffect(() => {
+    if (viewMode !== "play_along" || libraryOpen) return;
+    return () => {
+      clearStaffWrongNote();
+    };
+  }, [viewMode, libraryOpen, clearStaffWrongNote]);
 
   useEffect(() => {
     const engine = playAlongEngineRef.current;
@@ -2063,6 +2249,7 @@ export function PianoPlayer({
       setPoseEditError("Cancel hand pose editing before using Stop.");
       return;
     }
+    clearStaffWrongNote();
     playIntentRef.current = false;
     bufferingPausedRef.current = false;
     setIsBuffering(false);
@@ -2074,7 +2261,7 @@ export function PianoPlayer({
     refreshPoseEditTimepoints();
     motionStreamRef.current?.reset({ projectId: analysis.projectId, revision: analysis.revision, engineVersion: analysis.engineVersion }, seekEpochRef.current);
     setCurrentTime(transportRef.current?.getCurrentTime() ?? -Math.abs(settings.leadInSeconds));
-  }, [analysis, settings.leadInSeconds, poseEditActive, refreshPoseEditTimepoints]);
+  }, [analysis, settings.leadInSeconds, poseEditActive, refreshPoseEditTimepoints, clearStaffWrongNote]);
 
   const handleSeek = useCallback((time: number) => {
     if (poseEditActive) {
@@ -2803,8 +2990,9 @@ export function PianoPlayer({
       resources: [analysis.resource],
       sourceContext,
       practiceState,
+      ...(normalizedSourceMusicXml ? { sourceMusicXml: normalizedSourceMusicXml } : {}),
     };
-  }, [document, analysis, rawMidiBytes, projectName, draftPlan, activeProfile, sourceContext, practiceState]);
+  }, [document, analysis, rawMidiBytes, projectName, draftPlan, activeProfile, sourceContext, practiceState, normalizedSourceMusicXml]);
 
   const saveToDatabase = useCallback(async (): Promise<SaveResult> => {
     const identity = { projectId: analysis.projectId, revision: draftPlan.inputRevision, changeToken: editVersionRef.current };
@@ -2829,21 +3017,24 @@ export function PianoPlayer({
       if (!current.document || !current.rawMidiBytes) {
         throw new Error("Current recovery data is not ready to save.");
       }
-      autosaveService.schedule(buildRecoverySnapshot({
-        projectName: current.projectName,
-        updatedAt: Date.now(),
-        document: current.document,
-        draftFingeringPlan: current.draftPlan,
-        result: current.analysis,
-        rawMidiBytes: current.rawMidiBytes,
-        profile: current.profile,
-        plansState: "valid",
-        keyStyle: current.keyStyle,
-        sourceContext: current.sourceContext,
-        viewMode: current.viewMode,
-        sceneView: current.sceneView,
-        practiceState: current.practiceState,
-      }));
+      autosaveService.schedule({
+        ...buildRecoverySnapshot({
+          projectName: current.projectName,
+          updatedAt: Date.now(),
+          document: current.document,
+          draftFingeringPlan: current.draftPlan,
+          result: current.analysis,
+          rawMidiBytes: current.rawMidiBytes,
+          profile: current.profile,
+          plansState: "valid",
+          keyStyle: current.keyStyle,
+          sourceContext: current.sourceContext,
+          viewMode: current.viewMode,
+          sceneView: current.sceneView,
+          practiceState: current.practiceState,
+        }),
+        ...(current.sourceMusicXml ? { sourceMusicXml: current.sourceMusicXml } : {}),
+      });
       await autosaveService.flush({ throwOnError: true });
       if (editVersionRef.current !== identity.changeToken || needsReplanRef.current) {
         const reason = "New changes were made while saving. Save the latest revision before continuing.";
@@ -3024,12 +3215,6 @@ export function PianoPlayer({
     handlePoseEditReset, handlePoseEditPresetSave, handlePoseEditPresetApply, handlePoseEditPresetExport, handlePoseEditPresetImportFile,
     handlePoseEditPresetRename, handlePoseEditPresetReplace, handlePoseEditPresetDelete]);
 
-  const [chordsEnabled, setChordsEnabled] = useState(false);
-  const [staffEnabled, setStaffEnabled] = useState(false);
-  const [staffQuantization, setStaffQuantization] = useState<StaffQuantizationMode>("auto");
-  const [staffShowFingers, setStaffShowFingers] = useState(true);
-  const [staffShowNoteNames, setStaffShowNoteNames] = useState(false);
-
   const accompanimentTrackNames = (programs: number[]) => [...new Set(accompanimentPlan.tracks
     .filter(track => programs.includes(track.program)).map(track => track.name))].join(", ") ||
     `GM programs ${programs.map(program => program + 1).join(", ")}`;
@@ -3093,8 +3278,8 @@ export function PianoPlayer({
       onAudioOffsetChange={handleAudioOffsetChange}
       staffQuantization={staffQuantization}
       onStaffQuantizationChange={setStaffQuantization}
-      staffShowFingers={staffShowFingers}
-      onStaffShowFingersChange={setStaffShowFingers}
+      staffShowFingers={staffFingeringMode !== "off"}
+      onStaffShowFingersChange={(enabled) => updateStaffPreference({ staffFingeringMode: enabled ? "key" : "off" })}
       staffShowNoteNames={staffShowNoteNames}
       onStaffShowNoteNamesChange={setStaffShowNoteNames}
       accompanimentTracks={viewMode === "play_along" ? [] : accompanimentPlan.tracks}
@@ -3106,7 +3291,7 @@ export function PianoPlayer({
   ), [analysis, activeProfile, settings, keyStyle, audioRecording, audioOffset, poseEditModelMatches, poseEditorPanelProps, projectName, needsReplan, developerTools,
     editorReport, handleDiagnosticNote, handleKeyStyleChange, onOpenPianist, handleAudioFileChange, handleClearAudio,
     handleAudioOffsetChange, handleRetryCalculation, handleStageAppearanceChange, onStatusChange, status, preparingOutput, preparingSamples, activeOutputId, activeSoundfontAssetId, activeCalculationEngine, playbackError,
-    staffQuantization, staffShowFingers, staffShowNoteNames, accompanimentPlan.tracks, accompanimentEnabled, accompanimentVolume, viewMode,
+    staffQuantization, staffFingeringMode, updateStaffPreference, staffShowNoteNames, accompanimentPlan.tracks, accompanimentEnabled, accompanimentVolume, viewMode,
     accompanimentFallbackLabel, accompanimentOutputLabel, midiInputStatus]);
 
   const editorState = <FingeringEditor
@@ -3180,10 +3365,36 @@ export function PianoPlayer({
         beatsPerBar: pieceBeatsPerBar,
         key: pieceHarmony.key ? { tonic: pieceHarmony.key.tonic, mode: pieceHarmony.key.mode } : null,
         quantizationMode: staffQuantization,
-        fingeringAssignments: draftPlan.assignments,
+        tempoMap: document?.tempoMap,
+        fingeringMode: staffFingeringMode,
+        fingeringAssignments: draftPlan.assignments.map((assignment) => ({
+          noteId: assignment.noteId,
+          hand: assignment.hand,
+          finger: assignment.finger,
+          isManual: assignment.fingerMode === "manual",
+        })),
       }),
-    [document?.notes, pieceBpm, pieceBeatsPerBar, pieceHarmony.key, staffQuantization, draftPlan.assignments],
+    [document?.notes, document?.tempoMap, pieceBpm, pieceBeatsPerBar, pieceHarmony.key, staffQuantization, staffFingeringMode, draftPlan.assignments],
   );
+  const sparseStaffNotes = useMemo<SparseFingeringNote[]>(() => {
+    const notes = document?.notes ?? [];
+    if (notes.length === 0) return [];
+    const assignmentById = new Map(
+      draftPlan.assignments.map((assignment) => [assignment.noteId, assignment]),
+    );
+    return notes.map((note) => {
+      const assignment = assignmentById.get(note.noteId);
+      return {
+        noteId: note.noteId,
+        pitch: note.pitch,
+        startSeconds: note.startSeconds,
+        endSeconds: note.endSeconds,
+        hand: assignment?.hand ?? note.hand,
+        finger: assignment ? assignment.finger : note.finger,
+        isManual: assignment?.fingerMode === "manual",
+      };
+    });
+  }, [document?.notes, draftPlan.assignments]);
   const firstNoteSeconds = useMemo(() => {
     if (!document?.notes.length) return 0;
     return Math.min(...document.notes.map((n) => n.startSeconds));
@@ -3320,13 +3531,38 @@ export function PianoPlayer({
       staffRibbon={!focusMode && staffEnabled ? (
         <StaffRibbon
           model={staffNotationModel}
-          showFingers={staffShowFingers}
+          showFingers={staffFingeringMode !== "off"}
+          fingeringMode={staffFingeringMode}
+          onFingeringModeChange={(mode) => updateStaffPreference({ staffFingeringMode: mode })}
           showNoteNames={staffShowNoteNames}
+          onShowNoteNamesChange={setStaffShowNoteNames}
+          layoutMode={staffLayout}
+          onLayoutModeChange={(mode) => updateStaffPreference({ staffLayout: mode })}
+          theme={staffTheme}
+          onThemeChange={(theme) => updateStaffPreference({ staffTheme: theme })}
+          zoom={staffZoom}
+          onZoomChange={(zoom) => updateStaffPreference({ staffZoom: zoom })}
+          showFallingNotesInSplit={staffShowFallingNotesInSplit}
+          onShowFallingNotesInSplitChange={(show) => updateStaffPreference({ staffShowFallingNotesInSplit: show })}
+          quantizationMode={staffQuantization}
+          onQuantizationModeChange={setStaffQuantization}
+          sourceMusicXml={normalizedSourceMusicXml ?? null}
+          sparseNotes={sparseStaffNotes}
+          playAlongActive={viewMode === "play_along"}
+          playAlongStep={playAlongStep}
+          completedPitches={playAlongCompletedPitches}
+          wrongNoteEvent={staffWrongNote}
+          practiceLoop={practiceState.loop}
+          onLoopChange={handleTransportLoopChange}
+          onClearLoop={() => commitPracticeLoop(null)}
           currentTime={currentTime}
           getLiveTime={getLiveStaffTime}
           onSeek={handleSeek}
         />
       ) : undefined}
+      staffLayout={staffLayout}
+      staffSplitRatio={staffSplitRatio}
+      onStaffSplitRatioChange={(ratio) => updateStaffPreference({ staffSplitRatio: ratio })}
       editorState={editorState}
       editorViewTime={editorViewTime}
       transportTime={currentTime}

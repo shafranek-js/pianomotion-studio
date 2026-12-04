@@ -1,5 +1,12 @@
 import { getDbSetting, saveDbSetting } from "../storage/index.ts";
-import type { InspectorTab, StudioLayoutPreferences } from "./types.ts";
+import type {
+  InspectorTab,
+  StaffFingeringMode,
+  StaffLayoutMode,
+  StaffThemeMode,
+  StaffZoomSetting,
+  StudioLayoutPreferences,
+} from "./types.ts";
 
 export const STUDIO_LAYOUT_DB_KEY = "studio.layout.v1";
 
@@ -11,9 +18,18 @@ export const DEFAULT_STUDIO_LAYOUT_PREFERENCES: StudioLayoutPreferences = {
   splitRatio: 0.5,
   inspectorTab: "scene",
   focusMode: false,
+  staffLayout: "split",
+  staffTheme: "paper",
+  staffSplitRatio: 0.6,
+  staffZoom: "auto",
+  staffFingeringMode: "key",
+  staffShowFallingNotesInSplit: false,
 };
 
 const inspectorTabs: readonly InspectorTab[] = ["scene", "pianist", "audio", "diagnostics"];
+const staffLayoutModes: readonly StaffLayoutMode[] = ["ribbon", "split", "sheet"];
+const staffThemeModes: readonly StaffThemeMode[] = ["paper", "dark"];
+const staffFingeringModes: readonly StaffFingeringMode[] = ["off", "key", "all"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -22,6 +38,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function boundedNumber(value: unknown, fallback: number, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.round(Math.min(max, Math.max(min, value)));
+}
+
+function boundedRoundedRatio(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.round(Math.min(max, Math.max(min, value)) * 100) / 100;
+}
+
+function sanitizeStaffZoom(value: unknown): StaffZoomSetting {
+  if (value === "auto") return "auto";
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.round(Math.min(1.8, Math.max(0.5, value)) * 100) / 100;
+  }
+  return DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffZoom;
 }
 
 export function sanitizeStudioLayoutPreferences(value: unknown): StudioLayoutPreferences {
@@ -39,18 +68,30 @@ export function sanitizeStudioLayoutPreferences(value: unknown): StudioLayoutPre
   const inspectorTab = inspectorTabs.includes(value.inspectorTab as InspectorTab)
     ? value.inspectorTab as InspectorTab
     : DEFAULT_STUDIO_LAYOUT_PREFERENCES.inspectorTab;
-  const splitValue = typeof value.splitRatio === "number" && Number.isFinite(value.splitRatio)
-    ? Math.min(0.75, Math.max(0.25, value.splitRatio))
-    : DEFAULT_STUDIO_LAYOUT_PREFERENCES.splitRatio;
+  const staffLayout = staffLayoutModes.includes(value.staffLayout as StaffLayoutMode)
+    ? value.staffLayout as StaffLayoutMode
+    : DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffLayout;
+  const staffTheme = staffThemeModes.includes(value.staffTheme as StaffThemeMode)
+    ? value.staffTheme as StaffThemeMode
+    : DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffTheme;
+  const staffFingeringMode = staffFingeringModes.includes(value.staffFingeringMode as StaffFingeringMode)
+    ? value.staffFingeringMode as StaffFingeringMode
+    : DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffFingeringMode;
 
   return {
     activePanel,
     pinnedSide,
     leftWidth: boundedNumber(value.leftWidth, DEFAULT_STUDIO_LAYOUT_PREFERENCES.leftWidth, 280, 400),
     rightWidth: boundedNumber(value.rightWidth, DEFAULT_STUDIO_LAYOUT_PREFERENCES.rightWidth, 300, 440),
-    splitRatio: Math.round(splitValue * 100) / 100,
+    splitRatio: boundedRoundedRatio(value.splitRatio, DEFAULT_STUDIO_LAYOUT_PREFERENCES.splitRatio, 0.25, 0.75),
     inspectorTab,
     focusMode: value.focusMode === true,
+    staffLayout,
+    staffTheme,
+    staffSplitRatio: boundedRoundedRatio(value.staffSplitRatio, DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffSplitRatio, 0.35, 0.8),
+    staffZoom: sanitizeStaffZoom(value.staffZoom),
+    staffFingeringMode,
+    staffShowFallingNotesInSplit: value.staffShowFallingNotesInSplit === true,
   };
 }
 
@@ -68,5 +109,27 @@ export function saveStudioLayoutPreferences(value: unknown): Promise<void> {
     saveDbSetting(STUDIO_LAYOUT_DB_KEY, preferences),
   );
   pendingWrite = write;
+  return write;
+}
+
+/**
+ * Atomically merges a partial preference update with the currently persisted record
+ * inside the serialized write queue so independent owners (StudioShell vs PianoPlayer)
+ * never overwrite each other's fields.
+ */
+export function patchStudioLayoutPreferences(
+  patch: Partial<StudioLayoutPreferences>,
+): Promise<StudioLayoutPreferences> {
+  const definedPatch = Object.fromEntries(
+    Object.entries(patch).filter(([, value]) => value !== undefined),
+  ) as Partial<StudioLayoutPreferences>;
+  const write = pendingWrite.catch(() => undefined).then(async () => {
+    const stored = await getDbSetting<unknown>(STUDIO_LAYOUT_DB_KEY);
+    const current = sanitizeStudioLayoutPreferences(stored);
+    const merged = sanitizeStudioLayoutPreferences({ ...current, ...definedPatch });
+    await saveDbSetting(STUDIO_LAYOUT_DB_KEY, merged);
+    return merged;
+  });
+  pendingWrite = write.then(() => undefined, () => undefined);
   return write;
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeBottomLayout,
   BOTTOM_MAX_SHARE,
+  BOTTOM_MAX_SHARE_NO_FALLING_NOTES,
   FELT_H,
   getKeyboardInventory,
   HAND_AREA_MIN_H,
@@ -106,5 +107,35 @@ describe("computeBottomLayout (hand viewport framing)", () => {
       expect(layout.keyboardRect.y + layout.keyboardRect.height).toBe(layout.handRect.y);
       expect(layout.handRect.y + layout.handRect.height).toBe(height);
     }
+  });
+
+  it("expands bottom budget up to 92% when hideFallingNotes is enabled on a short split viewport", () => {
+    const width = 1600;
+    const height = 260;
+    const standard = computeBottomLayout(width, height);
+    const expandedByOption = computeBottomLayout(width, height, { hideFallingNotes: true });
+    const expandedByFlag = computeBottomLayout(width, height, undefined, true);
+
+    expect(expandedByFlag).toEqual(expandedByOption);
+
+    const standardTotal = standard.keyboardRect.height + standard.handRect.height;
+    const expandedTotal = expandedByOption.keyboardRect.height + expandedByOption.handRect.height;
+
+    expect(standardTotal).toBeLessThanOrEqual(height * BOTTOM_MAX_SHARE);
+    expect(expandedTotal).toBeGreaterThan(height * BOTTOM_MAX_SHARE);
+    expect(expandedTotal).toBeLessThanOrEqual(Math.floor(height * BOTTOM_MAX_SHARE_NO_FALLING_NOTES));
+    expect(expandedByOption.keyboardRect.height).toBeGreaterThan(standard.keyboardRect.height);
+    expect(expandedByOption.handRect.height).toBeGreaterThan(standard.handRect.height);
+
+    // Alignment and full 88-key horizontal coverage remain intact.
+    expect(expandedByOption.keyboardRect.x).toBe(0);
+    expect(expandedByOption.keyboardRect.width).toBe(width);
+    expect(expandedByOption.feltRect.y + expandedByOption.feltRect.height).toBe(expandedByOption.keyboardRect.y);
+    expect(expandedByOption.keyboardRect.y + expandedByOption.keyboardRect.height).toBe(expandedByOption.handRect.y);
+    expect(expandedByOption.handRect.y + expandedByOption.handRect.height).toBe(height);
+
+    const keyboard = new KeyboardLayout();
+    keyboard.compute(expandedByOption.keyboardRect, "realistic");
+    expect(getKeyboardInventory(keyboard.keyRects)).toEqual({ keyCount: 88, minPitch: 21, maxPitch: 108 });
   });
 });

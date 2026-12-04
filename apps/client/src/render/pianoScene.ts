@@ -25,6 +25,8 @@ export interface PianoSceneDisplaySettings {
   stageAppearance?: StageAppearance;
   showFingerLabels?: boolean;
   showNoteNames?: boolean;
+  showFallingNotes?: boolean;
+  fallingNotesOpacity?: number;
   skinStyle?: SkinStyle;
   handModel?: HandModelId;
   testingHandMaterial?: "original" | "no-normal" | "no-albedo" | "clay";
@@ -61,6 +63,7 @@ export interface PianoSceneOptions {
 export const KEY_LEN_WW = 5.6; // White key length in white-key widths
 export const HAND_LEN_WW = 7.0; // Room below keys for hands and forearms
 export const BOTTOM_MAX_SHARE = 0.5; // Keys + hand area never take more than 50% of height
+export const BOTTOM_MAX_SHARE_NO_FALLING_NOTES = 0.92; // Expanded height share when falling notes are hidden
 export const HAND_AREA_MIN_H = 120; // Minimum hand area height in px
 export const FELT_H = 6; // Red piano felt strip height in px
 
@@ -114,13 +117,28 @@ export function getKeyboardInventory(keyRects: ReadonlyMap<number, unknown>): {
   };
 }
 
+export interface ComputeBottomLayoutOptions {
+  customKeyboardHeight?: number;
+  hideFallingNotes?: boolean;
+}
+
 export function computeBottomLayout(
   width: number,
   height: number,
-  customKeyboardHeight?: number,
+  customKeyboardHeightOrOptions?: number | ComputeBottomLayoutOptions,
+  hideFallingNotes = false,
 ): BottomLayout {
+  const customKeyboardHeight =
+    typeof customKeyboardHeightOrOptions === "number"
+      ? customKeyboardHeightOrOptions
+      : customKeyboardHeightOrOptions?.customKeyboardHeight;
+  const resolvedHideFallingNotes =
+    typeof customKeyboardHeightOrOptions === "object" && customKeyboardHeightOrOptions !== null
+      ? Boolean(customKeyboardHeightOrOptions.hideFallingNotes)
+      : hideFallingNotes;
   const ww = Math.max(1, width) / 52.0;
-  const budget = Math.max(0, BOTTOM_MAX_SHARE * height);
+  const maxShare = resolvedHideFallingNotes ? BOTTOM_MAX_SHARE_NO_FALLING_NOTES : BOTTOM_MAX_SHARE;
+  const budget = Math.max(0, maxShare * height);
   const desiredKeyboardHeight = Math.max(1, customKeyboardHeight ?? Math.round(ww * KEY_LEN_WW));
   const desiredHandHeight = Math.max(
     Math.round(ww * HAND_LEN_WW),
@@ -220,6 +238,8 @@ export class PianoScene {
     stageAppearance: normalizeStageAppearance(undefined),
     showFingerLabels: false,
     showNoteNames: false,
+    showFallingNotes: true,
+    fallingNotesOpacity: 1,
     skinStyle: "cartoon",
     showHandShadow: true,
     renderCapFps: 60,
@@ -362,7 +382,11 @@ export class PianoScene {
       this.app.renderer.resize(width, height, resolution);
     }
 
-    const bottomLayout = computeBottomLayout(width, height, this.keyboardHeight);
+    const hideFallingNotes = !(this.displaySettings.showFallingNotes || this.fingeringEditor.active);
+    const bottomLayout = computeBottomLayout(width, height, {
+      customKeyboardHeight: this.keyboardHeight,
+      hideFallingNotes,
+    });
     this.currentBottomLayout = bottomLayout;
     this.keyboardView.setLayout(bottomLayout.keyboardRect, this.keyStyle);
 
@@ -395,22 +419,25 @@ export class PianoScene {
     this.backgroundGraphics.rect(0, 0, width, fallingHeight).fill(0x101014);
 
     const kbLayout = this.keyboardView.getLayout();
+    const showFallingNotes = this.displaySettings.showFallingNotes || this.fingeringEditor.active;
 
-    // Equal mode lane shading
-    if (kbLayout.style === "equal" && kbLayout.laneShade.length > 0) {
-      for (const lane of kbLayout.laneShade) {
-        this.backgroundGraphics
-          .rect(lane.x, 0, lane.width, fallingHeight)
-          .fill({ color: 0x171720, alpha: 0.5 });
+    if (showFallingNotes) {
+      // Equal mode lane shading
+      if (kbLayout.style === "equal" && kbLayout.laneShade.length > 0) {
+        for (const lane of kbLayout.laneShade) {
+          this.backgroundGraphics
+            .rect(lane.x, 0, lane.width, fallingHeight)
+            .fill({ color: 0x171720, alpha: 0.5 });
+        }
       }
-    }
 
-    // Guide lines at octave boundaries (C and F)
-    for (const lineX of kbLayout.laneLines) {
-      this.backgroundGraphics
-        .moveTo(lineX, 0)
-        .lineTo(lineX, fallingHeight)
-        .stroke({ width: 1, color: 0x252530, alpha: 0.4 });
+      // Guide lines at octave boundaries (C and F)
+      for (const lineX of kbLayout.laneLines) {
+        this.backgroundGraphics
+          .moveTo(lineX, 0)
+          .lineTo(lineX, fallingHeight)
+          .stroke({ width: 1, color: 0x252530, alpha: 0.4 });
+      }
     }
 
     // 2. Red felt strip above keys (FELT = 0x961622)
@@ -661,6 +688,10 @@ export class PianoScene {
       this.fallingNotesView.setSelectedNoteIds([]);
       this.fallingNotesView.setSelectionMarquee(null);
       this.pointerSelection = null;
+    }
+    if (wasActive !== options.active && !this.displaySettings.showFallingNotes) {
+      this.fallingNotesView.visible = options.active;
+      this.resize();
     }
     this.sync3DVisibility();
     this.update(this.currentTransportTime, this.lastActiveNotes);
@@ -1003,22 +1034,39 @@ export class PianoScene {
   }
 
   public setDisplaySettings(settings: PianoSceneDisplaySettings): void {
+    const prevEffectiveShowFallingNotes =
+      this.displaySettings.showFallingNotes || this.fingeringEditor.active;
     const requestedCap = settings.renderCapFps;
+    const requestedOpacity = settings.fallingNotesOpacity;
+    const nextShowFallingNotes =
+      settings.showFallingNotes !== undefined
+        ? settings.showFallingNotes
+        : this.displaySettings.showFallingNotes;
+    const nextFallingNotesOpacity =
+      typeof requestedOpacity === "number" && Number.isFinite(requestedOpacity)
+        ? Math.min(1, Math.max(0, requestedOpacity))
+        : this.displaySettings.fallingNotesOpacity;
     this.displaySettings = {
       ...this.displaySettings,
       ...settings,
+      showFallingNotes: nextShowFallingNotes,
+      fallingNotesOpacity: nextFallingNotesOpacity,
       stageAppearance: normalizeStageAppearance(settings.stageAppearance ?? this.displaySettings.stageAppearance),
       renderCapFps:
         requestedCap === 0 || requestedCap === 30 || requestedCap === 60 || requestedCap === 120
           ? requestedCap
           : this.displaySettings.renderCapFps,
     };
+    const nextEffectiveShowFallingNotes =
+      this.displaySettings.showFallingNotes || this.fingeringEditor.active;
     this.app.ticker.maxFPS = this.displaySettings.renderCapFps;
     this.keyboardView.setShowFingerLabels(this.displaySettings.showFingerLabels);
     this.fallingNotesView.setDisplaySettings({
       showFingerLabels: this.displaySettings.showFingerLabels,
       showNoteNames: this.displaySettings.showNoteNames,
     });
+    this.fallingNotesView.visible = nextEffectiveShowFallingNotes;
+    this.fallingNotesView.alpha = this.displaySettings.fallingNotesOpacity;
     this.handsView.setShowFingerLabels(this.displaySettings.showFingerLabels);
     const currentSkin = this.handsView.getSkinSettings();
     this.handsView.setSkinSettings({
@@ -1027,6 +1075,12 @@ export class PianoScene {
       shadow: this.displaySettings.showHandShadow,
     });
     this.scene3D?.setDisplaySettings(this.displaySettings);
+    if (prevEffectiveShowFallingNotes !== nextEffectiveShowFallingNotes) {
+      this.resize();
+      if (!this.mode3D || this.fingeringEditor.active) {
+        this.update(this.currentTransportTime, this.lastActiveNotes);
+      }
+    }
   }
 
   public setKeyStyle(style: M1KeyStyle): void {

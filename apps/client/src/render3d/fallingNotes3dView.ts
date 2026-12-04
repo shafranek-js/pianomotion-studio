@@ -152,6 +152,32 @@ export class FallingNotes3DView {
   private sourceNotes: Note[] = [];
   private performancePlan: PerformancePlan | null = null;
   private renderedNotes: Note[] = [];
+  private blocksVisible = true;
+  private blocksOpacity = 1;
+
+  public setBlocksDisplay(visible: boolean, opacity = 1): void {
+    const clampedOpacity = Number.isFinite(opacity)
+      ? Math.min(1, Math.max(0, opacity))
+      : this.blocksOpacity;
+    if (this.blocksVisible === visible && this.blocksOpacity === clampedOpacity) {
+      return;
+    }
+    this.blocksVisible = visible;
+    this.blocksOpacity = clampedOpacity;
+
+    this.instancedMesh.visible = this.blocksVisible;
+    this.activeNoteGlow.mesh.visible = this.blocksVisible;
+
+    const shouldBeTransparent = this.blocksOpacity < 0.999;
+    const nextOpacity = shouldBeTransparent ? this.blocksOpacity : 1;
+    const transparencyChanged = this.noteMaterial.transparent !== shouldBeTransparent;
+
+    this.noteMaterial.transparent = shouldBeTransparent;
+    this.noteMaterial.opacity = nextOpacity;
+    if (transparencyChanged) {
+      this.noteMaterial.needsUpdate = true;
+    }
+  }
 
   public setNotes(notes: Note[]): void {
     this.sourceNotes = [...notes];

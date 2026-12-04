@@ -56,6 +56,7 @@ type ActiveSession = {
   unsaved: boolean;
   analysisWorker: Worker;
   libraryMelodyId?: string;
+  sourceMusicXml?: string;
 };
 type SaveHandler = SaveSession;
 
@@ -371,15 +372,22 @@ export default function App() {
           (msg, progress) => { if (isCurrent()) { setStatus({ kind: "calculating", message: msg, progress: measuredProgress(progress) }); reportLoading(operation.generation, msg, undefined, progress); } },
           restoredSourceContext);
         if (!isCurrent()) { rebuilt.analysisWorker.terminate(); return; }
+        const restoredSourceMusicXml = rebuilt.project.sourceMusicXml ?? savedProject.sourceMusicXml ?? snapshot.sourceMusicXml;
         const restored: ActiveSession = {
           result: rebuilt.result,
           rawMidiBytes: rebuilt.session.rawMidiBytes!,
           sourceContext: rebuilt.sourceContext,
-          session: { ...rebuilt.session, viewMode: normalizeStudioView(snapshot.viewMode), sceneView: snapshot.sceneView },
+          session: {
+            ...rebuilt.session,
+            viewMode: normalizeStudioView(snapshot.viewMode),
+            sceneView: snapshot.sceneView,
+            ...(restoredSourceMusicXml ? { sourceMusicXml: restoredSourceMusicXml } : {}),
+          },
           projectName: savedProject.name,
           savedProject: rebuilt.project,
           unsaved: false,
           analysisWorker: rebuilt.analysisWorker,
+          ...(restoredSourceMusicXml ? { sourceMusicXml: restoredSourceMusicXml } : {}),
         };
         activeRef.current = restored;
         setActive(restored);
@@ -544,6 +552,7 @@ export default function App() {
         projectName: imported.title || file.name,
         unsaved: true,
         analysisWorker,
+        sourceMusicXml: imported.sourceMusicXml,
       };
     });
   }, [runCandidate]);
@@ -643,6 +652,7 @@ export default function App() {
         projectName: rebuilt.project.name,
         unsaved: false,
         analysisWorker: rebuilt.analysisWorker,
+        sourceMusicXml: rebuilt.project.sourceMusicXml ?? rebuilt.session.sourceMusicXml,
       };
     }, operation);
   }, [runCandidate]);
@@ -703,6 +713,7 @@ export default function App() {
         projectName: rebuilt.project.name,
         unsaved: true,
         analysisWorker: rebuilt.analysisWorker,
+        sourceMusicXml: rebuilt.project.sourceMusicXml ?? rebuilt.session.sourceMusicXml,
       };
     }, operation);
   }, [runCandidate]);
@@ -926,6 +937,7 @@ export default function App() {
       projectName={active.projectName}
       rawMidiBytes={active.rawMidiBytes}
       sourceContext={active.sourceContext}
+      sourceMusicXml={active.sourceMusicXml}
       engineVersion={engineVersion}
       initialSession={active.session}
       initialViewMode={viewMode}
@@ -1023,6 +1035,7 @@ function snapshotToSavedProject(snapshot: SessionSnapshot, sourceContext: Projec
     resources: [snapshot.sourceDescriptor ?? result.resource],
     sourceContext,
     ...(snapshot.practiceState ? { practiceState: snapshot.practiceState } : {}),
+    ...(snapshot.sourceMusicXml ? { sourceMusicXml: snapshot.sourceMusicXml } : {}),
   };
 }
 

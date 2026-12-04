@@ -1,3 +1,11 @@
+import type { TempoChange } from "@handthesia/contracts";
+import { TempoTimeline } from "./tempoTimeline";
+import {
+  selectVisibleFingerings,
+  type SparseFingeringNote,
+  type StaffFingeringMode,
+} from "./sparseFingering";
+
 export type StaffQuantizationMode =
   | "auto"
   | "eighth"
@@ -24,12 +32,14 @@ export interface StaffInputNote {
   readonly endSeconds: number;
   readonly hand: "left" | "right";
   readonly finger: number | null;
+  readonly isManual?: boolean;
 }
 
 export interface StaffFingeringOverride {
   readonly noteId: string;
   readonly hand: "left" | "right";
   readonly finger: number | null;
+  readonly isManual?: boolean;
 }
 
 export interface StaffKeyInfo {
@@ -54,6 +64,7 @@ export interface StaffNoteHead {
   readonly accidental: StaffAccidental;
   readonly hand: "left" | "right";
   readonly finger: number | null;
+  readonly isManual?: boolean;
   readonly label: string;
   readonly startSeconds: number;
   readonly endSeconds: number;
@@ -87,6 +98,14 @@ export interface StaffMeasure {
   readonly bassEvents: readonly StaffVoiceEvent[];
 }
 
+export interface StaffMeasureSpan {
+  readonly number: number;
+  readonly startSeconds: number;
+  readonly endSeconds: number;
+  readonly startQuarters: number;
+  readonly endQuarters: number;
+}
+
 export interface StaffNotationModel {
   readonly bpm: number;
   readonly beatsPerBar: number;
@@ -97,6 +116,9 @@ export interface StaffNotationModel {
   readonly totalUnits: number;
   readonly durationSeconds: number;
   readonly measures: readonly StaffMeasure[];
+  readonly tempoMap: readonly TempoChange[];
+  readonly measureSpans: readonly StaffMeasureSpan[];
+  readonly fingeringMode?: StaffFingeringMode;
 }
 
 export const STAFF_NOTATION_DIVISIONS = 24;
@@ -350,6 +372,7 @@ interface QuantizedStaffNote {
   readonly pitch: number;
   readonly hand: "left" | "right";
   readonly finger: number | null;
+  readonly isManual?: boolean;
   readonly startSeconds: number;
   readonly endSeconds: number;
   readonly startUnit: number;
@@ -366,7 +389,7 @@ interface QuantizationCandidate {
 
 function buildQuantizationCandidate(
   notes: readonly StaffInputNote[],
-  unitsPerSecond: number,
+  secondsToUnits: (seconds: number) => number,
   mode: ResolvedStaffQuantization,
 ): QuantizationCandidate {
   const minStep = getMinimumStep(mode);
@@ -384,8 +407,8 @@ function buildQuantizationCandidate(
   }
 
   const quantized = sorted.map((note): QuantizedStaffNote => {
-    const rawStart = (clusteredStartSec.get(note.noteId) ?? note.startSeconds) * unitsPerSecond;
-    const rawEnd = note.endSeconds * unitsPerSecond;
+    const rawStart = secondsToUnits(clusteredStartSec.get(note.noteId) ?? note.startSeconds);
+    const rawEnd = secondsToUnits(note.endSeconds);
     const startUnit = Math.max(0, snapUnit(rawStart, mode));
     const endUnit = Math.max(startUnit + minStep, snapUnit(rawEnd, mode));
     errors.push(
@@ -397,6 +420,7 @@ function buildQuantizationCandidate(
       pitch: note.pitch,
       hand: note.hand,
       finger: note.finger,
+      isManual: note.isManual,
       startSeconds: note.startSeconds,
       endSeconds: note.endSeconds,
       startUnit,
@@ -421,14 +445,18 @@ function buildQuantizationCandidate(
 
 export function selectStaffQuantization(
   notes: readonly StaffInputNote[],
-  unitsPerSecond: number,
+  unitsPerSecondOrConverter: number | ((seconds: number) => number),
   requestedMode: StaffQuantizationMode,
 ): QuantizationCandidate {
+  const secondsToUnits =
+    typeof unitsPerSecondOrConverter === "function"
+      ? unitsPerSecondOrConverter
+      : (seconds: number) => seconds * unitsPerSecondOrConverter;
   const modes: ResolvedStaffQuantization[] =
     requestedMode === "auto"
       ? ["eighth", "sixteenth", "thirty-second", "triplets"]
       : [requestedMode];
-  const candidates = modes.map((m) => buildQuantizationCandidate(notes, unitsPerSecond, m));
+  const candidates = modes.map((m) => buildQuantizationCandidate(notes, secondsToUnits, m));
   const acceptable = candidates.filter((c) => c.percentile95Error <= 0.04);
   const pool = acceptable.length > 0 ? acceptable : candidates;
   return [...pool].sort((a, b) => {
@@ -453,7 +481,7 @@ function buildStaffMeasureEvents(
   measureEndUnit: number,
   allowTriplets: boolean,
   fifths: number,
-  secondsPerUnit: number,
+  unitsToSeconds: (units: number) => number,
 ): StaffVoiceEvent[] {
   // Group notes starting at the same quantized unit into chords
   const byStart = new Map<number, QuantizedStaffNote[]>();
@@ -529,8 +557,8 @@ function buildStaffMeasureEvents(
         isMeasureRest: true,
         startUnit: measureStartUnit,
         durationUnits: durUnits,
-        startSeconds: measureStartUnit * secondsPerUnit,
-        endSeconds: measureEndUnit * secondsPerUnit,
+        startSeconds: unitsToSeconds(measureStartUnit),
+        endSeconds: unitsToSeconds(measureEndUnit),
         durationType: "whole",
         dots: 0,
         isTriplet: false,
@@ -555,8 +583,8 @@ function buildStaffMeasureEvents(
         isMeasureRest: false,
         startUnit: restCursor,
         durationUnits: def.duration,
-        startSeconds: restCursor * secondsPerUnit,
-        endSeconds: (restCursor + def.duration) * secondsPerUnit,
+        startSeconds: unitsToSeconds(restCursor),
+        endSeconds: unitsToSeconds(restCursor + def.duration),
         durationType: def.type,
         dots: def.dots,
         isTriplet: def.isTriplet,
@@ -572,8 +600,8 @@ function buildStaffMeasureEvents(
     if (seg.startUnit > cursor) {
       pushRestRange(cursor, seg.startUnit);
     }
-    const segStartSec = seg.startUnit * secondsPerUnit;
-    const segEndSec = (seg.startUnit + seg.duration.duration) * secondsPerUnit;
+    const segStartSec = unitsToSeconds(seg.startUnit);
+    const segEndSec = unitsToSeconds(seg.startUnit + seg.duration.duration);
     const heads: StaffNoteHead[] = seg.sourceNotes.map((src) => {
       const spelled = spellMidiPitch(src.pitch, fifths, staff);
       const accidental = seg.tieStop
@@ -590,6 +618,7 @@ function buildStaffMeasureEvents(
         accidental,
         hand: src.hand,
         finger: src.finger,
+        isManual: src.isManual,
         label: spelled.label,
         startSeconds: src.startSeconds,
         endSeconds: src.endSeconds,
@@ -629,13 +658,19 @@ export interface BuildStaffNotationOptions {
   readonly key?: StaffKeyInfo | null;
   readonly quantizationMode?: StaffQuantizationMode;
   readonly fingeringAssignments?: readonly StaffFingeringOverride[] | null;
+  readonly tempoMap?: readonly TempoChange[] | null;
+  readonly fingeringMode?: StaffFingeringMode;
 }
 
 export function buildStaffNotation(
   notes: readonly StaffInputNote[],
   options: BuildStaffNotationOptions = {},
 ): StaffNotationModel {
-  const bpm = Math.max(20, Math.min(300, options.bpm ?? 120));
+  const fallbackBpm = Math.max(20, Math.min(300, options.bpm ?? 120));
+  const rawTempoMap: readonly TempoChange[] = options.tempoMap ? [...options.tempoMap] : [];
+  const hasTempoMap = rawTempoMap.length > 0;
+  const timeline = hasTempoMap ? TempoTimeline.fromTempoMap(rawTempoMap, fallbackBpm) : null;
+  const bpm = timeline ? Math.max(20, Math.min(300, timeline.initialBpm)) : fallbackBpm;
   const beatsPerBar = Math.max(1, Math.min(12, options.beatsPerBar ?? 4));
   const beatType = options.beatType ?? 4;
   const fifths = resolveKeySignatureFifths(options.key);
@@ -656,12 +691,20 @@ export function buildStaffNotation(
       ...n,
       hand: ov.hand,
       finger: ov.finger ?? n.finger,
+      isManual: ov.isManual ?? n.isManual,
     };
   });
 
-  const quarterSeconds = 60 / bpm;
+  const quarterSeconds = 60 / fallbackBpm;
   const unitsPerSecond = STAFF_NOTATION_DIVISIONS / quarterSeconds;
   const secondsPerUnit = 1 / unitsPerSecond;
+  const secondsToUnits = timeline
+    ? (seconds: number) => timeline.secondsToQuarters(seconds) * STAFF_NOTATION_DIVISIONS
+    : (seconds: number) => seconds * unitsPerSecond;
+  const unitsToSeconds = timeline
+    ? (units: number) => timeline.quartersToSeconds(units / STAFF_NOTATION_DIVISIONS)
+    : (units: number) => units * secondsPerUnit;
+
   const measureUnits = Math.max(
     STAFF_NOTATION_DIVISIONS,
     Math.round((beatsPerBar * STAFF_NOTATION_DIVISIONS * 4) / beatType),
@@ -676,12 +719,15 @@ export function buildStaffNotation(
       keyLabel,
       resolvedQuantization: requestedMode === "auto" ? "sixteenth" : requestedMode,
       totalUnits: measureUnits,
-      durationSeconds: measureUnits * secondsPerUnit,
+      durationSeconds: unitsToSeconds(measureUnits),
       measures: [],
+      tempoMap: rawTempoMap,
+      measureSpans: [],
+      fingeringMode: options.fingeringMode,
     };
   }
 
-  const candidate = selectStaffQuantization(effectiveNotes, unitsPerSecond, requestedMode);
+  const candidate = selectStaffQuantization(effectiveNotes, secondsToUnits, requestedMode);
   const allowTriplets = candidate.mode === "triplets";
   const maxEndUnit = Math.max(
     measureUnits,
@@ -701,8 +747,8 @@ export function buildStaffNotation(
       number: m + 1,
       startUnit,
       endUnit,
-      startSeconds: startUnit * secondsPerUnit,
-      endSeconds: endUnit * secondsPerUnit,
+      startSeconds: unitsToSeconds(startUnit),
+      endSeconds: unitsToSeconds(endUnit),
       trebleEvents: buildStaffMeasureEvents(
         "treble",
         trebleNotes,
@@ -711,7 +757,7 @@ export function buildStaffNotation(
         endUnit,
         allowTriplets,
         fifths,
-        secondsPerUnit,
+        unitsToSeconds,
       ),
       bassEvents: buildStaffMeasureEvents(
         "bass",
@@ -721,10 +767,18 @@ export function buildStaffNotation(
         endUnit,
         allowTriplets,
         fifths,
-        secondsPerUnit,
+        unitsToSeconds,
       ),
     });
   }
+
+  const measureSpans: StaffMeasureSpan[] = measures.map((measure) => ({
+    number: measure.number,
+    startSeconds: measure.startSeconds,
+    endSeconds: measure.endSeconds,
+    startQuarters: measure.startUnit / STAFF_NOTATION_DIVISIONS,
+    endQuarters: measure.endUnit / STAFF_NOTATION_DIVISIONS,
+  }));
 
   const totalUnits = totalMeasures * measureUnits;
   return {
@@ -735,8 +789,11 @@ export function buildStaffNotation(
     keyLabel,
     resolvedQuantization: candidate.mode,
     totalUnits,
-    durationSeconds: totalUnits * secondsPerUnit,
+    durationSeconds: unitsToSeconds(totalUnits),
     measures,
+    tempoMap: rawTempoMap,
+    measureSpans,
+    fingeringMode: options.fingeringMode,
   };
 }
 
@@ -744,6 +801,7 @@ export interface SerializeStaffMusicXmlOptions {
   readonly title?: string;
   readonly showFingers?: boolean;
   readonly showNoteNames?: boolean;
+  readonly fingeringMode?: StaffFingeringMode;
 }
 
 function escapeXml(value: string): string {
@@ -760,9 +818,11 @@ function renderVoiceEventMusicXml(
   staffNumber: 1 | 2,
   voiceNumber: 1 | 2,
   options: SerializeStaffMusicXmlOptions,
+  visibleFingerings: ReadonlyMap<string, number> | null,
 ): string {
   const showFingers = options.showFingers ?? true;
   const showNoteNames = options.showNoteNames ?? false;
+  const allowChordFingering = visibleFingerings !== null;
 
   const buildNoteXml = (head: StaffNoteHead | null, isChord: boolean): string => {
     const parts: string[] = ["      <note>"];
@@ -810,8 +870,15 @@ function renderVoiceEventMusicXml(
     parts.push(`        <staff>${staffNumber}</staff>`);
 
     const labelParts: string[] = [];
-    if (showFingers && head && head.finger !== null && !ev.tieStop) {
-      labelParts.push(String(head.finger));
+    if (head && !ev.tieStop) {
+      if (visibleFingerings !== null) {
+        const selectedFinger = visibleFingerings.get(head.noteId);
+        if (selectedFinger !== undefined) {
+          labelParts.push(String(selectedFinger));
+        }
+      } else if (showFingers && head.finger !== null) {
+        labelParts.push(String(head.finger));
+      }
     }
     if (showNoteNames && head && !ev.tieStop) {
       labelParts.push(head.label);
@@ -827,7 +894,7 @@ function renderVoiceEventMusicXml(
       if (ev.tieStart && head !== null) {
         parts.push('          <tied type="start"/>');
       }
-      if (labelText && !isChord) {
+      if (labelText && (allowChordFingering || !isChord)) {
         parts.push("          <technical>");
         parts.push(`            <fingering>${escapeXml(labelText)}</fingering>`);
         parts.push("          </technical>");
@@ -845,6 +912,29 @@ function renderVoiceEventMusicXml(
   return ev.notes.map((head, idx) => buildNoteXml(head, idx > 0)).join("\n");
 }
 
+function collectSparseNotesFromModel(model: StaffNotationModel): SparseFingeringNote[] {
+  const unique = new Map<string, SparseFingeringNote>();
+  for (const measure of model.measures) {
+    for (const ev of [...measure.trebleEvents, ...measure.bassEvents]) {
+      if (ev.isRest || ev.tieStop) continue;
+      for (const head of ev.notes) {
+        if (!unique.has(head.noteId)) {
+          unique.set(head.noteId, {
+            noteId: head.noteId,
+            pitch: head.midi,
+            startSeconds: head.startSeconds,
+            endSeconds: head.endSeconds,
+            hand: head.hand,
+            finger: head.finger,
+            isManual: head.isManual,
+          });
+        }
+      }
+    }
+  }
+  return [...unique.values()];
+}
+
 /**
  * Generates standard MusicXML 4.0 (2-staff Piano Grand Staff) from `StaffNotationModel`
  * for engraving with `OpenSheetMusicDisplay` (OSMD), ported from `MelodicaTrainer`'s `midiNotation.ts`.
@@ -853,6 +943,19 @@ export function serializeStaffMusicXml(
   model: StaffNotationModel,
   options: SerializeStaffMusicXmlOptions = {},
 ): string {
+  const effectiveFingeringMode: StaffFingeringMode | undefined =
+    options.fingeringMode ??
+    (options.showFingers === undefined ? model.fingeringMode : undefined);
+
+  const visibleFingerings: ReadonlyMap<string, number> | null =
+    effectiveFingeringMode !== undefined
+      ? selectVisibleFingerings(
+          collectSparseNotesFromModel(model),
+          effectiveFingeringMode,
+          60 / Math.max(20, model.bpm || 120),
+        )
+      : null;
+
   const title = escapeXml(options.title ?? "Piano Score");
   const lines: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -893,7 +996,7 @@ export function serializeStaffMusicXml(
     }
 
     for (const ev of measure.trebleEvents) {
-      lines.push(renderVoiceEventMusicXml(ev, 1, 1, options));
+      lines.push(renderVoiceEventMusicXml(ev, 1, 1, options, visibleFingerings));
     }
 
     const measureUnits = measure.endUnit - measure.startUnit;
@@ -902,7 +1005,7 @@ export function serializeStaffMusicXml(
     lines.push("      </backup>");
 
     for (const ev of measure.bassEvents) {
-      lines.push(renderVoiceEventMusicXml(ev, 2, 2, options));
+      lines.push(renderVoiceEventMusicXml(ev, 2, 2, options, visibleFingerings));
     }
 
     lines.push("    </measure>");

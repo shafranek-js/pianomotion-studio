@@ -407,6 +407,29 @@ export interface InspectorTranslations {
   developerTools: string;
 }
 
+export interface NotationTranslations {
+  ribbon: string;
+  split: string;
+  sheet: string;
+  paperTheme: string;
+  darkTheme: string;
+  zoomOut: string;
+  zoomAuto: string;
+  zoomIn: string;
+  fingersOff: string;
+  fingersKey: string;
+  fingersAll: string;
+  noteNames: string;
+  fallingNotes: string;
+  originalScore: string;
+  quantizedMidi: string;
+  quantization: string;
+  loopHint: string;
+  clearLoop: string;
+  splitterLabel: string;
+  fallbackLinearHint: string;
+}
+
 export interface TranslationDictionary {
   common: CommonTranslations;
   welcome: WelcomeTranslations;
@@ -425,6 +448,7 @@ export interface TranslationDictionary {
   rail: RailTranslations;
   practice: PracticeTranslations;
   inspector: InspectorTranslations;
+  notation: NotationTranslations;
 }
 
 export type TranslationKey = {

@@ -308,10 +308,49 @@ describe("Multi-format Score Import Pipeline", () => {
       const importedMxl = await importScoreBytesToMidi("prelude.mxl", zipped);
       expect(importedMxl.sourceFormat).toBe("mxl");
       expect(importedMxl.title).toBe("Two-Hand Prelude in C");
+      expect(importedMxl.sourceMusicXml).toBe(samplePianoMusicXml);
 
       const importedMlx = await importScoreBytesToMidi("prelude.mlx", zipped);
       expect(importedMlx.sourceFormat).toBe("mxl");
       expect(importedMlx.midiBytes.byteLength).toBe(importedMxl.midiBytes.byteLength);
+      expect(importedMlx.sourceMusicXml).toBe(samplePianoMusicXml);
+    });
+
+    it("preserves sourceMusicXml for .musicxml and .mxl imports and leaves it undefined for .mid", async () => {
+      const importedXml = await importScoreBytesToMidi("prelude.musicxml", strToU8(samplePianoMusicXml));
+      expect(importedXml.sourceFormat).toBe("musicxml");
+      expect(importedXml.sourceMusicXml).toBe(samplePianoMusicXml);
+      expect(importedXml.sourceMusicXml).toContain("<work-title>Two-Hand Prelude in C</work-title>");
+
+      const containerXml = `<?xml version="1.0" encoding="UTF-8"?>
+<container>
+  <rootfiles>
+    <rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/>
+  </rootfiles>
+</container>`;
+      const zipped = zipSync({
+        "META-INF/container.xml": strToU8(containerXml),
+        "score.musicxml": strToU8(samplePianoMusicXml),
+      });
+      const importedMxl = await importScoreBytesToMidi("prelude.mxl", zipped);
+      expect(importedMxl.sourceFormat).toBe("mxl");
+      expect(importedMxl.sourceMusicXml).toBe(samplePianoMusicXml);
+
+      const rawMid = writeCanonicalMidiFile({
+        title: "Plain MIDI",
+        ppq: 480,
+        tempos: [{ tick: 0, bpm: 120 }],
+        tracks: [
+          {
+            name: "Piano",
+            hand: "right",
+            notes: [{ pitch: 60, startTick: 0, durationTicks: 480, velocity: 80 }],
+          },
+        ],
+      });
+      const importedMid = await importScoreBytesToMidi("plain.mid", rawMid);
+      expect(importedMid.sourceFormat).toBe("midi");
+      expect(importedMid.sourceMusicXml).toBeUndefined();
     });
   });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { TempoChange } from "@handthesia/contracts";
 import {
   buildStaffNotation,
   resolveKeySignatureFifths,
@@ -97,5 +98,69 @@ describe("staffNotationBuilder", () => {
     expect(xml).toContain('<clef number="1">');
     expect(xml).toContain('<clef number="2">');
     expect(xml).toContain("<fingering>1·C4</fingering>");
+  });
+
+  it("uses tempoMap to compute variable-tempo measureSpans and event timings", () => {
+    // Bar 1: 4 quarters @ 120 BPM (0.0s .. 2.0s)
+    // Bar 2: 4 quarters @ 60 BPM (2.0s .. 6.0s)
+    const tempoMap: TempoChange[] = [
+      { timeSeconds: 0, microsecondsPerQuarterNote: 500_000, eventOrdinal: 0 },
+      { timeSeconds: 2.0, microsecondsPerQuarterNote: 1_000_000, eventOrdinal: 1 },
+    ];
+    const model = buildStaffNotation(
+      [
+        { noteId: "b1-q1", pitch: 60, startSeconds: 0.0, endSeconds: 0.5, hand: "right", finger: 1 },
+        { noteId: "b1-q2", pitch: 62, startSeconds: 0.5, endSeconds: 1.0, hand: "right", finger: 2 },
+        { noteId: "b2-q1", pitch: 64, startSeconds: 2.0, endSeconds: 3.0, hand: "right", finger: 3 },
+        { noteId: "b2-q2", pitch: 65, startSeconds: 3.0, endSeconds: 4.0, hand: "right", finger: 4 },
+      ],
+      { bpm: 120, beatsPerBar: 4, beatType: 4, tempoMap },
+    );
+
+    expect(model.tempoMap).toEqual(tempoMap);
+    expect(model.measures.length).toBe(2);
+    expect(model.measureSpans).toEqual([
+      { number: 1, startSeconds: 0, endSeconds: 2, startQuarters: 0, endQuarters: 4 },
+      { number: 2, startSeconds: 2, endSeconds: 6, startQuarters: 4, endQuarters: 8 },
+    ]);
+    expect(model.durationSeconds).toBeCloseTo(6.0, 6);
+
+    const bar2Played = model.measures[1]!.trebleEvents.filter((e) => !e.isRest);
+    expect(bar2Played.length).toBe(2);
+    expect(bar2Played[0]!.durationType).toBe("quarter");
+    expect(bar2Played[0]!.startSeconds).toBeCloseTo(2.0, 6);
+    expect(bar2Played[0]!.endSeconds).toBeCloseTo(3.0, 6);
+    expect(bar2Played[1]!.startSeconds).toBeCloseTo(3.0, 6);
+    expect(bar2Played[1]!.endSeconds).toBeCloseTo(4.0, 6);
+  });
+
+  it("supports fingeringMode off, key (with manual override), and all in serializeStaffMusicXml", () => {
+    const model = buildStaffNotation(
+      [
+        { noteId: "n0", pitch: 60, startSeconds: 0.0, endSeconds: 0.5, hand: "right", finger: 1 },
+        { noteId: "n1", pitch: 62, startSeconds: 0.5, endSeconds: 1.0, hand: "right", finger: 2 },
+        { noteId: "n2", pitch: 64, startSeconds: 1.0, endSeconds: 1.5, hand: "right", finger: 3 },
+        { noteId: "n3", pitch: 65, startSeconds: 1.5, endSeconds: 2.0, hand: "right", finger: 1 }, // thumb-under
+      ],
+      {
+        bpm: 120,
+        beatsPerBar: 4,
+        fingeringAssignments: [
+          { noteId: "n1", hand: "right", finger: 2, isManual: true },
+        ],
+      },
+    );
+
+    const offXml = serializeStaffMusicXml(model, { fingeringMode: "off" });
+    expect(offXml).not.toContain("<fingering>");
+
+    const keyXml = serializeStaffMusicXml(model, { fingeringMode: "key" });
+    const keyMatches = [...keyXml.matchAll(/<fingering>([^<]+)<\/fingering>/g)].map((m) => m[1]);
+    // n0 (start: 1), n1 (manual: 2), n3 (thumb-under: 1); n2 (3) is omitted
+    expect(keyMatches).toEqual(["1", "2", "1"]);
+
+    const allXml = serializeStaffMusicXml(model, { fingeringMode: "all" });
+    const allMatches = [...allXml.matchAll(/<fingering>([^<]+)<\/fingering>/g)].map((m) => m[1]);
+    expect(allMatches).toEqual(["1", "2", "3", "1"]);
   });
 });

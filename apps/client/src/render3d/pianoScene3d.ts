@@ -300,6 +300,8 @@ export class PianoScene3D {
   private motionBuffer: MotionBuffer | null = null;
   private skinSettings: SkinSettings = normalizeSkinSettings();
   private showFingerLabels = false;
+  private showFallingNotes = true;
+  private fallingNotesOpacity = 1;
   private testingKeyContact = true;
   private currentTransportTime = 0;
   private leadInDurationSeconds = 2;
@@ -632,6 +634,18 @@ export class PianoScene3D {
     if (settings.showFingerLabels !== undefined) {
       this.showFingerLabels = settings.showFingerLabels;
     }
+    if (settings.showFallingNotes !== undefined || settings.fallingNotesOpacity !== undefined) {
+      if (settings.showFallingNotes !== undefined) {
+        this.showFallingNotes = settings.showFallingNotes;
+      }
+      if (
+        settings.fallingNotesOpacity !== undefined &&
+        Number.isFinite(settings.fallingNotesOpacity)
+      ) {
+        this.fallingNotesOpacity = THREE.MathUtils.clamp(settings.fallingNotesOpacity, 0, 1);
+      }
+      this.fallingNotes3D.setBlocksDisplay(this.showFallingNotes, this.fallingNotesOpacity);
+    }
     if (settings.skinStyle !== undefined || settings.showHandShadow !== undefined) {
       this.skinSettings = normalizeSkinSettings({
         ...this.skinSettings,
@@ -940,7 +954,10 @@ export class PianoScene3D {
       if (rollbackErrors.length > 0) {
         const cause = error instanceof Error ? error.message : String(error);
         const rollbackCause = rollbackErrors.map(item => item instanceof Error ? item.message : String(item)).join("; ");
-        throw new Error(`Could not apply the two-hand pose atomically (${cause}); rollback also failed (${rollbackCause}).`);
+        throw new Error(
+          `Could not apply the two-hand pose atomically (${cause}); rollback also failed (${rollbackCause}).`,
+          { cause: error },
+        );
       }
       this.leftHand3D.refreshPoseEdit();
       this.rightHand3D.refreshPoseEdit();

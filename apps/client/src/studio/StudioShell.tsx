@@ -44,8 +44,8 @@ import {
 import {
   DEFAULT_STUDIO_LAYOUT_PREFERENCES,
   loadStudioLayoutPreferences,
+  patchStudioLayoutPreferences,
   sanitizeStudioLayoutPreferences,
-  saveStudioLayoutPreferences,
 } from "./layoutPreferences.ts";
 import type {
   InspectorTab,
@@ -288,15 +288,33 @@ export function StudioShell(props: StudioShellProps) {
 
   useEffect(() => {
     if (!preferencesReady) return;
+    const shellPatch = {
+      activePanel: preferences.activePanel,
+      pinnedSide: preferences.pinnedSide,
+      leftWidth: preferences.leftWidth,
+      rightWidth: preferences.rightWidth,
+      splitRatio: preferences.splitRatio,
+      inspectorTab: preferences.inspectorTab,
+      focusMode: preferences.focusMode,
+    };
     const timer = window.setTimeout(() => {
-      void saveStudioLayoutPreferences(preferences).then(() => {
+      void patchStudioLayoutPreferences(shellPatch).then(() => {
         setPreferenceSaveError(false);
       }).catch(() => {
         setPreferenceSaveError(true);
       });
     }, 160);
     return () => window.clearTimeout(timer);
-  }, [preferences, preferencesReady]);
+  }, [
+    preferences.activePanel,
+    preferences.pinnedSide,
+    preferences.leftWidth,
+    preferences.rightWidth,
+    preferences.splitRatio,
+    preferences.inspectorTab,
+    preferences.focusMode,
+    preferencesReady,
+  ]);
 
   useEffect(() => {
     const updateWidth = () => {

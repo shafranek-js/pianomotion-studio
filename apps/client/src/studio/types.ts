@@ -11,6 +11,11 @@ export function normalizeStudioView(value: unknown): StudioView {
 
 export type InspectorTab = "scene" | "pianist" | "audio" | "diagnostics";
 
+export type StaffLayoutMode = "ribbon" | "split" | "sheet";
+export type StaffThemeMode = "paper" | "dark";
+export type StaffFingeringMode = "off" | "key" | "all";
+export type StaffZoomSetting = number | "auto";
+
 export interface StudioStatus {
   kind: "idle" | "loading" | "calculating" | "saving" | "saved" | "modified" | "warning" | "error";
   message: string;
@@ -27,6 +32,12 @@ export interface StudioLayoutPreferences {
   splitRatio: number;
   inspectorTab: InspectorTab;
   focusMode: boolean;
+  staffLayout: StaffLayoutMode;
+  staffTheme: StaffThemeMode;
+  staffSplitRatio: number;
+  staffZoom: StaffZoomSetting;
+  staffFingeringMode: StaffFingeringMode;
+  staffShowFallingNotesInSplit: boolean;
 }
 
 export interface StudioWorkspaceLayout {

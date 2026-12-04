@@ -807,7 +807,7 @@ export function parseMusicXmlToCanonicalScore(xmlText: string): CanonicalScore {
  */
 export function convertMusicXmlBytesToMidi(
   input: ArrayBuffer | Uint8Array,
-): { midiBytes: ArrayBuffer; score: CanonicalScore } {
+): { midiBytes: ArrayBuffer; score: CanonicalScore; sourceMusicXml: string } {
   const xmlText = extractMusicXmlText(input);
   const score = parseMusicXmlToCanonicalScore(xmlText);
   const midiUint8 = writeCanonicalMidiFile(score);
@@ -816,5 +816,6 @@ export function convertMusicXmlBytesToMidi(
   return {
     midiBytes: copy.buffer,
     score,
+    sourceMusicXml: xmlText,
   };
 }

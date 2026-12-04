@@ -15,6 +15,7 @@ export interface ImportedScoreResult {
   sourceFormat: ScoreFileFormat;
   title?: string;
   originalFilename: string;
+  sourceMusicXml?: string;
 }
 
 /**
@@ -53,12 +54,13 @@ export async function importScoreBytesToMidi(
     case "musicxml":
     case "mxl": {
       options?.onProgress?.(`Converting MusicXML score ${filename}…`);
-      const { midiBytes, score } = convertMusicXmlBytesToMidi(bytes);
+      const { midiBytes, score, sourceMusicXml } = convertMusicXmlBytesToMidi(bytes);
       return {
         midiBytes,
         sourceFormat: format,
         title: score.title,
         originalFilename: filename,
+        sourceMusicXml,
       };
     }
 

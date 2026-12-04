@@ -524,4 +524,89 @@ describe("PianoScene3D fixed viewport", () => {
       scene.destroy();
     }
   });
+
+  it("hides and fades falling note blocks without disrupting rendered timings, key depression, or hand updates", () => {
+    const scene = makeScene("anatomical");
+    try {
+      scene.setNotes([sourceNote({ noteId: "n-split", pitch: 60, startSeconds: 1, endSeconds: 4, hand: "left", finger: 1 })]);
+      const plan = emptyPerformancePlan();
+      plan.events = [
+        { type: "press", noteId: "n-split", pitch: 60, velocity: 90, timeSeconds: 1.5 },
+        { type: "release", noteId: "n-split", timeSeconds: 3.5 },
+      ];
+      scene.setPerformancePlan(plan);
+      scene.setMotionPlan(motionPlan());
+
+      const handUpdate = leftHandUpdate(scene);
+      const fallingNotes3D = (scene as unknown as { fallingNotes3D: FallingNotes3DView }).fallingNotes3D;
+      const activeNoteGlow = (fallingNotes3D as unknown as { activeNoteGlow: { mesh: THREE.InstancedMesh } }).activeNoteGlow;
+      const noteMaterial = (fallingNotes3D as unknown as { noteMaterial: THREE.MeshPhysicalMaterial }).noteMaterial;
+      const highwayDeck = fallingNotes3D.group.getObjectByName("grand-piano-highway-deck");
+
+      scene.setDisplaySettings({ showFallingNotes: false });
+      expect(fallingNotes3D.instancedMesh.visible).toBe(false);
+      expect(activeNoteGlow.mesh.visible).toBe(false);
+      expect(highwayDeck?.visible).toBe(true);
+
+      // Partial updates to unrelated settings must preserve showFallingNotes: false.
+      scene.setDisplaySettings({ showFingerLabels: true });
+      expect(fallingNotes3D.instancedMesh.visible).toBe(false);
+      expect(activeNoteGlow.mesh.visible).toBe(false);
+
+      // Rendered note timings, key depression, and hand updates must remain accurate while blocks are hidden.
+      scene.update(2.0);
+      expect(fallingNotes3D.getRenderedNoteTimings()).toEqual([
+        expect.objectContaining({ noteId: "n-split", pitch: 60, startSeconds: 1.5, endSeconds: 3.5 }),
+      ]);
+      expect(isKeyPressed(scene, 60)).toBe(true);
+      expect(handUpdate).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        true,
+        0,
+        [],
+        undefined,
+        2.0,
+        2,
+      );
+
+      scene.update(4.0);
+      expect(isKeyPressed(scene, 60)).toBe(false);
+      expect(handUpdate).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        true,
+        1,
+        [],
+        undefined,
+        4.0,
+        2,
+      );
+
+      // Restoring visibility with translucent opacity makes blocks visible and transparent.
+      const opaqueVersion = noteMaterial.version;
+      scene.setDisplaySettings({ showFallingNotes: true, fallingNotesOpacity: 0.4 });
+      expect(fallingNotes3D.instancedMesh.visible).toBe(true);
+      expect(activeNoteGlow.mesh.visible).toBe(true);
+      expect(noteMaterial.transparent).toBe(true);
+      expect(noteMaterial.opacity).toBeCloseTo(0.4);
+      expect(noteMaterial.version).toBe(opaqueVersion + 1);
+
+      // Adjusting opacity while remaining translucent must not recompile the material shader.
+      const translucentVersion = noteMaterial.version;
+      scene.setDisplaySettings({ fallingNotesOpacity: 0.65 });
+      expect(noteMaterial.transparent).toBe(true);
+      expect(noteMaterial.opacity).toBeCloseTo(0.65);
+      expect(noteMaterial.version).toBe(translucentVersion);
+
+      // Restoring full opacity returns material to opaque mode.
+      scene.setDisplaySettings({ fallingNotesOpacity: 1 });
+      expect(fallingNotes3D.instancedMesh.visible).toBe(true);
+      expect(noteMaterial.transparent).toBe(false);
+      expect(noteMaterial.opacity).toBe(1);
+      expect(noteMaterial.version).toBe(translucentVersion + 1);
+    } finally {
+      scene.destroy();
+    }
+  });
 });

@@ -122,5 +122,81 @@ describe("StudioWorkspace", () => {
     expect(shellMarkup).toContain('aria-label="3D camera preset"');
     expect(shellMarkup).toContain('<option value="side_arch" selected="">Side Arch</option>');
   });
+
+  it("renders stacked sheet pane and accessible horizontal splitter in split layout", () => {
+    const markup = renderToStaticMarkup(
+      <StudioWorkspace
+        viewMode="performance"
+        scene={<canvas aria-label="Piano scene" />}
+        chordRibbon={<div data-testid="chord-ribbon">C maj</div>}
+        staffRibbon={<div data-testid="mock-staff">Score</div>}
+        staffLayout="split"
+        staffSplitRatio={0.62}
+        waveform={<div data-testid="mock-waveform">Wave</div>}
+      />,
+    );
+
+    expect(markup).toContain("is-staff-split");
+    expect(markup).toContain('data-testid="studio-staff-pane"');
+    expect(markup).toContain('data-testid="studio-staff-splitter"');
+    expect(markup).toContain('role="separator"');
+    expect(markup).toContain('aria-orientation="horizontal"');
+    expect(markup).toContain('aria-valuemin="35"');
+    expect(markup).toContain('aria-valuemax="80"');
+    expect(markup).toContain('aria-valuenow="62"');
+    expect(markup).toContain('data-testid="mock-staff"');
+    expect(markup).toContain('data-testid="chord-ribbon"');
+    expect(markup).toContain('aria-label="Piano scene"');
+    expect(markup).toContain('data-testid="mock-waveform"');
+    expect(markup).not.toContain('data-testid="studio-top-ribbons"');
+    expect(markup).not.toContain("is-sheet-hidden");
+  });
+
+  it("keeps the persistent scene mounted in DOM with is-sheet-hidden during Pure Sheet layout", () => {
+    const markup = renderToStaticMarkup(
+      <StudioWorkspace
+        viewMode="play_along"
+        scene={<canvas aria-label="Persistent WebGL canvas" />}
+        staffRibbon={<div data-testid="mock-staff">Full Score</div>}
+        staffLayout="sheet"
+      />,
+    );
+
+    expect(markup).toContain("is-staff-sheet");
+    expect(markup).toContain('data-testid="studio-staff-pane"');
+    expect(markup).toContain('data-testid="mock-staff"');
+    expect(markup).toContain('class="studio-workspace-layout__scene-host is-sheet-hidden"');
+    expect(markup).toContain('aria-label="Persistent WebGL canvas"');
+    expect(markup).not.toContain('data-testid="studio-staff-splitter"');
+    expect(markup).not.toContain('data-testid="studio-top-ribbons"');
+  });
+
+  it("preserves legacy top-ribbons overlay in ribbon layout and hides staff panes in editor mode", () => {
+    const ribbonMarkup = renderToStaticMarkup(
+      <StudioWorkspace
+        viewMode="performance"
+        scene={<canvas aria-label="Piano scene" />}
+        staffRibbon={<div data-testid="mock-staff">Ribbon Score</div>}
+        staffLayout="ribbon"
+      />,
+    );
+    expect(ribbonMarkup).toContain('data-testid="studio-top-ribbons"');
+    expect(ribbonMarkup).toContain('data-testid="mock-staff"');
+    expect(ribbonMarkup).not.toContain('data-testid="studio-staff-pane"');
+    expect(ribbonMarkup).not.toContain('data-testid="studio-staff-splitter"');
+
+    const editorMarkup = renderToStaticMarkup(
+      <StudioWorkspace
+        viewMode="editor"
+        scene={<canvas aria-label="Piano scene" />}
+        staffRibbon={<div data-testid="mock-staff">Score</div>}
+        staffLayout="split"
+      />,
+    );
+    expect(editorMarkup).not.toContain('data-testid="studio-staff-pane"');
+    expect(editorMarkup).not.toContain('data-testid="studio-staff-splitter"');
+    expect(editorMarkup).not.toContain("is-sheet-hidden");
+    expect(editorMarkup).toContain('aria-label="Piano scene"');
+  });
 });
 

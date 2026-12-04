@@ -30,6 +30,9 @@ export const PROFILES_STORE = "profiles";
 export const SETTINGS_STORE = "settings";
 export const SESSION_STORE = "session";
 
+/** Maximum allowed character length for persisted raw MusicXML text (10 MiB). */
+export const MAX_SOURCE_MUSICXML_CHARS = 10 * 1024 * 1024;
+
 /**
  * Custom error thrown when an IndexedDB write operation fails due to storage quota limits.
  */
@@ -100,6 +103,8 @@ export interface SavedProject {
   resourcePayloads?: Record<string, ArrayBuffer>;
   sourceContext?: ProjectSourceContext;
   practiceState?: PracticeState;
+  /** Original MusicXML text when the project was imported from MusicXML/MXL. */
+  sourceMusicXml?: string;
 }
 
 /**
@@ -134,6 +139,10 @@ export const SavedProjectSchema = z.object({
   ).optional(),
   sourceContext: ProjectSourceContextSchema.optional(),
   practiceState: PracticeStateSchema.optional(),
+  sourceMusicXml: z
+    .string()
+    .max(MAX_SOURCE_MUSICXML_CHARS, "Saved sourceMusicXml exceeds the 10 MiB limit.")
+    .optional(),
 });
 
 /**
@@ -216,6 +225,9 @@ export function validateSavedProject(input: unknown): SavedProject {
         !bytesEqual(project.resourcePayloads[source.path]!, project.rawMidiBytes)) {
       throw new Error("The source MIDI payload and rawMidiBytes must contain the same original bytes.");
     }
+  }
+  if (project.sourceMusicXml !== undefined && project.sourceMusicXml.length === 0) {
+    delete project.sourceMusicXml;
   }
   return project;
 }
@@ -386,6 +398,9 @@ export async function saveProject(project: SavedProject): Promise<void> {
     resources: validated.resources ?? [],
     resourcePayloads: validated.resourcePayloads ?? {},
   };
+  if (typeof record.sourceMusicXml !== "string" || record.sourceMusicXml.length === 0) {
+    delete record.sourceMusicXml;
+  }
 
   return new Promise<void>((resolve, reject) => {
     let settled = false;

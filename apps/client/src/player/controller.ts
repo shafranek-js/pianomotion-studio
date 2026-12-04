@@ -188,6 +188,7 @@ export async function analyzeSavedProjectCandidate(
     sourceContext,
     sourceDescriptor: settledResult.resource,
     ...(project.practiceState ? { practiceState: project.practiceState } : {}),
+    ...(project.sourceMusicXml ? { sourceMusicXml: project.sourceMusicXml } : {}),
   };
   return {
     result: settledResult,

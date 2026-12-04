@@ -1,25 +1,312 @@
+/* Root containers across layouts */
 .ribbon {
   display: flex;
+  flex-direction: column;
   align-items: stretch;
-  background: rgba(8, 11, 18, 0.97);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
-  min-height: 120px;
+  min-height: 154px;
   transition: height 160ms ease-out;
   user-select: none;
   overflow: hidden;
   z-index: 12;
+}
+
+.splitPane,
+.sheetPane {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  user-select: none;
+  overflow: hidden;
+}
+
+/* Themes */
+.themePaper {
+  background: #faf8f3;
+  color: #1e293b;
+  border-bottom: 1px solid #d6d0c4;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+}
+
+.themeDark {
+  background: #0b0f17;
+  color: #e2e8f0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
+/* Compact studio notation toolbar (~34px) */
+.toolbar {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 3px 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  font-size: 11.5px;
+  line-height: 1;
+}
+
+.toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.themePaper .toolbar {
+  background: #f1ede4;
+  border-bottom: 1px solid #dfd8ca;
+  color: #334155;
+}
+
+.themeDark .toolbar {
+  background: #111622;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.toolbarGroup {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+}
+
+.themePaper .toolbarGroup {
+  background: #e7e1d5;
+  border: 1px solid #d7cfc0;
+}
+
+.themeDark .toolbarGroup {
+  background: #0a0e17;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.toolbarBtn,
+.toolbarIconBtn {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.toolbarIconBtn {
+  width: 22px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.toolbarStandaloneBtn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+}
+
+.themePaper .toolbarStandaloneBtn {
+  background: #f8f5ee;
+  border-color: #d7cfc0;
+}
+
+.themeDark .toolbarStandaloneBtn {
+  background: #171d2b;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.themePaper .toolbarBtn:hover:not(:disabled),
+.themePaper .toolbarIconBtn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+
+.themeDark .toolbarBtn:hover:not(:disabled),
+.themeDark .toolbarIconBtn:hover:not(:disabled) {
+  background: rgba(148, 163, 184, 0.14);
+  color: #f8fafc;
+}
+
+.themePaper .toolbarBtnActive {
+  background: #ffffff;
+  border-color: #0284c7;
+  color: #0369a1;
+  box-shadow: 0 1px 2px rgba(2, 132, 199, 0.14);
+}
+
+.themeDark .toolbarBtnActive {
+  background: rgba(115, 212, 188, 0.16);
+  border-color: rgba(115, 212, 188, 0.6);
+  color: #73d4bc;
+}
+
+.toolbarBtn:disabled,
+.toolbarIconBtn:disabled,
+.toolbarSelect:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.themePaper .toolbarBtn:focus-visible,
+.themePaper .toolbarIconBtn:focus-visible,
+.themePaper .toolbarSelect:focus-visible {
+  outline: 2px solid #0284c7;
+  outline-offset: 1px;
+}
+
+.themeDark .toolbarBtn:focus-visible,
+.themeDark .toolbarIconBtn:focus-visible,
+.themeDark .toolbarSelect:focus-visible {
+  outline: 2px solid #73d4bc;
+  outline-offset: 1px;
+}
+
+.themeSwatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  flex: 0 0 auto;
+}
+
+.themeSwatch[data-theme="paper"] {
+  background: #faf8f3;
+  border-color: #64748b;
+}
+
+.themeSwatch[data-theme="dark"] {
+  background: #0f172a;
+  border-color: #94a3b8;
+}
+
+.toolbarSpacer {
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+.clearLoopBtn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+}
+
+.themePaper .clearLoopBtn {
+  background: rgba(2, 132, 199, 0.12);
+  border-color: rgba(2, 132, 199, 0.45);
+  color: #0369a1;
+}
+
+.themeDark .clearLoopBtn {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(125, 211, 252, 0.5);
+  color: #7dd3fc;
+}
+
+.sourceBadge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.themePaper .sourceBadge[data-source-kind="musicxml"] {
+  background: rgba(3, 105, 161, 0.12);
+  border: 1px solid rgba(3, 105, 161, 0.35);
+  color: #075985;
+}
+
+.themeDark .sourceBadge[data-source-kind="musicxml"] {
+  background: rgba(56, 189, 248, 0.15);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #7dd3fc;
+}
+
+.themePaper .sourceBadge[data-source-kind="midi"] {
+  background: rgba(100, 116, 139, 0.12);
+  border: 1px solid rgba(100, 116, 139, 0.3);
+  color: #475569;
+}
+
+.themeDark .sourceBadge[data-source-kind="midi"] {
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+}
+
+.sourceBadgeFallback {
+  cursor: help;
+}
+
+.themePaper .sourceBadgeFallback {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(217, 119, 6, 0.45);
+  color: #92400e;
+}
+
+.themeDark .sourceBadgeFallback {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
+
+.toolbarSelect {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.themePaper .toolbarSelect {
+  background: #ffffff;
+  border: 1px solid #cfc7b7;
+  color: #1e293b;
+}
+
+.themeDark .toolbarSelect {
+  background: #171d2b;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+}
+
+/* Scroll tracks */
 .scrollTrack {
-  flex: 1;
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  height: 100%;
+  min-height: 0;
   overflow-x: auto;
   overflow-y: hidden;
   position: relative;
-  background: #080b12;
   scrollbar-width: none;
   -ms-overflow-style: none;
   cursor: pointer;
@@ -29,6 +316,53 @@
   display: none;
 }
 
+.scrollTrackVertical {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  position: relative;
+  cursor: pointer;
+  scrollbar-width: thin;
+}
+
+.themePaper .scrollTrack,
+.themePaper .scrollTrackVertical {
+  background: #faf8f3;
+  scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+}
+
+.themeDark .scrollTrack,
+.themeDark .scrollTrackVertical {
+  background: #0b0f17;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.scrollTrackVertical::-webkit-scrollbar {
+  width: 8px;
+}
+
+.scrollTrackVertical::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.themePaper .scrollTrackVertical::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.38);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.themeDark .scrollTrackVertical::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.32);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Engraving stages */
 .sheetStage {
   position: relative;
   display: inline-flex;
@@ -38,7 +372,27 @@
   padding: 0 16px;
 }
 
-/* Dark-mode OSMD filter ported directly from MelodicaTrainer styles.css */
+.sheetStageVertical {
+  box-sizing: border-box;
+  position: relative;
+  width: 100%;
+  min-height: 100%;
+  padding: 6px 14px 28px;
+}
+
+/* Paper-mode OSMD host (no CSS inversion!) */
+.osmdPaper {
+  display: flex;
+  align-items: center;
+  min-width: max-content;
+  height: 100%;
+}
+
+.osmdPaperVertical {
+  width: 100%;
+}
+
+/* Dark-mode OSMD filter ported from MelodicaTrainer styles.css */
 .osmdDark {
   display: flex;
   align-items: center;
@@ -47,19 +401,27 @@
   filter: invert(90%) hue-rotate(180deg) brightness(1.2);
 }
 
-.osmdDark :global(svg path[fill="none"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)) {
+.osmdDarkVertical {
+  width: 100%;
+  filter: invert(90%) hue-rotate(180deg) brightness(1.2);
+}
+
+.osmdDark :global(svg path[fill="none"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)),
+.osmdDarkVertical :global(svg path[fill="none"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)) {
   stroke: #9ca3af !important;
   stroke-width: 1px !important;
 }
 
-.osmdDark :global(svg rect[width="1"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)) {
+.osmdDark :global(svg rect[width="1"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)),
+.osmdDarkVertical :global(svg rect[width="1"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)) {
   fill: #9ca3af !important;
   width: 1px !important;
   stroke: none !important;
   stroke-width: 0px !important;
 }
 
-.osmdDark :global(svg rect:not([width="1"]):not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)) {
+.osmdDark :global(svg rect:not([width="1"]):not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)),
+.osmdDarkVertical :global(svg rect:not([width="1"]):not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)) {
   fill: #9ca3af !important;
   stroke: none !important;
   stroke-width: 0px !important;
@@ -70,14 +432,38 @@
   position: absolute;
   top: 8px;
   bottom: 8px;
-  left: 16px;
+  left: 0;
   width: 3px;
   border-radius: 999px;
+  pointer-events: none;
+  will-change: transform;
+  z-index: 5;
+}
+
+.playheadVertical {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  height: 110px;
+  border-radius: 999px;
+  pointer-events: none;
+  will-change: transform;
+  z-index: 5;
+}
+
+.themeDark .playhead,
+.themeDark .playheadVertical {
   background: rgba(16, 185, 129, 0.88);
   box-shadow:
     0 0 0 1px rgba(6, 95, 70, 0.55),
     0 0 12px rgba(16, 185, 129, 0.65);
-  pointer-events: none;
-  will-change: transform;
-  z-index: 5;
+}
+
+.themePaper .playhead,
+.themePaper .playheadVertical {
+  background: rgba(2, 132, 199, 0.88);
+  box-shadow:
+    0 0 0 1px rgba(3, 105, 161, 0.35),
+    0 0 10px rgba(2, 132, 199, 0.42);
 }
