@@ -106,6 +106,13 @@ describe("applyFingeringOverlayToMusicXml", () => {
     expect(result.xml).toBe(SAMPLE_PIANO_XML);
     expect(result.appliedCount).toBe(0);
     expect(result.authoredCount).toBe(1);
+    expect(result.noteEvents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ measureNumber: 1, quarterPos: 0, midi: 60, staff: "treble", authoredFinger: 1 }),
+        expect.objectContaining({ measureNumber: 1, quarterPos: 3, midi: 65, tieStart: true, tieStop: false }),
+        expect.objectContaining({ measureNumber: 2, quarterPos: 4, midi: 65, tieStop: true }),
+      ]),
+    );
     expect(result.measureSpans).toEqual([
       { number: 1, startQuarters: 0, endQuarters: 4, startSeconds: 0, endSeconds: 2 },
       { number: 2, startQuarters: 4, endQuarters: 8, startSeconds: 2, endSeconds: 6 },

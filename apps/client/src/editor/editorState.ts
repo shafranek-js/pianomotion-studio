@@ -240,14 +240,14 @@ export class EditorStateManager {
    * Executes a real fingering edit. Selection-only and no-op commands do not
    * enter history or publish an edit event to the host.
    */
-  public executeCommand(cmd: EditorAction): FingeringPlan {
+  public executeCommand(cmd: EditorAction, advanceStepEntry = true): FingeringPlan {
     const candidate = cmd.apply(this._currentPlan);
     const candidateAssignments = new Map(
       candidate.assignments.map((assignment) => [assignment.noteId, assignment]),
     );
     const fingerAssignment = cmd.type === "ASSIGN_FINGER" ? cmd.fingerAssignment : undefined;
     const shouldAutoAdvance =
-      this._stepEntryMode &&
+      advanceStepEntry && this._stepEntryMode &&
       fingerAssignment !== undefined &&
       typeof fingerAssignment.finger === "number" &&
       Number.isInteger(fingerAssignment.finger) &&

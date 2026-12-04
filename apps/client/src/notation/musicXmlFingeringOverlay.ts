@@ -5,6 +5,7 @@ import {
   type StaffFingeringMode,
 } from "./sparseFingering";
 import type { TempoTimeline } from "./tempoTimeline";
+import type { OriginalXmlNoteEvent } from "./noteheadBindings";
 
 export interface OriginalXmlMeasureSpan {
   readonly number: number;
@@ -18,6 +19,7 @@ export interface MusicXmlOverlayResult {
   readonly ok: boolean;
   readonly xml: string;
   readonly measureSpans: readonly OriginalXmlMeasureSpan[];
+  readonly noteEvents: readonly OriginalXmlNoteEvent[];
   readonly appliedCount: number;
   readonly authoredCount: number;
   readonly reason: string | null;
@@ -376,6 +378,7 @@ function failResult(originalXml: string, reason: string): MusicXmlOverlayResult 
     ok: false,
     xml: originalXml,
     measureSpans: [],
+    noteEvents: [],
     appliedCount: 0,
     authoredCount: 0,
     reason,
@@ -434,6 +437,7 @@ export function applyFingeringOverlayToMusicXml(
   let measureStartQuarters = 0;
 
   const measureSpans: OriginalXmlMeasureSpan[] = [];
+  const noteEvents: OriginalXmlNoteEvent[] = [];
   const candidates: CandidateXmlNote[] = [];
   let authoredCount = 0;
 
@@ -555,18 +559,19 @@ export function applyFingeringOverlayToMusicXml(
           ),
         );
 
+        let tieStart = false;
         let tieStop = false;
         for (const tie of child.childrenNamed("tie")) {
-          if (tie.getAttribute("type")?.toLowerCase() === "stop") {
-            tieStop = true;
-          }
+          const tieType = tie.getAttribute("type")?.toLowerCase();
+          if (tieType === "start") tieStart = true;
+          if (tieType === "stop") tieStop = true;
         }
         const notations = child.child("notations");
         if (notations) {
           for (const tied of notations.childrenNamed("tied")) {
-            if (tied.getAttribute("type")?.toLowerCase() === "stop") {
-              tieStop = true;
-            }
+            const tieType = tied.getAttribute("type")?.toLowerCase();
+            if (tieType === "start") tieStart = true;
+            if (tieType === "stop") tieStop = true;
           }
         }
 
@@ -575,6 +580,24 @@ export function applyFingeringOverlayToMusicXml(
           ?.child("fingering");
         const hasAuthoredFingering =
           existingFingering !== undefined && existingFingering.text.trim().length > 0;
+        const rawAuthoredFinger = Number.parseInt(
+          existingFingering?.text.trim() ?? "",
+          10,
+        );
+        const authoredFinger =
+          hasAuthoredFingering && Number.isInteger(rawAuthoredFinger) &&
+          rawAuthoredFinger >= 1 && rawAuthoredFinger <= 5
+            ? rawAuthoredFinger
+            : null;
+        noteEvents.push({
+          measureNumber,
+          quarterPos: onsetQuarters,
+          midi: midiPitch,
+          staff: staff === 1 ? "treble" : "bass",
+          tieStart,
+          tieStop,
+          authoredFinger,
+        });
         if (hasAuthoredFingering) {
           authoredCount += 1;
           continue;
@@ -614,6 +637,7 @@ export function applyFingeringOverlayToMusicXml(
       ok: true,
       xml: originalXml,
       measureSpans,
+      noteEvents,
       appliedCount: 0,
       authoredCount,
       reason: null,
@@ -731,6 +755,7 @@ export function applyFingeringOverlayToMusicXml(
       ok: true,
       xml: originalXml,
       measureSpans,
+      noteEvents,
       appliedCount: 0,
       authoredCount,
       reason: null,
@@ -751,6 +776,7 @@ export function applyFingeringOverlayToMusicXml(
     ok: true,
     xml: outputXml,
     measureSpans,
+    noteEvents,
     appliedCount,
     authoredCount,
     reason: null,

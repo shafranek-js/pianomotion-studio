@@ -556,3 +556,12 @@ W006: actual lock inventory содержит 243 package records, 19 direct name
 - Evidence: cold Chrome/SoundFont/3D capture showed main-thread long tasks up to 1.869 s but no motion-buffer or transport pause during playback. CPU profiles show expensive cold WebGL program setup; subsequent playback and a cold/warm audio-clock comparison did not reproduce the prolonged onset freeze. These observations do not establish the exact cause of the original symptom.
 - Artifacts (ignored QA output): `test-results/cold-root.json`, `cold-root-startup.cpuprofile`, `cold-root-playback.cpuprofile`, `cold-clock.json`. Temporary diagnostic-only browser test was removed; original motion tests are unchanged. No playback source changes; unrelated concurrent work preserved. Root-owned test server on port 4292 stopped; user's app tabs and settings preserved.
 - Follow-up if it recurs: capture the application's diagnostics immediately after the first affected Play before reloading, then correlate transport/motion events with frame/audio timing. No commit/push/deploy performed.
+
+## 2026-12-04 — Sheet Studio, Волна 2
+
+База `4ae2f24` на `main`. План согласован по [roadmap](SHEET_LEARNING_ROADMAP.md). Основной агент отвечает за подключение к плееру, гармонический слой и браузерную проверку.
+
+- W2.1 / W2.2. `wave2_hit` отвечает за привязку головок OSMD и жесты в `notation`. Точный клик прослушивает или выбирает ноту для правки. Drag и Shift+клик управляют петлёй A–B. Редактор стана использует историю существующего редактора аппликатуры.
+- W2.3. Основной агент отвечает за окна гармонического анализа по реальным тактам и отдельный SVG-слой аккордов и римских ступеней.
+- W2.4. `wave2_camera` отвечает за временное кадрирование клавиатуры в `render` и `render3d`. Ракурс применяется к видимому 3D Split с выключенным водопадом.
+- W2.5. `wave2_package` отвечает за схему и сериализацию пакета. Исходный MusicXML включается по выбору пользователя. Импорт прежних v1/v2 сохраняется.

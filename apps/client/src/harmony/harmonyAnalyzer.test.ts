@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   analyzePieceHarmony,
+  analyzeScoreHarmony,
   chordRomanNumeral,
   detectKeyFromChroma,
   invertChordTones,
@@ -72,5 +73,40 @@ describe("harmonyAnalyzer", () => {
     expect(analysis.key?.mode).toBe("major");
     expect(analysis.chords.map((c) => c.symbol)).toEqual(["C", "Am", "F", "G"]);
     expect(analysis.chords.map((c) => c.numeral)).toEqual(["I", "vi", "IV", "V"]);
+  });
+
+  it("falls back to whole-measure classification when split half-bars are too sparse", () => {
+    // Two-voice melody where each half of bar 2 has only 2 pitch classes (G+F, then E+C),
+    // while the whole bar spells a clear C major triad (C, E, G).
+    const notes = [
+      { pitch: 60, startSeconds: 0.0, endSeconds: 0.5, velocity: 80 },
+      { pitch: 62, startSeconds: 0.5, endSeconds: 1.0, velocity: 80 },
+      { pitch: 64, startSeconds: 1.0, endSeconds: 1.5, velocity: 80 },
+      { pitch: 65, startSeconds: 1.5, endSeconds: 2.0, velocity: 80 },
+      { pitch: 48, startSeconds: 0.0, endSeconds: 2.0, velocity: 80 },
+      { pitch: 67, startSeconds: 2.0, endSeconds: 2.5, velocity: 80 },
+      { pitch: 65, startSeconds: 2.5, endSeconds: 3.0, velocity: 80 },
+      { pitch: 64, startSeconds: 3.0, endSeconds: 3.5, velocity: 80 },
+      { pitch: 60, startSeconds: 3.5, endSeconds: 4.0, velocity: 80 },
+      { pitch: 43, startSeconds: 2.0, endSeconds: 3.0, velocity: 80 },
+      { pitch: 48, startSeconds: 3.0, endSeconds: 4.0, velocity: 80 },
+    ];
+    const windows = [
+      { measureIndex: 0, startSeconds: 0, endSeconds: 1, startFraction: 0, widthFraction: 0.5 },
+      { measureIndex: 0, startSeconds: 1, endSeconds: 2, startFraction: 0.5, widthFraction: 0.5 },
+      { measureIndex: 1, startSeconds: 2, endSeconds: 3, startFraction: 0, widthFraction: 0.5 },
+      { measureIndex: 1, startSeconds: 3, endSeconds: 4, startFraction: 0.5, widthFraction: 0.5 },
+    ];
+    const labels = analyzeScoreHarmony(notes, windows);
+    expect(labels.length).toBeGreaterThanOrEqual(1);
+    const bar2 = labels.find((l) => l.measureIndex === 1);
+    expect(bar2).toMatchObject({
+      measureIndex: 1,
+      startSeconds: 2,
+      endSeconds: 4,
+      startFraction: 0,
+      widthFraction: 1,
+      symbol: "C",
+    });
   });
 });

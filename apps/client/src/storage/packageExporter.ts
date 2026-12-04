@@ -10,6 +10,7 @@ import {
   type PianistProfile,
   type ResourceDescriptor,
 } from "@handthesia/contracts";
+import { parseMusicXmlToCanonicalScore } from "../import/musicXmlImporter.ts";
 import {
   SavedProjectSchema,
   validateSavedProject,
@@ -26,6 +27,8 @@ export interface ExportProjectPackageOptions {
   resourcePayloads?: Record<string, ArrayBuffer>;
   filename?: string;
   sourceContext?: ProjectSourceContext;
+  /** Include the original MusicXML string in the v2 package. Defaults to false. */
+  includeSourceMusicXml?: boolean;
 }
 
 const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -81,6 +84,30 @@ function bufferFromBase64(value: string): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
+/** Count the bytes TextEncoder would produce without allocating a second copy of the string. */
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const codeUnit = value.charCodeAt(index);
+    if (codeUnit <= 0x7f) {
+      bytes += 1;
+    } else if (codeUnit <= 0x7ff) {
+      bytes += 2;
+    } else if (
+      codeUnit >= 0xd800 && codeUnit <= 0xdbff &&
+      index + 1 < value.length &&
+      value.charCodeAt(index + 1) >= 0xdc00 && value.charCodeAt(index + 1) <= 0xdfff
+    ) {
+      bytes += 4;
+      index += 1;
+    } else {
+      // TextEncoder replaces an unmatched surrogate with U+FFFD (three UTF-8 bytes).
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 function mergeProfiles(project: SavedProject, extra: PianistProfile[] = []): PianistProfile[] {
   const byId = new Map<string, PianistProfile>();
   for (const profile of extra) byId.set(profile.profileId, profile);
@@ -115,6 +142,17 @@ function buildPackageFields(project: SavedProject, options?: ExportProjectPackag
 }
 
 function verifyPackagePayloads(pkg: ProjectPackage): void {
+  if (pkg.sourceMusicXml !== undefined) {
+    try {
+      // Validate semantics without re-importing or replacing the package's original MIDI.
+      parseMusicXmlToCanonicalScore(pkg.sourceMusicXml, { strict: true });
+    } catch (error) {
+      throw new Error(
+        `Project package source MusicXML is invalid: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+  }
   const descriptorsByPath = new Map(pkg.resources.map((resource) => [resource.path, resource]));
   const payloads = pkg.resourcePayloads ?? {};
   for (const resource of pkg.resources) {
@@ -264,6 +302,9 @@ export async function buildProjectPackage(
     packageVersion: PACKAGE_VERSION,
     projectId: validated.projectId,
     sourceContext,
+    ...(options?.includeSourceMusicXml && validated.sourceMusicXml !== undefined
+      ? { sourceMusicXml: validated.sourceMusicXml }
+      : {}),
     document: validated.document,
     profiles,
     resources,
@@ -315,6 +356,9 @@ export function buildProjectPackageSync(
     packageVersion: PACKAGE_VERSION,
     projectId: validated.projectId,
     sourceContext,
+    ...(options?.includeSourceMusicXml && validated.sourceMusicXml !== undefined
+      ? { sourceMusicXml: validated.sourceMusicXml }
+      : {}),
     document: validated.document,
     profiles,
     resources,
@@ -337,7 +381,9 @@ export async function exportProjectPackageJson(
   options?: ExportProjectPackageOptions,
 ): Promise<string> {
   const pkg = await buildProjectPackage(project, options);
-  return JSON.stringify(pkg, null, 2);
+  const json = JSON.stringify(pkg, null, 2);
+  assertProjectPackageJsonSize(json);
+  return json;
 }
 
 /**
@@ -418,6 +464,28 @@ export function safeValidateProjectPackage(data: unknown, legacySourceContext?: 
 
 export const MAX_PACKAGE_JSON_LENGTH_CHARS = MAX_PACKAGE_FILE_SIZE_BYTES; // 32 MiB, aligned with the validated file limit
 
+/** Typed export/import size failure for UI-specific recovery messages. */
+export class ProjectPackageSizeError extends Error {
+  readonly limitBytes = MAX_PACKAGE_FILE_SIZE_BYTES;
+
+  constructor(
+    readonly actualBytes: number,
+    readonly actualCharacters: number,
+  ) {
+    super(
+      `Project package size (${(actualBytes / (1024 * 1024)).toFixed(2)} MiB UTF-8) exceeds the maximum allowed size of 32 MiB.`,
+    );
+    this.name = "ProjectPackageSizeError";
+  }
+}
+
+function assertProjectPackageJsonSize(jsonText: string): void {
+  const actualBytes = utf8ByteLength(jsonText);
+  if (jsonText.length > MAX_PACKAGE_JSON_LENGTH_CHARS || actualBytes > MAX_PACKAGE_FILE_SIZE_BYTES) {
+    throw new ProjectPackageSizeError(actualBytes, jsonText.length);
+  }
+}
+
 /**
  * Parses and validates a JSON string as a `ProjectPackage`.
  */
@@ -426,6 +494,10 @@ export function parseProjectPackageJson(jsonText: string, legacySourceContext?: 
     throw new Error(
       `Package JSON text length (${jsonText.length} characters) exceeds the maximum allowed length of ${MAX_PACKAGE_JSON_LENGTH_CHARS / (1024 * 1024)} MiB.`,
     );
+  }
+  const jsonBytes = utf8ByteLength(jsonText);
+  if (jsonBytes > MAX_PACKAGE_FILE_SIZE_BYTES) {
+    throw new ProjectPackageSizeError(jsonBytes, jsonText.length);
   }
   let data: unknown;
   try {
@@ -517,6 +589,7 @@ export function projectPackageToSavedProject(
     resources: pkg.resources,
     resourcePayloads: payloads,
     sourceContext: pkg.sourceContext,
+    ...(pkg.sourceMusicXml !== undefined ? { sourceMusicXml: pkg.sourceMusicXml } : {}),
     ...(pkg.practiceState ? { practiceState: pkg.practiceState } : {}),
   };
 }

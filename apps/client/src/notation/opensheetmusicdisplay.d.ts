@@ -25,6 +25,7 @@ declare module "opensheetmusicdisplay" {
     PageBottomMargin: number;
     PageLeftMargin: number;
     PageRightMargin: number;
+    MinimumDistanceBetweenSystems: number;
     StaffLineWidth: number;
     StaffLineColor: string;
     LedgerLineWidth: number;

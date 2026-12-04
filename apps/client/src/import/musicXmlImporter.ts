@@ -16,6 +16,7 @@ import {
   decodeXmlBytes,
   parseXmlDocument,
   unzipArchiveEntries,
+  type ParseXmlDocumentOptions,
   type XmlNode,
 } from "./xmlDom";
 
@@ -273,8 +274,11 @@ function parseFingerNumber(text: string | null): 1 | 2 | 3 | 4 | 5 | undefined {
 /**
  * Parses a MusicXML string into a CanonicalScore structure ready for SMF encoding.
  */
-export function parseMusicXmlToCanonicalScore(xmlText: string): CanonicalScore {
-  const root = parseXmlDocument(xmlText);
+export function parseMusicXmlToCanonicalScore(
+  xmlText: string,
+  options: ParseXmlDocumentOptions = {},
+): CanonicalScore {
+  const root = parseXmlDocument(xmlText, options);
   const ppq = DEFAULT_SCORE_PPQ;
 
   if (

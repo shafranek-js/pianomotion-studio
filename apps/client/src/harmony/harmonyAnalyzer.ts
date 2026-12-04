@@ -286,6 +286,136 @@ export function classifyChordChroma(
   };
 }
 
+function detectPieceKey(notes: readonly HarmonyNoteInput[]): DetectedKey | null {
+  const globalChroma = new Array<number>(12).fill(0);
+  for (const note of notes) {
+    const duration = Math.max(0.05, note.endSeconds - note.startSeconds);
+    globalChroma[mod12(note.pitch)] += duration * ((note.velocity ?? 80) / 127);
+  }
+  return detectKeyFromChroma(globalChroma);
+}
+
+function classifyWindow(
+  notes: readonly HarmonyNoteInput[],
+  startSeconds: number,
+  endSeconds: number,
+  key: DetectedKey | null,
+) {
+  const chroma = new Array<number>(12).fill(0);
+  let energy = 0;
+  let lowestPitch = Infinity;
+  for (const note of notes) {
+    const overlap = Math.min(note.endSeconds, endSeconds) - Math.max(note.startSeconds, startSeconds);
+    if (overlap <= 0) continue;
+    const attackBonus = note.startSeconds >= startSeconds - 0.02 && note.startSeconds < endSeconds ? 1.25 : 1;
+    const weight = overlap * ((note.velocity ?? 80) / 127) * attackBonus;
+    chroma[mod12(note.pitch)] += weight;
+    energy += weight;
+    lowestPitch = Math.min(lowestPitch, note.pitch);
+  }
+  return classifyChordChroma(chroma, energy, key, Number.isFinite(lowestPitch) ? mod12(lowestPitch) : null);
+}
+
+export interface ScoreHarmonyWindow {
+  readonly measureIndex: number;
+  readonly startSeconds: number;
+  readonly endSeconds: number;
+  readonly startFraction: number;
+  readonly widthFraction: number;
+}
+
+export interface ScoreHarmonyLabel extends ScoreHarmonyWindow {
+  readonly symbol: string;
+  readonly numeral: string | null;
+}
+
+/** Classifies ordered, disjoint windows from the engraved score's tempo and measure map. */
+export function analyzeScoreHarmony(
+  notes: readonly HarmonyNoteInput[],
+  windows: readonly ScoreHarmonyWindow[],
+): ScoreHarmonyLabel[] {
+  if (!notes.length || !windows.length) return [];
+  const key = detectPieceKey(notes);
+  const sorted = [...notes].sort((a, b) => a.startSeconds - b.startSeconds);
+  const labels: ScoreHarmonyLabel[] = [];
+  let active: HarmonyNoteInput[] = [];
+  let nextNote = 0;
+  let previousEnd = -Infinity;
+
+  // Validate ordering/disjointness upfront so measure-level fallback sees valid windows.
+  for (const window of windows) {
+    const { startSeconds, endSeconds } = window;
+    if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) ||
+        startSeconds < previousEnd - 1e-8 || endSeconds <= startSeconds) return [];
+    previousEnd = endSeconds;
+  }
+
+  let windowIdx = 0;
+  while (windowIdx < windows.length) {
+    const measureIndex = windows[windowIdx]!.measureIndex;
+    let groupEnd = windowIdx + 1;
+    while (groupEnd < windows.length && windows[groupEnd]!.measureIndex === measureIndex) {
+      groupEnd += 1;
+    }
+    const measureGroup = windows.slice(windowIdx, groupEnd);
+    const measureStart = measureGroup[0]!.startSeconds;
+    const measureEnd = measureGroup[measureGroup.length - 1]!.endSeconds;
+    const labelsBeforeMeasure = labels.length;
+    const measureNotes: HarmonyNoteInput[] = [];
+    const seenMeasureNotes = new Set<HarmonyNoteInput>();
+
+    for (const window of measureGroup) {
+      const { startSeconds, endSeconds } = window;
+      active = active.filter((note) => note.endSeconds > startSeconds);
+      while (nextNote < sorted.length && sorted[nextNote]!.startSeconds < endSeconds) {
+        const note = sorted[nextNote++]!;
+        if (note.endSeconds > startSeconds) active.push(note);
+      }
+      for (const note of active) {
+        if (!seenMeasureNotes.has(note)) {
+          seenMeasureNotes.add(note);
+          measureNotes.push(note);
+        }
+      }
+      const chord = classifyWindow(active, startSeconds, endSeconds, key);
+      if (!chord.symbol || chord.symbol === "N.C.") continue;
+      const label = { ...window, symbol: chord.symbol, numeral: chord.numeral };
+      const previous = labels.at(-1);
+      if (previous && previous.measureIndex === label.measureIndex &&
+          Math.abs(previous.endSeconds - label.startSeconds) < 1e-8 &&
+          previous.symbol === label.symbol && previous.numeral === label.numeral) {
+        // Repeated harmony within a bar needs only one label. Give it both slots.
+        labels[labels.length - 1] = {
+          ...previous, endSeconds, widthFraction: previous.widthFraction + label.widthFraction,
+        };
+      } else {
+        labels.push(label);
+      }
+    }
+
+    // When a split measure is too sparse in each half (e.g. two-voice studies),
+    // fall back to classifying the whole measure once before giving up.
+    if (labels.length === labelsBeforeMeasure && measureGroup.length > 1 && measureNotes.length > 0) {
+      const wholeChord = classifyWindow(measureNotes, measureStart, measureEnd, key);
+      if (wholeChord.symbol && wholeChord.symbol !== "N.C.") {
+        const totalWidth = measureGroup.reduce((sum, w) => sum + w.widthFraction, 0);
+        labels.push({
+          measureIndex,
+          startSeconds: measureStart,
+          endSeconds: measureEnd,
+          startFraction: measureGroup[0]!.startFraction,
+          widthFraction: totalWidth,
+          symbol: wholeChord.symbol,
+          numeral: wholeChord.numeral,
+        });
+      }
+    }
+
+    windowIdx = groupEnd;
+  }
+  return labels;
+}
+
 export function analyzePieceHarmony(
   notes: readonly HarmonyNoteInput[],
   options?: { bpm?: number; beatsPerBar?: number },
@@ -301,14 +431,7 @@ export function analyzePieceHarmony(
   const maxEndSeconds = Math.max(...notes.map((n) => n.endSeconds), barDuration);
   const totalBars = Math.max(1, Math.ceil(maxEndSeconds / barDuration));
 
-  // Build global pitch-class histogram weighted by duration * velocity
-  const globalChroma = new Array<number>(12).fill(0);
-  for (const n of notes) {
-    const dur = Math.max(0.05, n.endSeconds - n.startSeconds);
-    const vel = (n.velocity ?? 80) / 127;
-    globalChroma[mod12(n.pitch)] += dur * vel;
-  }
-  const key = detectKeyFromChroma(globalChroma);
+  const key = detectPieceKey(notes);
 
   // Analyze each half-bar (or bar when sparse) and merge identical consecutive chords
   const windowBeats = beatsPerBar >= 4 ? 2 : beatsPerBar;
@@ -333,23 +456,7 @@ export function analyzePieceHarmony(
     const startSeconds = w * windowDuration;
     const endSeconds = (w + 1) * windowDuration;
     const startBeat = w * windowBeats;
-    const chroma = new Array<number>(12).fill(0);
-    let energy = 0;
-    let lowestPitch = Infinity;
-
-    for (const n of notes) {
-      const overlap = Math.min(n.endSeconds, endSeconds) - Math.max(n.startSeconds, startSeconds);
-      if (overlap <= 0) continue;
-      const vel = (n.velocity ?? 80) / 127;
-      const attackBonus = n.startSeconds >= startSeconds - 0.02 && n.startSeconds < endSeconds ? 1.25 : 1.0;
-      const weight = overlap * vel * attackBonus;
-      chroma[mod12(n.pitch)] += weight;
-      energy += weight;
-      if (n.pitch < lowestPitch) lowestPitch = n.pitch;
-    }
-
-    const lowestPc = Number.isFinite(lowestPitch) ? mod12(lowestPitch) : null;
-    const classified = classifyChordChroma(chroma, energy, key, lowestPc);
+    const classified = classifyWindow(notes, startSeconds, endSeconds, key);
     rawWindows.push({
       startBeat,
       beats: windowBeats,

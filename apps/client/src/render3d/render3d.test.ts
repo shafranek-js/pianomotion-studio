@@ -30,6 +30,7 @@ import {
   preloadAnatomicalHandModels,
   subdivideHandMesh,
 } from "./handRigBuilder";
+import { calculateKeyboardFocusCameraFit, KEYBOARD_FOCUS_ENVELOPE } from "./pianoScene3d";
 
 function createMockPose(hand: "left" | "right" = "right", layerOrder = 0): MotionPose {
   return {
@@ -448,6 +449,81 @@ describe("render3d — 3D Hand Rig & Piano Scene", () => {
 
       expect(Math.abs(leftFront.x)).toBeLessThan(1.0);
       expect(Math.abs(rightFront.x)).toBeLessThan(1.0);
+    }
+  });
+
+  it("fits the full hand clearance envelope across preset views and wide, portrait, and ultrawide panes", () => {
+    const focusTarget = new THREE.Vector3(...KEYBOARD_FOCUS_ENVELOPE.target);
+    const envelopeCorners = [];
+    for (const x of [
+      -KEYBOARD_WIDTH_IN * 0.5 - KEYBOARD_FOCUS_ENVELOPE.horizontalMargin,
+      KEYBOARD_WIDTH_IN * 0.5 + KEYBOARD_FOCUS_ENVELOPE.horizontalMargin,
+    ]) {
+      for (const y of [KEYBOARD_FOCUS_ENVELOPE.minY, KEYBOARD_FOCUS_ENVELOPE.maxY]) {
+        for (const z of [KEYBOARD_FOCUS_ENVELOPE.minZ, KEYBOARD_FOCUS_ENVELOPE.maxZ]) {
+          envelopeCorners.push(new THREE.Vector3(x, y, z));
+        }
+      }
+    }
+
+    for (const handSide of ["left", "right"] as const) {
+      for (const pose of [createMockPose(handSide), createBentMockPose(handSide)]) {
+        const reconstructed = reconstructHand3D(pose);
+        const handPoints = [
+          reconstructed.wristR,
+          reconstructed.wristU,
+          reconstructed.wristCenter,
+          reconstructed.armEnd,
+          ...Object.values(reconstructed.chains).flatMap((chain) => chain ?? []),
+        ];
+        for (const point of handPoints) {
+          expect(point.x).toBeGreaterThanOrEqual(-KEYBOARD_WIDTH_IN * 0.5 - KEYBOARD_FOCUS_ENVELOPE.horizontalMargin);
+          expect(point.x).toBeLessThanOrEqual(KEYBOARD_WIDTH_IN * 0.5 + KEYBOARD_FOCUS_ENVELOPE.horizontalMargin);
+          expect(point.y).toBeGreaterThanOrEqual(KEYBOARD_FOCUS_ENVELOPE.minY);
+          expect(point.y).toBeLessThanOrEqual(KEYBOARD_FOCUS_ENVELOPE.maxY);
+          expect(point.z).toBeGreaterThanOrEqual(KEYBOARD_FOCUS_ENVELOPE.minZ);
+          expect(point.z).toBeLessThanOrEqual(KEYBOARD_FOCUS_ENVELOPE.maxZ);
+        }
+      }
+    }
+
+    const views = [
+      {
+        target: new THREE.Vector3(0, 0.2, -4.2),
+        position: new THREE.Vector3(0, 25.5, 20.5),
+        fov: 38,
+      },
+      {
+        target: new THREE.Vector3(-2, 1, -2.5),
+        position: new THREE.Vector3(-23, 10.5, 9.5),
+        fov: 36,
+      },
+    ];
+    const viewports = [[1309, 818], [355, 767], [1920, 480], [320, 960]] as const;
+
+    for (const view of views) {
+      const direction = view.position.clone().sub(view.target).normalize();
+      for (const [width, height] of viewports) {
+        const fit = calculateKeyboardFocusCameraFit(
+          width,
+          height,
+          view.fov,
+          view.position.distanceTo(view.target),
+          direction,
+          focusTarget,
+        );
+        const camera = new THREE.PerspectiveCamera(fit.fov, width / height, 0.5, 500);
+        camera.position.copy(focusTarget).addScaledVector(direction, fit.distance);
+        camera.lookAt(focusTarget);
+        camera.updateMatrixWorld(true);
+        camera.updateProjectionMatrix();
+
+        for (const point of envelopeCorners) {
+          const projected = point.clone().project(camera);
+          expect(Math.abs(projected.x)).toBeLessThan(0.9);
+          expect(Math.abs(projected.y)).toBeLessThan(0.9);
+        }
+      }
     }
   });
 

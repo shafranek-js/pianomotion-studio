@@ -672,6 +672,9 @@ const projectPackageFields = {
 };
 type ProjectPackageFields = z.infer<ReturnType<typeof object<typeof projectPackageFields>>>;
 
+/** Maximum allowed character length for persisted raw MusicXML text (10 MiB). */
+export const MAX_SOURCE_MUSICXML_CHARS = 10 * 1024 * 1024;
+
 function refineProjectPackage(pkg: ProjectPackageFields, ctx: z.RefinementCtx): void {
   if (pkg.document.projectId !== pkg.projectId) {
     ctx.addIssue({ code: "custom", path: ["document", "projectId"], message: "does not match package projectId" });
@@ -788,6 +791,10 @@ export const ProjectPackageSchema = object({
   packageVersion: z.literal(PACKAGE_VERSION),
   ...projectPackageFields,
   sourceContext: ProjectSourceContextSchema,
+  sourceMusicXml: z.string()
+    .min(1, "Project package sourceMusicXml must not be empty.")
+    .max(MAX_SOURCE_MUSICXML_CHARS, "Project package sourceMusicXml exceeds the 10 MiB limit.")
+    .optional(),
 }).superRefine(refineProjectPackage);
 export type ProjectPackage = z.infer<typeof ProjectPackageSchema>;
 

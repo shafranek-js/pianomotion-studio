@@ -31,6 +31,10 @@ export interface EngravedNoteheadAnchor {
   readonly cy: number;
   readonly rx: number;
   readonly ry: number;
+  /** The rendered VexFlow notehead SVG element, used only for hit hooks. */
+  readonly headElement?: Element;
+  /** True when multiple OSMD source notes claim the same rendered head. */
+  readonly interactiveAmbiguous?: boolean;
 }
 
 export interface GhostNotePlacement {
@@ -392,7 +396,7 @@ export function locateOsmdNoteheads(
   }
 
   const noteheads: EngravedNoteheadAnchor[] = [];
-  const usedHeadElements = new Set<Element>();
+  const usedHeadElements = new Map<Element, number>();
   let steps = 0;
 
   try {
@@ -432,12 +436,22 @@ export function locateOsmdNoteheads(
           (typeof group.matches === "function" && group.matches(NOTEHEAD_SELECTOR)
             ? group
             : null);
-        if (!headEl || usedHeadElements.has(headEl)) continue;
+        if (!headEl) continue;
 
         const coords = extractNoteheadCenter(headEl);
         if (!coords) continue;
 
-        usedHeadElements.add(headEl);
+        const existingAnchorIndex = usedHeadElements.get(headEl);
+        if (existingAnchorIndex !== undefined) {
+          const existingAnchor = noteheads[existingAnchorIndex]!;
+          // Keep W1's original single geometry anchor for live highlights, but
+          // fail closed for interaction when a second source note claims it.
+          noteheads[existingAnchorIndex] = {
+            ...existingAnchor,
+            interactiveAmbiguous: true,
+          };
+          continue;
+        }
         const measureNumber = resolveMeasureNumberForNotehead(
           measures,
           coords.svg,
@@ -459,7 +473,9 @@ export function locateOsmdNoteheads(
           cy: coords.cy,
           rx: coords.rx,
           ry: coords.ry,
+          headElement: headEl,
         });
+        usedHeadElements.set(headEl, noteheads.length - 1);
       }
 
       cursor.next();
@@ -544,6 +560,8 @@ function removeOverlayByClass(mount: HTMLElement, className: string): void {
 export function clearOsmdOverlays(mount: HTMLElement): void {
   removeOverlayByClass(mount, AB_OVERLAY_CLASS);
   removeOverlayByClass(mount, LIVE_OVERLAY_CLASS);
+  removeOverlayByClass(mount, "pm-note-interaction-overlay");
+  removeOverlayByClass(mount, "pm-osmd-harmony-overlay");
 }
 
 /**

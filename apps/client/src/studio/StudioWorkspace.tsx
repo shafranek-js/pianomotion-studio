@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -29,6 +30,8 @@ export interface StudioWorkspaceProps {
   staffSplitRatio?: number;
   /** Callback invoked when the user drags or keyboard-adjusts the split divider. */
   onStaffSplitRatioChange?: (ratio: number) => void;
+  keyboardFocus?: boolean;
+  onKeyboardFocusChange?: (active: boolean) => void;
   /** Persistent editor state host, kept mounted without adding a visible row. */
   editorState?: ReactNode;
   editorViewTime?: number | null;
@@ -67,6 +70,8 @@ export function StudioWorkspace({
   staffLayout = "ribbon",
   staffSplitRatio = DEFAULT_STAFF_SPLIT_RATIO,
   onStaffSplitRatioChange,
+  keyboardFocus = false,
+  onKeyboardFocusChange,
   editorState,
   editorViewTime = null,
   transportTime = 0,
@@ -93,6 +98,10 @@ export function StudioWorkspace({
   const isStackedStaffLayout = isSplitStaffLayout || isSheetStaffLayout;
   const showTopRibbons =
     viewMode !== "editor" && Boolean(chordRibbon || staffRibbon) && !isStackedStaffLayout;
+
+  useLayoutEffect(() => {
+    onKeyboardFocusChange?.(isSplitStaffLayout && is3DView && keyboardFocus);
+  }, [isSplitStaffLayout, is3DView, keyboardFocus, onKeyboardFocusChange]);
 
   const commitRatio = useCallback(
     (nextRatio: number) => {

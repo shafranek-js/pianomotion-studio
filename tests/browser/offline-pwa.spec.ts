@@ -420,6 +420,14 @@ test("production offline lifecycle: online analysis -> close -> offline reload -
   await expectStudioCanvas(offlinePage);
   await offlinePage.getByRole("button", { name: "Performance", exact: true }).click();
 
+  // Sheet Studio's score, interaction geometry, and harmony must load from the release cache.
+  await offlinePage.getByRole("button", { name: "Staff", exact: true }).click();
+  const staff = offlinePage.getByTestId("staff-ribbon");
+  await expect(staff.locator("[data-pm-note-pitch]").first()).toBeVisible();
+  await offlinePage.getByTestId("staff-harmony").click();
+  await expect(staff.locator(".pm-osmd-harmony-overlay text").first()).toBeVisible();
+  await offlinePage.getByRole("button", { name: "Staff", exact: true }).click();
+
   // 4. Import a different MIDI while offline to prove self-hosted Pyodide & python-core work offline
   await offlinePage.locator("#midi-file").setInputFiles(secondMidiPath);
   await expect

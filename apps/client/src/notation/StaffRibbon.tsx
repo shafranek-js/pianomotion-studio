@@ -4,10 +4,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { PracticeLoop } from "@handthesia/contracts";
 import { OpenSheetMusicDisplay } from "opensheetmusicdisplay";
+import { analyzeScoreHarmony, type HarmonyNoteInput } from "../harmony/harmonyAnalyzer";
 import type { PlayAlongStep } from "../player/playAlongEngine";
 import type {
   StaffFingeringMode,
@@ -28,11 +30,21 @@ import {
 } from "./osmdGeometry";
 import type { SparseFingeringNote } from "./sparseFingering";
 import {
+  bindOriginalXmlNoteEvents,
+  bindRenderedNoteheads,
+  buildGeneratedNoteheadBindings,
+  collectStaffDocumentNoteIdentities,
+  findUnambiguousRenderedNotehead,
+  renderNoteheadInteractionOverlay,
+  type BoundEngravedNotehead,
+} from "./noteheadBindings";
+import {
   serializeStaffMusicXml,
   type StaffNotationModel,
   type StaffQuantizationMode,
 } from "./staffNotationBuilder";
 import { StaffToolbar } from "./StaffToolbar";
+import { renderStaffHarmony, scoreHarmonyWindows } from "./staffHarmony";
 import { TempoTimeline } from "./tempoTimeline";
 import styles from "./StaffRibbon.module.css";
 
@@ -74,6 +86,12 @@ export interface StaffRibbonProps {
     enabled: boolean,
   ) => void;
   readonly onClearLoop?: () => void;
+  readonly onNoteAudition?: (pitch: number) => void;
+  readonly onNoteSelect?: (noteId: string | null) => void;
+  readonly selectedNoteId?: string | null;
+  readonly manualFingerByNoteId?: ReadonlyMap<string, number>;
+  readonly toolbarAddon?: ReactNode;
+  readonly harmonyNotes?: readonly HarmonyNoteInput[];
 }
 
 const SINGLE_LINE_SHEET_MAX_WIDTH = 1_000_000;
@@ -109,8 +127,12 @@ interface PlayheadPose {
 
 interface DragLoopState {
   readonly pointerId: number;
-  readonly startMeasure: EngravedMeasureBox;
-  currentMeasure: EngravedMeasureBox;
+  readonly startMeasure: EngravedMeasureBox | null;
+  currentMeasure: EngravedMeasureBox | null;
+  readonly startNoteheadId: string | null;
+  readonly startClientX: number;
+  readonly startClientY: number;
+  readonly renderGeneration: number;
   isDraggingLoop: boolean;
 }
 
@@ -323,6 +345,12 @@ export function StaffRibbon({
   practiceLoop = null,
   onLoopChange,
   onClearLoop,
+  onNoteAudition,
+  onNoteSelect,
+  selectedNoteId,
+  manualFingerByNoteId,
+  toolbarAddon,
+  harmonyNotes,
 }: StaffRibbonProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sheetStageRef = useRef<HTMLDivElement | null>(null);
@@ -333,7 +361,7 @@ export function StaffRibbon({
   const anchorsRef = useRef<CursorAnchor[]>([]);
   const systemBoundsRef = useRef<Map<number, SystemBounds>>(new Map());
   const measuresRef = useRef<EngravedMeasureBox[]>([]);
-  const noteheadsRef = useRef<EngravedNoteheadAnchor[]>([]);
+  const noteheadsRef = useRef<BoundEngravedNotehead[]>([]);
 
   const lastPlayheadXRef = useRef<number | null>(null);
   const lastPlayheadSystemRef = useRef<number | null>(null);
@@ -342,6 +370,7 @@ export function StaffRibbon({
   const lastAutoScrollAtRef = useRef<number>(0);
   const lastAutoScrollTargetRef = useRef<number>(-1);
   const renderGenerationRef = useRef(0);
+  const lastBindingValidationVersionRef = useRef(0);
 
   const dragStateRef = useRef<DragLoopState | null>(null);
   const lastClickedMeasureRef = useRef<EngravedMeasureBox | null>(null);
@@ -382,6 +411,11 @@ export function StaffRibbon({
           xml: overlay.xml,
           measureSpans: overlay.measureSpans,
           sourceKind: "musicxml" as const,
+          noteBindings: bindOriginalXmlNoteEvents(
+            overlay.noteEvents,
+            collectStaffDocumentNoteIdentities(model),
+            tempoTimeline,
+          ),
           fallbackLinear: false,
           fallbackReason: null as string | null,
         };
@@ -398,6 +432,7 @@ export function StaffRibbon({
         xml: fallbackXml,
         measureSpans: model.measureSpans,
         sourceKind: "midi" as const,
+        noteBindings: buildGeneratedNoteheadBindings(model),
         fallbackLinear: true,
         fallbackReason: overlay.reason,
       };
@@ -415,6 +450,7 @@ export function StaffRibbon({
       xml: midiXml,
       measureSpans: model.measureSpans,
       sourceKind: "midi" as const,
+      noteBindings: buildGeneratedNoteheadBindings(model),
       fallbackLinear: false,
       fallbackReason: null as string | null,
     };
@@ -426,6 +462,11 @@ export function StaffRibbon({
     showNoteNames,
     model,
   ]);
+
+  const harmonyLabels = useMemo(() => harmonyNotes
+    ? analyzeScoreHarmony(harmonyNotes, scoreHarmonyWindows(scorePayload.measureSpans, tempoTimeline))
+    : [], [harmonyNotes, scorePayload.measureSpans, tempoTimeline]);
+  const showHarmony = harmonyLabels.length > 0;
 
   const totalDurationSeconds = useMemo(() => {
     const lastSpan =
@@ -499,18 +540,23 @@ export function StaffRibbon({
 
   // Mount & render OpenSheetMusicDisplay across ribbon / split / sheet layouts
   useEffect(() => {
+    const generation = ++renderGenerationRef.current;
+    // Drop stale hit targets as soon as a new score render begins.
+    anchorsRef.current = [];
+    systemBoundsRef.current = new Map();
+    measuresRef.current = [];
+    noteheadsRef.current = [];
     const container = osmdHostRef.current;
     if (!container || !scorePayload.xml) {
       osmdInstanceRef.current?.clear();
       osmdInstanceRef.current = null;
-      anchorsRef.current = [];
-      systemBoundsRef.current = new Map();
-      measuresRef.current = [];
-      noteheadsRef.current = [];
+      if (container) {
+        clearOsmdOverlays(container);
+        container.replaceChildren();
+      }
       return;
     }
 
-    const generation = ++renderGenerationRef.current;
     osmdInstanceRef.current?.clear();
     container.replaceChildren();
 
@@ -543,6 +589,11 @@ export function StaffRibbon({
       osmd.EngravingRules.PageBottomMargin = 3.0;
       osmd.EngravingRules.PageLeftMargin = 2.0;
       osmd.EngravingRules.PageRightMargin = 2.0;
+    }
+
+    if (showHarmony) {
+      osmd.EngravingRules.PageTopMargin += 2;
+      osmd.EngravingRules.MinimumDistanceBetweenSystems += 2;
     }
 
     if (resolvedTheme === "paper") {
@@ -597,7 +648,10 @@ export function StaffRibbon({
           tempoTimeline,
           measures,
         );
-        noteheadsRef.current = noteheads;
+        noteheadsRef.current = bindRenderedNoteheads(
+          noteheads,
+          scorePayload.noteBindings,
+        );
 
         // 4. Build TempoTimeline-accurate CursorAnchors and per-system bounds
         const stageRect = sheetStageRef.current?.getBoundingClientRect() ?? null;
@@ -757,6 +811,7 @@ export function StaffRibbon({
   }, [
     scorePayload.xml,
     scorePayload.measureSpans,
+    scorePayload.noteBindings,
     tempoTimeline,
     totalDurationSeconds,
     isRibbon,
@@ -764,8 +819,14 @@ export function StaffRibbon({
     effectiveZoom,
     effectiveFingeringMode,
     showNoteNames,
+    showHarmony,
     widthBucket,
   ]);
+
+  useEffect(() => {
+    const container = osmdHostRef.current;
+    if (container) renderStaffHarmony(container, measuresRef.current, harmonyLabels);
+  }, [renderVersion, harmonyLabels]);
 
   // Keep A-B loop SVG overlay synced when practiceLoop or theme changes
   useEffect(() => {
@@ -779,6 +840,37 @@ export function StaffRibbon({
       resolvedTheme,
     );
   }, [practiceLoop, resolvedTheme, renderVersion]);
+
+  // Validate a parent selection only after OSMD has completed a new engraving.
+  useEffect(() => {
+    if (
+      renderVersion === 0 ||
+      lastBindingValidationVersionRef.current === renderVersion
+    ) {
+      return;
+    }
+    lastBindingValidationVersionRef.current = renderVersion;
+    if (
+      selectedNoteId &&
+      !noteheadsRef.current.some(
+        (head) => head.noteId === selectedNoteId && head.editable,
+      )
+    ) {
+      onNoteSelect?.(null);
+    }
+  }, [renderVersion, selectedNoteId, onNoteSelect]);
+
+  useEffect(() => {
+    const container = osmdHostRef.current;
+    if (!container) return;
+    renderNoteheadInteractionOverlay(container, {
+      noteheads: noteheadsRef.current,
+      selectedNoteId,
+      manualFingerByNoteId,
+      showFingers,
+      theme: resolvedTheme,
+    });
+  }, [renderVersion, selectedNoteId, manualFingerByNoteId, showFingers, resolvedTheme]);
 
   // Play Along live notehead highlight + ghost red wrong-note overlay
   useEffect(() => {
@@ -1028,29 +1120,39 @@ export function StaffRibbon({
     [],
   );
 
+  const findNoteheadAtClientPoint = useCallback(
+    (clientX: number, clientY: number): BoundEngravedNotehead | null =>
+      findUnambiguousRenderedNotehead(noteheadsRef.current, clientX, clientY),
+    [],
+  );
+
   const handleStagePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return;
-      if (measuresRef.current.length === 0) return;
-
       const hit = findMeasureAtClientPoint(event.clientX, event.clientY);
-      if (!hit) return;
+      const notehead = findNoteheadAtClientPoint(event.clientX, event.clientY);
+      if (!hit && !notehead) return;
 
       dragStateRef.current = {
         pointerId: event.pointerId,
         startMeasure: hit,
         currentMeasure: hit,
+        startNoteheadId: notehead?.id ?? null,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        renderGeneration: renderGenerationRef.current,
         isDraggingLoop: false,
       };
       event.currentTarget.setPointerCapture?.(event.pointerId);
     },
-    [findMeasureAtClientPoint],
+    [findMeasureAtClientPoint, findNoteheadAtClientPoint],
   );
 
   const handleStagePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       const drag = dragStateRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
+      if (!drag.startMeasure || !drag.currentMeasure) return;
 
       const hit = findMeasureAtClientPoint(event.clientX, event.clientY);
       if (!hit || hit.index === drag.currentMeasure.index) return;
@@ -1088,11 +1190,18 @@ export function StaffRibbon({
         }
         dragStateRef.current = null;
 
+        if (drag.renderGeneration !== renderGenerationRef.current) return;
+
         const hit =
           findMeasureAtClientPoint(event.clientX, event.clientY) ??
           drag.currentMeasure;
 
-        if (drag.isDraggingLoop && hit.index !== drag.startMeasure.index) {
+        if (
+          drag.startMeasure &&
+          drag.isDraggingLoop &&
+          hit &&
+          hit.index !== drag.startMeasure.index
+        ) {
           const minM =
             drag.startMeasure.index <= hit.index ? drag.startMeasure : hit;
           const maxM =
@@ -1111,7 +1220,13 @@ export function StaffRibbon({
           return;
         }
 
-        if (event.shiftKey && lastClickedMeasureRef.current && onLoopChange) {
+        if (
+          drag.startMeasure &&
+          hit &&
+          event.shiftKey &&
+          lastClickedMeasureRef.current &&
+          onLoopChange
+        ) {
           const anchor = lastClickedMeasureRef.current;
           const minM = anchor.index <= hit.index ? anchor : hit;
           const maxM = anchor.index <= hit.index ? hit : anchor;
@@ -1119,7 +1234,28 @@ export function StaffRibbon({
           return;
         }
 
-        lastClickedMeasureRef.current = hit;
+        const clickHead =
+          !event.shiftKey &&
+          drag.startNoteheadId &&
+          Math.hypot(
+            event.clientX - drag.startClientX,
+            event.clientY - drag.startClientY,
+          ) <= 6
+            ? findNoteheadAtClientPoint(event.clientX, event.clientY)
+            : null;
+        if (clickHead?.id === drag.startNoteheadId) {
+          if (onNoteSelect) {
+            if (clickHead.noteId && clickHead.editable) {
+              onNoteSelect(clickHead.noteId);
+              return;
+            }
+          } else if (onNoteAudition) {
+            onNoteAudition(clickHead.midi);
+            return;
+          }
+        }
+
+        if (hit) lastClickedMeasureRef.current = hit;
         if (drag.isDraggingLoop && osmdHostRef.current) {
           renderAbLoopOverlay(
             osmdHostRef.current,
@@ -1128,8 +1264,10 @@ export function StaffRibbon({
             resolvedTheme,
           );
         }
-        onSeek(Math.max(0, Math.min(totalDurationSeconds, hit.startSeconds)));
-        return;
+        if (hit) {
+          onSeek(Math.max(0, Math.min(totalDurationSeconds, hit.startSeconds)));
+          return;
+        }
       }
 
       // Fallback when engraved measure boxes aren't available
@@ -1144,10 +1282,13 @@ export function StaffRibbon({
     [
       findMeasureAtClientPoint,
       onLoopChange,
+      onNoteAudition,
+      onNoteSelect,
       onSeek,
       practiceLoop,
       resolvedTheme,
       totalDurationSeconds,
+      findNoteheadAtClientPoint,
     ],
   );
 
@@ -1233,6 +1374,7 @@ export function StaffRibbon({
         onQuantizationModeChange={onQuantizationModeChange}
         hasLoop={hasLoop}
         onClearLoop={onClearLoop}
+        addon={toolbarAddon}
       />
       <div
         ref={scrollRef}

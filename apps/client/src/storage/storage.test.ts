@@ -35,6 +35,8 @@ import {
   validateProjectPackage,
   projectPackageToSavedProject,
   importProjectOrPackage,
+  MAX_PACKAGE_JSON_LENGTH_CHARS,
+  ProjectPackageSizeError,
 } from "./packageExporter.ts";
 import {
   validateMidiFile,
@@ -45,7 +47,9 @@ import {
   extractMidiFileFromDrop,
   validateMidiFileInput,
   MAX_MIDI_FILE_SIZE_BYTES,
+  MAX_PACKAGE_FILE_SIZE_BYTES,
 } from "./fileValidator.ts";
+import { parseMusicXmlToCanonicalScore } from "../import/musicXmlImporter.ts";
 
 const testSourceContext = { fixtureId: "test-fixture", keyStyle: "realistic" } as const;
 
@@ -255,6 +259,53 @@ describe("packageExporter.ts", () => {
     expect(validated.projectId).toBe("proj_export_1");
   });
 
+  it("round-trips opt-in source MusicXML unchanged while preserving the legacy package shape", async () => {
+    const sourceMusicXml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <!-- Preserve original spacing and comments. -->
+  <work><work-title>Original Score</work-title></work>
+  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>1</divisions></attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>
+  </measure></part>
+</score-partwise>`;
+    const rawMidiBytes = new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 1, 2, 3, 4]).buffer;
+    const project: SavedProject = {
+      projectId: "proj_source_musicxml",
+      name: "Original Score",
+      updatedAt: 1700000000,
+      document: createValidSongDocument("proj_source_musicxml"),
+      rawMidiBytes,
+      sourceContext: testSourceContext,
+      sourceMusicXml,
+    };
+
+    const legacyShape = buildProjectPackageSync(project);
+    expect("sourceMusicXml" in legacyShape).toBe(false);
+
+    const pkg = buildProjectPackageSync(project, { includeSourceMusicXml: true });
+    expect(pkg.sourceMusicXml).toBe(sourceMusicXml);
+    const malformedSources = [
+      sourceMusicXml.replace("</score-partwise>", ""),
+      sourceMusicXml.replace("</measure>", "</wrong>"),
+      `${sourceMusicXml}\n<score-partwise/>`,
+    ];
+    // Direct imports retain their existing tolerant parser behavior; package validation is strict.
+    expect(() => parseMusicXmlToCanonicalScore(malformedSources[0]!)).not.toThrow();
+    for (const malformedSource of malformedSources) {
+      expect(() => validateProjectPackage({ ...pkg, sourceMusicXml: malformedSource }))
+        .toThrow(/source MusicXML is invalid/i);
+    }
+
+    const json = await exportProjectPackageJson(project, { includeSourceMusicXml: true });
+    const imported = parseProjectPackageJson(json);
+    const restored = projectPackageToSavedProject(imported);
+    expect(imported.sourceMusicXml).toBe(sourceMusicXml);
+    expect(restored.sourceMusicXml).toBe(sourceMusicXml);
+    expect(Array.from(new Uint8Array(restored.rawMidiBytes!))).toEqual(Array.from(new Uint8Array(rawMidiBytes)));
+  });
+
   it("migrates v1 packages only after source namespace and missing geometry are resolved", async () => {
     const document = createValidSongDocument("proj_legacy_geometry");
     document.notes[0]!.sourceNoteIds = ["test-fixture/instrument-0/note-000000"];
@@ -272,6 +323,7 @@ describe("packageExporter.ts", () => {
     const legacy = { ...legacyFields, packageVersion: 1 };
 
     expect(() => validateProjectPackage(legacy)).toThrow(/keyboard geometry.*choose realistic or equal/i);
+    expect(() => validateProjectPackage({ ...legacy, sourceMusicXml: "<score-partwise/>" }, testSourceContext)).toThrow();
     const migrated = validateProjectPackage(legacy, { fixtureId: "test-fixture", keyStyle: "equal" });
     expect(migrated.packageVersion).toBe(PACKAGE_VERSION);
     expect(migrated.sourceContext).toEqual({ fixtureId: "test-fixture", keyStyle: "equal" });
@@ -413,6 +465,12 @@ describe("packageExporter.ts", () => {
 
   it("rejects invalid package JSON with Zod error", () => {
     expect(() => parseProjectPackageJson('{"invalid": true}')).toThrow();
+  });
+
+  it("rejects JSON whose UTF-8 size exceeds the package limit even when its character count does not", () => {
+    const multibyteJson = `{"music":"${"😀".repeat(Math.ceil(MAX_PACKAGE_FILE_SIZE_BYTES / 4))}"}`;
+    expect(multibyteJson.length).toBeLessThan(MAX_PACKAGE_JSON_LENGTH_CHARS);
+    expect(() => parseProjectPackageJson(multibyteJson)).toThrow(ProjectPackageSizeError);
   });
 });
 

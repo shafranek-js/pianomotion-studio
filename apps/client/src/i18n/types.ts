@@ -408,6 +408,20 @@ export interface InspectorTranslations {
 }
 
 export interface NotationTranslations {
+  editFingering: string;
+  selectHead: string;
+  manualFinger: string;
+  automaticFinger: string;
+  harmony: string;
+  keyboardFocus: string;
+  includeSourceMusicXml: string;
+  packageOptions: string;
+  downloadPackage: string;
+  packageExported: string;
+  packageExportFailed: string;
+  packageTooLarge: string;
+  packageTooLargeWithScore: string;
+  auditionFailed: string;
   ribbon: string;
   split: string;
   sheet: string;

@@ -1,4 +1,4 @@
-import type { ChangeEvent, PointerEvent } from "react";
+import type { ChangeEvent, PointerEvent, ReactNode } from "react";
 import { useI18n } from "../i18n";
 import type {
   StaffFingeringMode,
@@ -56,6 +56,7 @@ export interface StaffToolbarProps {
   readonly onQuantizationModeChange?: (mode: StaffQuantizationMode) => void;
   readonly hasLoop?: boolean;
   readonly onClearLoop?: () => void;
+  readonly addon?: ReactNode;
 }
 
 const MIN_ZOOM = 0.5;
@@ -88,6 +89,7 @@ export function StaffToolbar({
   onQuantizationModeChange,
   hasLoop = false,
   onClearLoop,
+  addon,
 }: StaffToolbarProps) {
   const { dict } = useI18n();
   const n = (dict as unknown as { readonly notation?: NotationDictLike }).notation;
@@ -270,6 +272,8 @@ export function StaffToolbar({
           {labels.fallingNotes}
         </button>
       )}
+
+      {addon}
 
       <div className={styles.toolbarSpacer} />
 

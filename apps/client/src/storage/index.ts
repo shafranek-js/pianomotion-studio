@@ -93,6 +93,7 @@ export {
   importProjectPackageFile,
   projectPackageToSavedProject,
   importProjectOrPackage,
+  ProjectPackageSizeError,
   assertNoPrototypePollution,
   MAX_PACKAGE_JSON_LENGTH_CHARS,
   type ExportProjectPackageOptions,

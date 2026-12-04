@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { calculateDifficulty } from "./difficulty";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { EditorStateManager } from "./editorState";
+import { createAssignFingerCommand } from "./commands";
 import { FingeringToolbar } from "./FingeringToolbar";
 import { PianoRollView } from "./pianoRollView";
 import { DEFAULT_PIANO_ROLL_THEME, type DifficultyReport, type PianoRollTheme } from "./types";
@@ -20,6 +21,7 @@ export interface FingeringEditorSceneBridge {
   canRedo: boolean;
   undo(): void;
   redo(): void;
+  assignFingerToNote(noteId: string, finger: number | null): void;
   selectNote(noteId: string, toggle?: boolean): void;
   setSelection(noteIds: Iterable<string>): void;
   clearSelection(): void;
@@ -204,6 +206,10 @@ function FingeringEditorSession({
     canRedo,
     undo: () => { stateManager.undo(); },
     redo: () => { stateManager.redo(); },
+    assignFingerToNote: (noteId, finger) => {
+      if (!document.notes.some((note) => note.noteId === noteId)) return;
+      stateManager.executeCommand(createAssignFingerCommand([noteId], finger), false);
+    },
     selectNote: (noteId, toggle = false) => {
       if (!document.notes.some((note) => note.noteId === noteId)) return;
       if (toggle) stateManager.toggleNoteSelection(noteId);

@@ -75,6 +75,7 @@ import {
 import {
   downloadFile,
   exportProjectPackageJson,
+  ProjectPackageSizeError,
   saveProject,
   type AutosaveService,
   type SavedProject,
@@ -109,6 +110,9 @@ import {
   normalizeStudioView,
 } from "../studio/types";
 import { StudioWorkspace } from "../studio/StudioWorkspace";
+import { ProjectPackageExportDialog } from "../studio/ProjectPackageExportDialog";
+import { StaffActions } from "../notation/StaffActions";
+import { useNoteAudition } from "../notation/useNoteAudition";
 import { useI18n } from "../i18n";
 import { runWorkerJob } from "./workerJob";
 import type { SaveResult, SaveSession } from "./saveResult";
@@ -559,6 +563,16 @@ export function PianoPlayer({
   const [staffEnabled, setStaffEnabled] = useState(false);
   const [staffQuantization, setStaffQuantization] = useState<StaffQuantizationMode>("auto");
   const [staffShowNoteNames, setStaffShowNoteNames] = useState(false);
+  const [staffHarmony, setStaffHarmony] = useState(false);
+  const [staffKeyboardFocus, setStaffKeyboardFocus] = useState(true);
+  const keyboardFocusActiveRef = useRef(false);
+  const [staffEditingRequested, setStaffEditingRequested] = useState(false);
+  const [staffSelectedNoteId, setStaffSelectedNoteId] = useState<string | null>(null);
+  const [isPackageExportOpen, setIsPackageExportOpen] = useState(false);
+  const handleAuditionError = useCallback(() => {
+    onStatusChange({ kind: "warning", message: dict.notation.auditionFailed });
+  }, [dict.notation.auditionFailed, onStatusChange]);
+  const auditionNote = useNoteAudition(staffEnabled && viewMode !== "editor", handleAuditionError);
   const [staffLayout, setStaffLayout] = useState<StaffLayoutMode>(
     DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffLayout,
   );
@@ -1235,6 +1249,7 @@ export function PianoPlayer({
           scene.update(transport.getCurrentTime());
         }
         scene.setCamera3DPreset(camera3DPresetRef.current);
+        scene.setKeyboardFocus(keyboardFocusActiveRef.current);
         try {
           scene.set3DMode(is3DViewRef.current && viewModeRef.current !== "editor");
         } catch (error) {
@@ -3076,7 +3091,7 @@ export function PianoPlayer({
     exportScopeRef.current.cancel();
   }, [analysis.projectId, analysis.revision, document?.revision, draftPlan.planId]);
 
-  const handleExportPackage = useCallback(async () => {
+  const handleExportPackage = useCallback(async (includeSourceMusicXml: boolean) => {
     if (needsReplan || !rawMidiBytes) return;
     try {
       const committed = await runScopedExport(exportScopeRef.current, async () => {
@@ -3084,15 +3099,19 @@ export function PianoPlayer({
           profiles: [activeProfile],
           resources: [analysis.resource],
           sourceContext,
+          includeSourceMusicXml,
           filename: `${projectName.replace(/\.mid(i)?$/i, "")}.pianomotion.json`,
         });
         const safeName = `${projectName.replace(/\.mid(i)?$/i, "")}.pianomotion.json`.replace(/[\\/:*?"<>|]/g, "_");
         return { json, safeName };
       }, ({ json, safeName }) => downloadFile(safeName, json, "application/json"));
       if (!committed) return;
-      onStatusChange({ kind: dirtyRef.current ? "modified" : "saved", message: dict.header.file === "File" ? "Project package exported." : "Balíček projektu byl exportován." });
+      onStatusChange({ kind: dirtyRef.current ? "modified" : "saved", message: dict.notation.packageExported });
     } catch (error) {
-      onStatusChange({ kind: "error", message: `Project package export failed: ${errorMessage(error)}` });
+      const message = error instanceof ProjectPackageSizeError
+        ? includeSourceMusicXml ? dict.notation.packageTooLargeWithScore : dict.notation.packageTooLarge
+        : dict.notation.packageExportFailed;
+      onStatusChange({ kind: "error", message });
     }
   }, [needsReplan, rawMidiBytes, savedProject, activeProfile, analysis.resource, sourceContext, projectName, onStatusChange, dict]);
 
@@ -3516,6 +3535,39 @@ export function PianoPlayer({
 
   const getLiveStaffTime = useCallback(() => currentTimeRef.current, []);
 
+  const canEditStaff = staffEnabled && viewMode === "performance" && !isPlaying &&
+    !isBuffering && !busy && !poseEditActive && editorBridge !== null && countInBeat === null;
+  const isEditingStaff = staffEditingRequested && canEditStaff;
+  if (!canEditStaff && staffEditingRequested) {
+    setStaffEditingRequested(false);
+    setStaffSelectedNoteId(null);
+  }
+  const handleStaffEditingChange = useCallback((editing: boolean) => {
+    setStaffEditingRequested(editing);
+    setStaffSelectedNoteId(null);
+  }, []);
+  const handleStaffNoteSelect = useCallback((noteId: string | null) => {
+    if (noteId !== null && (!isEditingStaff || playIntentRef.current)) return;
+    editorBridgeRef.current?.setSelection(noteId === null ? [] : [noteId]);
+    setStaffSelectedNoteId(noteId);
+  }, [isEditingStaff]);
+  const handleStaffFingerChange = useCallback((finger: number | null) => {
+    if (!isEditingStaff || !staffSelectedNoteId || playIntentRef.current) return;
+    editorBridgeRef.current?.assignFingerToNote(staffSelectedNoteId, finger);
+  }, [isEditingStaff, staffSelectedNoteId]);
+  const staffAssignment = isEditingStaff && staffSelectedNoteId
+    ? draftPlan.assignments.find((assignment) => assignment.noteId === staffSelectedNoteId)
+    : undefined;
+  const manualStaffFingerings = useMemo(() => new Map(
+    draftPlan.assignments.flatMap((assignment) =>
+      assignment.fingerMode === "manual" && assignment.finger !== null
+        ? [[assignment.noteId, assignment.finger] as const] : []),
+  ), [draftPlan.assignments]);
+  const handleWorkspaceKeyboardFocus = useCallback((active: boolean) => {
+    keyboardFocusActiveRef.current = active && !poseEditActive;
+    sceneRef.current?.setKeyboardFocus(keyboardFocusActiveRef.current);
+  }, [poseEditActive]);
+
   const scene = <div id="piano-canvas-container" ref={containerRef} className="piano-canvas-container" data-testid="piano-canvas" />;
   const workspace = ({ effectiveView, focusMode }: { effectiveView: StudioView; focusMode: boolean }) => (
     <StudioWorkspace
@@ -3558,11 +3610,35 @@ export function PianoPlayer({
           currentTime={currentTime}
           getLiveTime={getLiveStaffTime}
           onSeek={handleSeek}
+          onNoteAudition={!isPlaying ? auditionNote : undefined}
+          onNoteSelect={isEditingStaff ? handleStaffNoteSelect : undefined}
+          selectedNoteId={isEditingStaff ? staffSelectedNoteId : null}
+          manualFingerByNoteId={manualStaffFingerings}
+          harmonyNotes={staffHarmony ? document?.notes : undefined}
+          toolbarAddon={<StaffActions
+            harmony={staffHarmony}
+            onHarmonyChange={setStaffHarmony}
+            keyboardFocus={staffLayout === "split" && is3DView && !staffShowFallingNotesInSplit
+              ? staffKeyboardFocus : undefined}
+            onKeyboardFocusChange={setStaffKeyboardFocus}
+            canEdit={canEditStaff}
+            editing={isEditingStaff}
+            onEditChange={handleStaffEditingChange}
+            hasSelection={staffAssignment !== undefined}
+            manualFinger={staffAssignment?.fingerMode === "manual" ? staffAssignment.finger : null}
+            onAssignFinger={handleStaffFingerChange}
+            canUndo={editActions?.canUndo ?? false}
+            canRedo={editActions?.canRedo ?? false}
+            onUndo={() => editorBridgeRef.current?.undo()}
+            onRedo={() => editorBridgeRef.current?.redo()}
+          />}
         />
       ) : undefined}
       staffLayout={staffLayout}
       staffSplitRatio={staffSplitRatio}
       onStaffSplitRatioChange={(ratio) => updateStaffPreference({ staffSplitRatio: ratio })}
+      keyboardFocus={!staffShowFallingNotesInSplit && staffKeyboardFocus}
+      onKeyboardFocusChange={handleWorkspaceKeyboardFocus}
       editorState={editorState}
       editorViewTime={editorViewTime}
       transportTime={currentTime}
@@ -3737,7 +3813,10 @@ export function PianoPlayer({
     onOpenPackage={onOpenPackage}
     onSave={() => { void saveToDatabase(); }}
     onExportMidi={() => { void handleExportMidi(); }}
-    onExportPackage={() => { void handleExportPackage(); }}
+    onExportPackage={() => {
+      if (normalizedSourceMusicXml) setIsPackageExportOpen(true);
+      else void handleExportPackage(false);
+    }}
     onExportVideo={() => setIsVideoExportOpen(true)}
     canSave={!needsReplan && Boolean(rawMidiBytes)}
     canExport={!needsReplan && Boolean(rawMidiBytes)}
@@ -3753,6 +3832,16 @@ export function PianoPlayer({
     footerAddon={footerAddon ?? <StudioReleaseDetails description="v2.0.0: Realistic 3D Rigged hands with anatomical fingering, proximity V-fanning collision solver, smooth key travel, multi-format score import (MIDI, KAR, MusicXML, MuseScore, Guitar Pro), and practice tools." />}
     dialogs={<>
       {dialogs}
+      {isPackageExportOpen && (
+        <ProjectPackageExportDialog
+          disabled={needsReplan || !rawMidiBytes}
+          onClose={() => setIsPackageExportOpen(false)}
+          onExport={(includeSourceMusicXml) => {
+            setIsPackageExportOpen(false);
+            void handleExportPackage(includeSourceMusicXml);
+          }}
+        />
+      )}
       <VideoExportModal
         isOpen={isVideoExportOpen}
         onClose={() => setIsVideoExportOpen(false)}

@@ -1,8 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import {
   configureStudioTestOutput,
   expectStudioCanvas,
   loadStudioSong,
+  saveStudioProject,
   settledStudio,
   studioCanvas,
   waitForLoadingToClear,
@@ -484,4 +486,169 @@ test("A-B loop drag on engraved measures and Play Along red ghost note overlay o
   }
 
   expect(pageErrors).toEqual([]);
+});
+
+async function openOriginalStaff(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const base = process.env.PIANOMOTION_PREVIEW_BASE ?? "/";
+  await page.goto(`${base}${base.includes("?") ? "&" : "?"}empty=true`);
+  await waitForLoadingToClear(page);
+  await expect(page.getByRole("button", { name: "Play demo song", exact: true })).toBeEnabled({ timeout: 60_000 });
+  await configureStudioTestOutput(page);
+  await page.locator("#midi-file").setInputFiles({
+    name: "wave-two.musicxml",
+    mimeType: "application/vnd.recordare.musicxml+xml",
+    buffer: Buffer.from(TWO_MEASURE_PIANO_MUSICXML),
+  });
+  const initial = await settledStudio(page, 0);
+  await page.getByRole("button", { name: "Staff", exact: true }).click();
+  await waitForOsmdSvg(page);
+  return initial;
+}
+
+test("a score note auditions independently, then edits through the shared fingering history", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => {
+    const values = new WeakMap<AudioParam, number>();
+    const setValueAtTime = AudioParam.prototype.setValueAtTime;
+    AudioParam.prototype.setValueAtTime = function (value, startTime) {
+      values.set(this, value);
+      return setValueAtTime.call(this, value, startTime);
+    };
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (when) {
+      document.documentElement.dataset.lastPreviewFrequency = String(values.get(this.frequency));
+      return start.call(this, when);
+    };
+  });
+  const initial = await openOriginalStaff(page);
+  const head = page.getByTestId("staff-ribbon").locator('[data-pm-note-pitch="60"][data-pm-note-id]').first();
+  await expect(head).toBeVisible();
+  const noteId = await head.getAttribute("data-pm-note-id");
+  expect(noteId).toBeTruthy();
+  const originalAssignment = initial.draftPlan.assignments.find((entry) => entry.noteId === noteId);
+  expect(originalAssignment).toBeDefined();
+
+  const time = await page.locator("#player-seek-slider").inputValue();
+  await head.click();
+  await expect.poll(async () => Number(await page.locator("html").getAttribute("data-last-preview-frequency"))).toBeCloseTo(261.626, 2);
+  await expect(page.locator("#player-seek-slider")).toHaveValue(time);
+  expect(await page.evaluate(() => window.__playerSnapshot?.result.revision)).toBe(initial.result.revision);
+
+  await page.getByRole("button", { name: "Play along", exact: true }).click();
+  const steps = page.getByLabel("Play along practice controls").getByText(/Step 1 of \d+/);
+  await expect(steps).toBeVisible();
+  await head.click();
+  await expect(steps).toBeVisible();
+  await page.getByRole("button", { name: "Performance", exact: true }).click();
+
+  await page.getByTestId("staff-edit-fingering").click();
+  await head.click();
+  await page.getByTestId("staff-finger-4").click();
+  const edited = await settledStudio(page, initial.result.revision + 1);
+  const assignment = edited.draftPlan.assignments.find((entry) => entry.noteId === noteId);
+  expect(assignment).toMatchObject({ finger: 4, fingerMode: "manual" });
+
+  await page.getByRole("button", { name: "Fingering", exact: true }).click();
+  await studioCanvas(page, "2d").focus();
+  await page.keyboard.press("Control+z");
+  const undone = await settledStudio(page, edited.result.revision + 1);
+  const undoneAssignment = undone.draftPlan.assignments.find((entry) => entry.noteId === noteId);
+  expect(undoneAssignment?.finger).toBe(originalAssignment!.finger);
+  expect(undoneAssignment?.fingerMode).toBe(originalAssignment!.fingerMode);
+
+  await page.getByRole("button", { name: "Performance", exact: true }).click();
+  await page.getByTestId("staff-edit-fingering").click();
+  await page.getByTestId("staff-toolbar").getByRole("button", { name: "Redo", exact: true }).click();
+  const redone = await settledStudio(page, undone.result.revision + 1);
+  expect(redone.draftPlan.assignments.find((entry) => entry.noteId === noteId)).toMatchObject({ finger: 4, fingerMode: "manual" });
+  await expect(page.getByTestId("staff-ribbon").locator(`[data-pm-manual-finger-note-id="${noteId}"]`)).toHaveText("4");
+  await expect(page.getByTestId("staff-ribbon").locator("svg text").filter({ hasText: /^1$/ }).first()).toBeVisible();
+  await saveStudioProject(page);
+  await page.reload();
+  const restored = await settledStudio(page, redone.result.revision);
+  expect(restored.draftPlan.assignments.find((entry) => entry.noteId === noteId)).toMatchObject({ finger: 4, fingerMode: "manual" });
+});
+
+test("harmony follows engraved measures and project exports include the source only on request", async ({ page }) => {
+  test.setTimeout(180_000);
+  const initial = await openOriginalStaff(page);
+  const harmony = page.locator(".pm-osmd-harmony-overlay");
+  await expect(harmony).toHaveCount(0);
+  await page.getByTestId("staff-harmony").click();
+  await expect(harmony.locator("text[data-harmony-measure][data-harmony-symbol]").first()).toBeVisible();
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect(harmony.locator("text[data-harmony-measure]").first()).toBeVisible();
+  await page.getByTestId("staff-layout-sheet").click();
+  await expect(harmony.locator("text[data-harmony-measure]").first()).toBeVisible();
+  await page.getByTestId("staff-harmony").click();
+  await expect(harmony).toHaveCount(0);
+
+  const downloadPackage = async (includeScore: boolean) => {
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Project package (.json)", exact: true }).click();
+    const checkbox = page.getByRole("checkbox", { name: "Include original MusicXML" });
+    await expect(checkbox).not.toBeChecked();
+    if (includeScore) await checkbox.check();
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download package", exact: true }).click();
+    return (await download).path();
+  };
+  const legacyShape = JSON.parse(await readFile(await downloadPackage(false), "utf8"));
+  expect(legacyShape).not.toHaveProperty("sourceMusicXml");
+  const scoreFile = await downloadPackage(true);
+  expect(JSON.parse(await readFile(scoreFile, "utf8")).sourceMusicXml).toBe(TWO_MEASURE_PIANO_MUSICXML);
+
+  await saveStudioProject(page);
+  await page.locator("#project-file").setInputFiles({
+    name: "wave-two.pianomotion.json",
+    mimeType: "application/json",
+    buffer: await readFile(scoreFile),
+  });
+  await expect.poll(() => page.evaluate(() => window.__playerSnapshot?.result.projectId)).not.toBe(initial.result.projectId);
+  await settledStudio(page, 0);
+  const staff = page.getByRole("button", { name: "Staff", exact: true });
+  if (await staff.getAttribute("aria-pressed") !== "true") await staff.click();
+  await expect(page.getByTestId("staff-toolbar").locator("[data-source-kind]")).toHaveAttribute("data-source-kind", "musicxml");
+  await waitForOsmdSvg(page);
+});
+
+test("Keyboard Focus adapts the retained 3D canvas only in visible Split with the waterfall hidden", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loadStudioSong(page);
+  await page.getByRole("button", { name: "Performance", exact: true }).click();
+  const canvas = studioCanvas(page, "3d");
+  if (!(await canvas.isVisible())) await page.getByRole("button", { name: "3D", exact: true }).click();
+  await expect(canvas).toBeVisible();
+  await expect(canvas).toHaveAttribute("data-keyboard-focus", "false");
+  await canvas.evaluate((el) => { el.dataset.sheetCanvasProbe = "retained"; });
+
+  await page.getByRole("button", { name: "Staff", exact: true }).click();
+  await waitForOsmdSvg(page);
+  await expect(canvas).toHaveAttribute("data-keyboard-focus", "true");
+  const splitter = page.getByTestId("studio-staff-splitter");
+  const startingHeight = (await canvas.boundingBox())!.height;
+  await splitter.press("End");
+  await expect.poll(async () => (await canvas.boundingBox())?.height).toBeLessThan(startingHeight);
+  await page.setViewportSize({ width: 880, height: 760 });
+  await splitter.press("Home");
+  await expect(canvas).toHaveAttribute("data-keyboard-focus", "true");
+  await expect(canvas).toHaveAttribute("data-sheet-canvas-probe", "retained");
+
+  const focus = page.getByTestId("staff-keyboard-focus");
+  await focus.click();
+  await expect(canvas).toHaveAttribute("data-keyboard-focus", "false");
+  await focus.click();
+  await expect(canvas).toHaveAttribute("data-keyboard-focus", "true");
+  await page.getByTestId("staff-falling-notes-toggle").click();
+  await expect(canvas).toHaveAttribute("data-keyboard-focus", "false");
+  await page.getByTestId("staff-falling-notes-toggle").click();
+
+  await page.getByTestId("staff-layout-sheet").click();
+  await expect(canvas).toBeAttached();
+  await expect(canvas).toHaveAttribute("data-keyboard-focus", "false");
+  await page.getByTestId("staff-layout-split").click();
+  await expect(canvas).toHaveAttribute("data-keyboard-focus", "true");
+  await expect(canvas).toHaveAttribute("data-sheet-canvas-probe", "retained");
 });

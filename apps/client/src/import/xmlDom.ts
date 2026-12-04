@@ -151,7 +151,13 @@ function parseAttributes(attrText: string): Record<string, string> {
  * Parses an XML document string into a lightweight, queryable XmlNode root element.
  * Works identically in browser main thread, Web Workers, and Node.js unit tests.
  */
-export function parseXmlDocument(xmlText: string): XmlNode {
+export interface ParseXmlDocumentOptions {
+  /** Reject malformed element nesting and documents with more than one root element. */
+  strict?: boolean;
+}
+
+export function parseXmlDocument(xmlText: string, options: ParseXmlDocumentOptions = {}): XmlNode {
+  const strict = options.strict === true;
   const rootWrapper = new XmlElementNode("#document", {});
   const stack: XmlElementNode[] = [rootWrapper];
 
@@ -168,6 +174,9 @@ export function parseXmlDocument(xmlText: string): XmlNode {
     if (lt === -1) {
       const trailing = xmlText.slice(i);
       if (trailing.trim().length > 0) {
+        if (strict && stack.length === 1) {
+          throw new Error("Malformed XML document: text is not allowed outside the root element.");
+        }
         stack[stack.length - 1]!.textParts.push(decodeXmlEntities(trailing));
       }
       break;
@@ -176,6 +185,9 @@ export function parseXmlDocument(xmlText: string): XmlNode {
     if (lt > i) {
       const textChunk = xmlText.slice(i, lt);
       if (textChunk.length > 0) {
+        if (strict && stack.length === 1 && textChunk.trim().length > 0) {
+          throw new Error("Malformed XML document: text is not allowed outside the root element.");
+        }
         stack[stack.length - 1]!.textParts.push(decodeXmlEntities(textChunk));
       }
     }
@@ -183,6 +195,9 @@ export function parseXmlDocument(xmlText: string): XmlNode {
     // Comment <!-- ... -->
     if (xmlText.startsWith("<!--", lt)) {
       const endComment = xmlText.indexOf("-->", lt + 4);
+      if (strict && endComment === -1) {
+        throw new Error("Malformed XML document: unclosed comment.");
+      }
       i = endComment === -1 ? len : endComment + 3;
       continue;
     }
@@ -190,6 +205,9 @@ export function parseXmlDocument(xmlText: string): XmlNode {
     // CDATA <![CDATA[ ... ]]>
     if (xmlText.startsWith("<![CDATA[", lt)) {
       const endCdata = xmlText.indexOf("]]>", lt + 9);
+      if (strict && endCdata === -1) {
+        throw new Error("Malformed XML document: unclosed CDATA section.");
+      }
       const content =
         endCdata === -1
           ? xmlText.slice(lt + 9)
@@ -202,6 +220,9 @@ export function parseXmlDocument(xmlText: string): XmlNode {
     // Processing instruction <? ... ?>
     if (xmlText.startsWith("<?", lt)) {
       const endPi = xmlText.indexOf("?>", lt + 2);
+      if (strict && endPi === -1) {
+        throw new Error("Malformed XML document: unclosed processing instruction.");
+      }
       i = endPi === -1 ? len : endPi + 2;
       continue;
     }
@@ -223,6 +244,9 @@ export function parseXmlDocument(xmlText: string): XmlNode {
           depth--;
         }
         pos++;
+      }
+      if (strict && depth > 0) {
+        throw new Error("Malformed XML document: unclosed declaration.");
       }
       i = pos;
       continue;
@@ -250,7 +274,10 @@ export function parseXmlDocument(xmlText: string): XmlNode {
     const rawTag = xmlText.slice(lt + 1, gt).trim();
     i = gt + 1;
 
-    if (rawTag.length === 0) continue;
+    if (rawTag.length === 0) {
+      if (strict) throw new Error("Malformed XML document: empty tag.");
+      continue;
+    }
 
     // Closing tag </tag>
     if (rawTag.startsWith("/")) {
@@ -258,7 +285,18 @@ export function parseXmlDocument(xmlText: string): XmlNode {
       const closeLocal = closeName.includes(":")
         ? closeName.slice(closeName.indexOf(":") + 1)
         : closeName;
-      if (stack.length > 1) {
+      if (strict) {
+        if (stack.length <= 1) {
+          throw new Error(`Malformed XML document: unexpected closing tag </${closeName}>.`);
+        }
+        const top = stack[stack.length - 1]!;
+        if (top.tagName !== closeName) {
+          throw new Error(
+            `Malformed XML document: mismatched closing tag </${closeName}>; expected </${top.tagName}>.`,
+          );
+        }
+        stack.pop();
+      } else if (stack.length > 1) {
         const top = stack[stack.length - 1]!;
         if (top.tagName === closeName || top.localName === closeLocal) {
           stack.pop();
@@ -288,10 +326,18 @@ export function parseXmlDocument(xmlText: string): XmlNode {
     const attrs = attrStr.length > 0 ? parseAttributes(attrStr) : {};
 
     const element = new XmlElementNode(tagName, attrs);
+    if (strict && stack.length === 1 && rootWrapper.children.length > 0) {
+      throw new Error("Malformed XML document: multiple root elements are not allowed.");
+    }
     stack[stack.length - 1]!.children.push(element);
     if (!selfClosing) {
       stack.push(element);
     }
+  }
+
+  if (strict && stack.length > 1) {
+    const unclosed = stack[stack.length - 1]!;
+    throw new Error(`Malformed XML document: unclosed tag <${unclosed.tagName}>.`);
   }
 
   const root = rootWrapper.children[0];

@@ -19,6 +19,7 @@ import {
   PracticeStateSchema,
   validatePracticeStateForProject,
   type PracticeState,
+  MAX_SOURCE_MUSICXML_CHARS,
 } from "@handthesia/contracts";
 
 export const DB_NAME = "handthesia_db";
@@ -30,8 +31,7 @@ export const PROFILES_STORE = "profiles";
 export const SETTINGS_STORE = "settings";
 export const SESSION_STORE = "session";
 
-/** Maximum allowed character length for persisted raw MusicXML text (10 MiB). */
-export const MAX_SOURCE_MUSICXML_CHARS = 10 * 1024 * 1024;
+export { MAX_SOURCE_MUSICXML_CHARS };
 
 /**
  * Custom error thrown when an IndexedDB write operation fails due to storage quota limits.

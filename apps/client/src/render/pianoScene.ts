@@ -253,6 +253,7 @@ export class PianoScene {
   private scene3D: PianoScene3D | null = null;
   private mode3D = false;
   private camera3DPreset: Camera3DPreset = "concert";
+  private keyboardFocusRequested = false;
   private isDestroyed = false;
   private leadInDurationSeconds = 2;
 
@@ -595,10 +596,20 @@ export class PianoScene {
     return this.camera3DPreset;
   }
 
+  /** Requests the transient 3D camera framing used by Split with the waterfall hidden. */
+  public setKeyboardFocus(enabled: boolean): void {
+    if (this.fixedViewport || this.isDestroyed) return;
+    this.keyboardFocusRequested = enabled;
+    if (this.mode3D && this.scene3D?.isVisible()) {
+      this.scene3D.setKeyboardFocus(enabled);
+    }
+  }
+
   private sync3DVisibility(): void {
     const show3D = this.mode3D && !this.fingeringEditor.active;
     this.app.canvas.style.visibility = show3D ? "hidden" : "visible";
     this.scene3D?.setVisible(show3D);
+    this.scene3D?.setKeyboardFocus(show3D && this.keyboardFocusRequested);
 
     if (!this.fixedViewport && this.app.ticker) {
       if (show3D) {
