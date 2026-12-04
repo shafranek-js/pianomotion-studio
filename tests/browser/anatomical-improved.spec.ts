@@ -14,7 +14,7 @@ import {
   waitForLoadingToClear,
 } from "./studio-helpers";
 
-type HandModelId = "anatomical" | "webxr" | "anatomical-improved" | "testing";
+type HandModelId = "anatomical" | "webxr" | "anatomical-improved" | "testing" | "rigged-experimental";
 type CameraId = "concert" | "overhead" | "pov" | "side_arch";
 
 type HandDiagnostics = {
@@ -2569,7 +2569,7 @@ async function captureTestingReviewFrame(
 
 // Separate Chromium captures per model so an expensive camera change or
 // GPU-stalled animation frame in one model cannot invalidate all 48 images.
-for (const comparedModel of ["webxr", "anatomical", "anatomical-improved", "testing"] as const) {
+for (const comparedModel of ["rigged-experimental", "webxr", "anatomical", "anatomical-improved", "testing"] as const) {
 test("Testing hand: matched WebGL model and camera evidence / " + comparedModel, async ({ page }, testInfo) => {
   test.setTimeout(240_000);
   test.skip(Boolean(process.env.PIANOMOTION_EVIDENCE_MODEL) &&

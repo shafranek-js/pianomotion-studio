@@ -117,7 +117,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: [webxr, anatomical, anatomical-improved, testing]
+        model: [rigged-experimental, webxr]
     env:
       PIANOMOTION_EVIDENCE_MODEL: ${{ matrix.model }}
       PIANOMOTION_BROWSER_CHANNEL: chromium
@@ -156,19 +156,19 @@ jobs:
     needs: browser-comparison
     runs-on: ubuntu-latest
     steps:
-      - name: Download four model evidence artifacts
+      - name: Download active model evidence artifacts
         uses: actions/download-artifact@v4
         with:
           pattern: testing-hand-webgl-*-${{ github.run_number }}
           path: scratch/matched-review
-      - name: Assert identical fingerprint and evidence for all four models
+      - name: Assert identical fingerprint and evidence for active UI hand models
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
           root = Path("scratch/matched-review")
           files = sorted(root.rglob("testing-hand-evidence.json"))
-          assert len(files) == 4, f"Expected complete model evidence in 4 artifacts, got {len(files)}"
+          assert len(files) == 2, f"Expected complete model evidence in 2 artifacts, got {len(files)}"
           models = {}
           for path in files:
               data = json.loads(path.read_text("utf-8"))
@@ -181,7 +181,7 @@ jobs:
               assert data["canonicalScoreEventCount"] > 1
               models[name] = data["canonicalScoreFingerprintSha256"]
               print(name, models[name], data["canonicalScoreEventCount"])
-          assert set(models) == {"webxr", "anatomical", "anatomical-improved", "testing"}
+          assert set(models) == {"rigged-experimental", "webxr"}
           assert len(set(models.values())) == 1, f"Different MIDI/fingering performance events: {models}"
-          print("PASS: four model shards rendered matching musical events/fingering")
+          print("PASS: active model shards rendered matching musical events/fingering")
           PY
