@@ -14,12 +14,16 @@ type TestScene = {
   cameraTarget: THREE.Vector3;
   camera: THREE.PerspectiveCamera;
   controls: null;
-  canvas: { setAttribute: (name: string, value: string) => void };
+  canvas: { style: { display: string }; setAttribute: (name: string, value: string) => void };
   renderer: { setSize: (...args: number[]) => void };
   stage3D: { setViewportWidth: (width: number) => void };
   renderFrame: () => void;
   isUpdatingControlsInternally: boolean;
+  currentTransportTime: number;
+  lastActiveNotes: number[];
+  update: (...args: unknown[]) => void;
   resize: () => void;
+  setVisible: (visible: boolean) => void;
   setKeyboardFocus: (enabled: boolean) => void;
   getCameraPreset: () => Camera3DPreset;
   setCameraPreset: (preset: Camera3DPreset) => void;
@@ -38,12 +42,15 @@ function makeScene(width: number, height: number): TestScene {
   scene.cameraTarget = new THREE.Vector3(0, 0.2, -4.2);
   scene.camera = new THREE.PerspectiveCamera(38, width / height, 0.5, 360);
   scene.camera.position.set(0, 25.5, 20.5);
-  scene.canvas = { setAttribute: vi.fn() };
+  scene.canvas = { style: { display: "block" }, setAttribute: vi.fn() };
   scene.controls = null;
   scene.renderer = { setSize: vi.fn() };
   scene.stage3D = { setViewportWidth: vi.fn() };
   scene.renderFrame = vi.fn();
   scene.isUpdatingControlsInternally = false;
+  scene.currentTransportTime = 0;
+  scene.lastActiveNotes = [];
+  scene.update = vi.fn();
   return scene;
 }
 
@@ -99,5 +106,37 @@ describe("PianoScene3D Keyboard Focus", () => {
 
     expect(scene.camera.position.distanceTo(originalPosition)).toBe(0);
     expect(scene.keyboardFocusActive).toBe(false);
+  });
+
+  it("preserves a manually zoomed camera when visibility is unchanged", () => {
+    const scene = makeScene(355, 767);
+    scene.cameraTarget.set(0.35, 0.12, -6.8);
+    scene.camera.position.set(1.7, 0.4, -5.5);
+    scene.camera.fov = 46;
+    const originalPosition = scene.camera.position.clone();
+    const originalTarget = scene.cameraTarget.clone();
+    const originalFov = scene.camera.fov;
+
+    scene.setVisible(true);
+
+    expect(scene.camera.position.distanceTo(originalPosition)).toBe(0);
+    expect(scene.cameraTarget.distanceTo(originalTarget)).toBe(0);
+    expect(scene.camera.fov).toBe(originalFov);
+    expect(scene.renderer.setSize).not.toHaveBeenCalled();
+    expect(scene.update).not.toHaveBeenCalled();
+  });
+
+  it("still resizes and updates when shown after being hidden", () => {
+    const scene = makeScene(480, 270);
+    const resize = vi.spyOn(scene, "resize");
+
+    scene.setVisible(false);
+    expect(scene.canvas.style.display).toBe("none");
+    expect(resize).not.toHaveBeenCalled();
+
+    scene.setVisible(true);
+    expect(scene.canvas.style.display).toBe("block");
+    expect(resize).toHaveBeenCalledOnce();
+    expect(scene.update).toHaveBeenCalledOnce();
   });
 });

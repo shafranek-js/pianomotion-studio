@@ -608,7 +608,10 @@ export class PianoScene3D {
   }
 
   public setVisible(visible: boolean): void {
-    this.canvas.style.display = visible ? "block" : "none";
+    const display = visible ? "block" : "none";
+    // Repeated visibility syncs (such as Play/Pause) must not refit a manual camera view.
+    if (this.canvas.style.display === display) return;
+    this.canvas.style.display = display;
     if (visible) {
       this.resize();
       this.update(this.currentTransportTime, this.lastActiveNotes);
