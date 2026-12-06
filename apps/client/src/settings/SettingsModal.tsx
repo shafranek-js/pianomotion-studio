@@ -10,9 +10,16 @@ import {
   MIN_UI_SCALE,
   MAX_UI_SCALE,
   UI_SCALE_STEP,
+  MIN_MIC_TUNING_A4_HZ,
+  MAX_MIC_TUNING_A4_HZ,
+  DEFAULT_MIC_TUNING_A4_HZ,
+  MIN_MIC_LATENCY_COMP_MS,
+  MAX_MIC_LATENCY_COMP_MS,
+  DEFAULT_MIC_LATENCY_COMP_MS,
   type AppSettings,
   type CalculationEngine,
   type HandModel,
+  type MicSensitivitySetting,
   type SkinStyleSetting,
 } from "./types";
 import { getStorageQuota, clearSessionSnapshot } from "../storage";
@@ -761,6 +768,82 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
                   onChange={(e) => handleChange("leadInSeconds", parseFloat(e.target.value))}
                   style={{ width: "100%", accentColor: "var(--mint, #a9d3bb)" }}
                 />
+              </div>
+
+              <div
+                style={{
+                  marginTop: "0.35rem",
+                  paddingTop: "0.75rem",
+                  borderTop: "1px solid var(--border, #33423a)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.65rem",
+                }}
+              >
+                <div style={{ fontSize: "0.82rem", fontWeight: 600, color: "var(--mint, #a9d3bb)" }}>
+                  {dict.settings.micPolyphonicTitle}
+                </div>
+
+                <div>
+                  <label htmlFor="settings-mic-sensitivity" style={{ display: "block", fontSize: "0.8rem", color: "var(--muted, #9fac9f)", marginBottom: "0.3rem" }}>
+                    {dict.settings.micSensitivity}:
+                  </label>
+                  <select
+                    id="settings-mic-sensitivity"
+                    value={settings.micSensitivity ?? "balanced"}
+                    onChange={(e) => handleChange("micSensitivity", e.target.value as MicSensitivitySetting)}
+                    style={{
+                      background: "#19211d",
+                      color: "#edf2ed",
+                      border: "1px solid var(--border, #33423a)",
+                      borderRadius: "0.35rem",
+                      padding: "0.4rem 0.6rem",
+                      fontSize: "0.85rem",
+                    }}
+                  >
+                    <option value="low">{dict.settings.micSensitivityLow}</option>
+                    <option value="balanced">{dict.settings.micSensitivityBalanced}</option>
+                    <option value="high">{dict.settings.micSensitivityHigh}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", color: "var(--muted, #9fac9f)", marginBottom: "0.3rem" }}>
+                    <label htmlFor="settings-mic-tuning">{dict.settings.micTuningA4}:</label>
+                    <span style={{ color: "var(--mint, #a9d3bb)" }}>{(settings.micTuningA4Hz ?? DEFAULT_MIC_TUNING_A4_HZ).toFixed(0)} Hz</span>
+                  </div>
+                  <input
+                    id="settings-mic-tuning"
+                    type="range"
+                    min={MIN_MIC_TUNING_A4_HZ}
+                    max={MAX_MIC_TUNING_A4_HZ}
+                    step={1}
+                    value={settings.micTuningA4Hz ?? DEFAULT_MIC_TUNING_A4_HZ}
+                    onChange={(e) => handleChange("micTuningA4Hz", parseFloat(e.target.value))}
+                    style={{ width: "100%", accentColor: "var(--mint, #a9d3bb)" }}
+                  />
+                </div>
+
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", color: "var(--muted, #9fac9f)", marginBottom: "0.3rem" }}>
+                    <label htmlFor="settings-mic-latency">{dict.settings.micLatencyComp}:</label>
+                    <span style={{ color: "var(--mint, #a9d3bb)" }}>{settings.micLatencyCompensationMs ?? DEFAULT_MIC_LATENCY_COMP_MS} ms</span>
+                  </div>
+                  <input
+                    id="settings-mic-latency"
+                    type="range"
+                    min={MIN_MIC_LATENCY_COMP_MS}
+                    max={MAX_MIC_LATENCY_COMP_MS}
+                    step={5}
+                    value={settings.micLatencyCompensationMs ?? DEFAULT_MIC_LATENCY_COMP_MS}
+                    onChange={(e) => handleChange("micLatencyCompensationMs", parseInt(e.target.value, 10))}
+                    style={{ width: "100%", accentColor: "var(--mint, #a9d3bb)" }}
+                  />
+                </div>
+
+                <p style={{ margin: 0, fontSize: "0.74rem", color: "var(--muted, #9fac9f)" }}>
+                  {dict.settings.micHeadphonesHint}
+                </p>
               </div>
             </div>
           </div>

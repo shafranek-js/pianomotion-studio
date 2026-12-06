@@ -157,6 +157,14 @@ export interface SettingsTranslations {
   uiScale: string;
   uiScaleHint: string;
   uiScaleReset: string;
+  micPolyphonicTitle: string;
+  micSensitivity: string;
+  micSensitivityLow: string;
+  micSensitivityBalanced: string;
+  micSensitivityHigh: string;
+  micTuningA4: string;
+  micLatencyComp: string;
+  micHeadphonesHint: string;
   keyStyle: string;
   realisticKeys: string;
   equalKeys: string;
@@ -436,6 +444,9 @@ export interface PracticeTranslations {
   micInputDenied: string;
   micInputUnsupported: string;
   micInputMonoNotice: string;
+  micCalibrate: string;
+  micCalibrating: string;
+  micCalibrateHint: string;
 }
 
 export interface InspectorTranslations {

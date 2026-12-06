@@ -1,3 +1,32 @@
+import {
+  DEFAULT_TUNING_A4_HZ,
+  PIANO_MAX_MIDI,
+  PIANO_MIN_MIDI,
+  PolyphonicCqtAnalyzer,
+  type ScoreInformedContext,
+} from "./polyphonicCqt";
+import {
+  PolyphonicMicTracker,
+  type MicSensitivityPreset,
+  type NoiseCalibrationResult,
+  type PolyphonicMicTelemetry,
+} from "./polyphonicMicTracker";
+import {
+  MIC_CAPTURE_PROCESSOR_NAME,
+  createMicCaptureWorkletBlobUrl,
+} from "./micCaptureWorklet";
+import type {
+  PolyphonicMicWorkerRequest,
+  PolyphonicMicWorkerResponse,
+} from "./polyphonicMicWorker";
+
+export type {
+  MicSensitivityPreset,
+  NoiseCalibrationResult,
+  PolyphonicMicTelemetry,
+  ScoreInformedContext,
+};
+
 export interface DetectedPitch {
   readonly frequencyHz: number;
   readonly midiPitch: number;
@@ -31,13 +60,22 @@ export type MicInputStatus =
   | "unsupported"
   | "error";
 
+export type MicDetectionMode = "polyphonic" | "monophonic";
+
 export interface MicrophonePitchInputOptions
   extends PitchDetectorOptions,
     MicPitchTrackerOptions {
+  /** Detection mode: "polyphonic" (default, 88-key CQT+NNLS) or legacy "monophonic" (YIN). */
+  readonly mode?: MicDetectionMode;
+  readonly sensitivity?: MicSensitivityPreset;
+  readonly tuningA4Hz?: number;
   readonly fftSize?: number;
   readonly onStatusChange?: (status: MicInputStatus, errorMessage?: string) => void;
+  readonly onPolyphonicTelemetry?: (telemetry: PolyphonicMicTelemetry) => void;
+  readonly onCalibrationComplete?: (result: NoiseCalibrationResult) => void;
   readonly audioContextFactory?: () => AudioContext;
   readonly getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+  readonly workerFactory?: () => Worker;
   readonly requestAnimationFrame?: (callback: FrameRequestCallback) => number;
   readonly cancelAnimationFrame?: (handle: number) => void;
 }
@@ -72,12 +110,8 @@ export function frequencyToMidi(frequencyHz: number): {
 }
 
 /**
- * Zero-dependency monophonic pitch detector using the YIN algorithm:
- * 1. RMS gate
- * 2. Difference function d(tau)
- * 3. Cumulative mean normalized difference function d'(tau)
- * 4. First local minimum below yinThreshold (prevents sub-harmonic octave errors)
- * 5. Parabolic interpolation around the minimum lag
+ * Zero-dependency monophonic pitch detector using the YIN algorithm.
+ * Retained for legacy fallback and unit-test compatibility.
  */
 export function detectMonophonicPitch(
   samples: Float32Array,
@@ -323,16 +357,28 @@ function classifyStartError(err: unknown): { status: MicInputStatus; message: st
 }
 
 export class MicrophonePitchInput {
+  private readonly mode: MicDetectionMode;
   private readonly detectorOptions: PitchDetectorOptions;
-  private readonly tracker: MicPitchTracker;
+  private readonly monoTracker: MicPitchTracker;
+  private readonly minMidi: number;
+  private readonly maxMidi: number;
   private readonly fftSize: number;
+  private readonly onNoteOn?: (pitch: number, velocity: number) => void;
+  private readonly onNoteOff?: (pitch: number) => void;
   private readonly onStatusChange?: (status: MicInputStatus, errorMessage?: string) => void;
+  private readonly onPolyphonicTelemetry?: (telemetry: PolyphonicMicTelemetry) => void;
+  private readonly onCalibrationComplete?: (result: NoiseCalibrationResult) => void;
   private readonly audioContextFactory?: () => AudioContext;
   private readonly getUserMediaOverride?: (
     constraints: MediaStreamConstraints,
   ) => Promise<MediaStream>;
+  private readonly workerFactory?: () => Worker;
   private readonly raf: (callback: FrameRequestCallback) => number;
   private readonly cancelRaf: (handle: number) => void;
+
+  private sensitivity: MicSensitivityPreset;
+  private tuningA4Hz: number;
+  private latestScoreContext: ScoreInformedContext | null = null;
 
   private status: MicInputStatus = "idle";
   private errorMessage: string | null = null;
@@ -342,18 +388,37 @@ export class MicrophonePitchInput {
   private audioContext: AudioContext | null = null;
   private ownsAudioContext = false;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private workletBlobUrl: string | null = null;
+  private silentGainNode: GainNode | null = null;
   private analyserNode: AnalyserNode | null = null;
   private timeDomainBuffer: Float32Array<ArrayBuffer> | null = null;
   private rafId: number | null = null;
 
+  // Polyphonic DSP engine (either in Web Worker or inline fallback)
+  private worker: Worker | null = null;
+  private inlineAnalyzer: PolyphonicCqtAnalyzer | null = null;
+  private inlineTracker: PolyphonicMicTracker | null = null;
+  private readonly activeWorkerPitches = new Set<number>();
+
   constructor(options: MicrophonePitchInputOptions = {}) {
+    this.mode = options.mode ?? "polyphonic";
+    this.sensitivity = options.sensitivity ?? "balanced";
+    this.tuningA4Hz = options.tuningA4Hz ?? DEFAULT_TUNING_A4_HZ;
+    this.minMidi = options.minMidi ?? PIANO_MIN_MIDI;
+    this.maxMidi = options.maxMidi ?? PIANO_MAX_MIDI;
+    this.onNoteOn = options.onNoteOn;
+    this.onNoteOff = options.onNoteOff;
+    this.onStatusChange = options.onStatusChange;
+    this.onPolyphonicTelemetry = options.onPolyphonicTelemetry;
+    this.onCalibrationComplete = options.onCalibrationComplete;
     this.detectorOptions = {
       minFrequencyHz: options.minFrequencyHz,
       maxFrequencyHz: options.maxFrequencyHz,
       rmsThreshold: options.rmsThreshold,
       yinThreshold: options.yinThreshold,
     };
-    this.tracker = new MicPitchTracker({
+    this.monoTracker = new MicPitchTracker({
       requiredStableFrames: options.requiredStableFrames,
       releaseSilentFrames: options.releaseSilentFrames,
       minMidi: options.minMidi,
@@ -363,9 +428,9 @@ export class MicrophonePitchInput {
       onPitchTelemetry: options.onPitchTelemetry,
     });
     this.fftSize = options.fftSize ?? DEFAULT_FFT_SIZE;
-    this.onStatusChange = options.onStatusChange;
     this.audioContextFactory = options.audioContextFactory;
     this.getUserMediaOverride = options.getUserMedia;
+    this.workerFactory = options.workerFactory;
     this.raf =
       options.requestAnimationFrame ??
       ((cb) => globalThis.requestAnimationFrame(cb));
@@ -384,6 +449,65 @@ export class MicrophonePitchInput {
 
   isListening(): boolean {
     return this.status === "listening";
+  }
+
+  /**
+   * Supply expected/sustained notes from the active score step for fail-closed
+   * Score-Informed polyphonic recognition.
+   */
+  setScoreContext(context: ScoreInformedContext | null): void {
+    this.latestScoreContext = context;
+    if (this.worker) {
+      this.postToWorker({ type: "scoreContext", context });
+      return;
+    }
+    this.inlineAnalyzer?.setScoreContext(context);
+    this.inlineTracker?.setScoreContext(context);
+  }
+
+  setCalibration(settings: {
+    sensitivity?: MicSensitivityPreset;
+    tuningA4Hz?: number;
+  }): void {
+    if (settings.sensitivity !== undefined) {
+      this.sensitivity = settings.sensitivity;
+    }
+    if (settings.tuningA4Hz !== undefined) {
+      this.tuningA4Hz = settings.tuningA4Hz;
+    }
+    if (this.worker) {
+      this.postToWorker({
+        type: "calibration",
+        sensitivity: settings.sensitivity,
+        tuningA4Hz: settings.tuningA4Hz,
+      });
+      return;
+    }
+    if (settings.tuningA4Hz !== undefined) {
+      this.inlineAnalyzer?.setTuningA4Hz(settings.tuningA4Hz);
+    }
+    if (settings.sensitivity !== undefined) {
+      this.inlineTracker?.setSensitivity(settings.sensitivity);
+    }
+  }
+
+  startNoiseCalibration(durationSec = 1.5): void {
+    if (this.worker) {
+      this.postToWorker({ type: "startNoiseCalibration", durationSec });
+      return;
+    }
+    this.inlineTracker?.startNoiseCalibration(
+      durationSec,
+      this.inlineAnalyzer?.getHopDurationMs() ?? 23.22,
+    );
+  }
+
+  notifyMetronomeClick(): void {
+    if (this.worker) {
+      this.postToWorker({ type: "notifyMetronomeClick" });
+      return;
+    }
+    this.inlineTracker?.notifyMetronomeClick();
   }
 
   async start(): Promise<boolean> {
@@ -447,18 +571,24 @@ export class MicrophonePitchInput {
       }
 
       const sourceNode = context.createMediaStreamSource(stream);
-      const analyserNode = context.createAnalyser();
-      analyserNode.fftSize = this.fftSize;
-      analyserNode.smoothingTimeConstant = 0;
-      sourceNode.connect(analyserNode);
-
       this.mediaStream = stream;
       this.audioContext = context;
       this.ownsAudioContext = ownsContext;
       this.sourceNode = sourceNode;
-      this.analyserNode = analyserNode;
-      this.timeDomainBuffer = new Float32Array(new ArrayBuffer(analyserNode.fftSize * 4));
 
+      if (this.mode === "polyphonic") {
+        const workletStarted = await this.tryStartWorkletAndWorker(context, sourceNode, token);
+        if (token !== this.sessionToken) {
+          return false;
+        }
+        if (workletStarted) {
+          this.setStatus("listening");
+          return true;
+        }
+      }
+
+      // Fallback path: AnalyserNode + rAF (legacy browsers, mock AudioContext in tests, or explicit monophonic mode)
+      this.startAnalyserFallback(context, sourceNode);
       this.setStatus("listening");
       this.scheduleNextFrame();
       return true;
@@ -490,6 +620,35 @@ export class MicrophonePitchInput {
       this.rafId = null;
     }
 
+    if (this.workletNode) {
+      try {
+        this.workletNode.port.postMessage({ type: "stop" });
+        this.workletNode.port.onmessage = null;
+        this.workletNode.disconnect();
+      } catch {
+        // Ignore disconnect errors during teardown.
+      }
+      this.workletNode = null;
+    }
+
+    if (this.workletBlobUrl) {
+      try {
+        URL.revokeObjectURL(this.workletBlobUrl);
+      } catch {
+        // Ignore blob URL revoke errors.
+      }
+      this.workletBlobUrl = null;
+    }
+
+    if (this.silentGainNode) {
+      try {
+        this.silentGainNode.disconnect();
+      } catch {
+        // Ignore disconnect errors during teardown.
+      }
+      this.silentGainNode = null;
+    }
+
     if (this.sourceNode) {
       try {
         this.sourceNode.disconnect();
@@ -508,6 +667,23 @@ export class MicrophonePitchInput {
       this.analyserNode = null;
     }
 
+    if (this.worker) {
+      try {
+        this.worker.onmessage = null;
+        this.worker.terminate();
+      } catch {
+        // Ignore worker termination errors.
+      }
+      this.worker = null;
+    }
+
+    if (this.activeWorkerPitches.size > 0) {
+      for (const pitch of this.activeWorkerPitches) {
+        this.onNoteOff?.(pitch);
+      }
+      this.activeWorkerPitches.clear();
+    }
+
     if (this.mediaStream) {
       this.stopStreamTracks(this.mediaStream);
       this.mediaStream = null;
@@ -522,7 +698,11 @@ export class MicrophonePitchInput {
       void contextToClose.close().catch(() => undefined);
     }
 
-    this.tracker.reset();
+    this.monoTracker.reset();
+    this.inlineTracker?.reset();
+    this.inlineAnalyzer?.reset();
+    this.inlineTracker = null;
+    this.inlineAnalyzer = null;
 
     if (this.status !== "idle") {
       this.setStatus("idle");
@@ -531,6 +711,199 @@ export class MicrophonePitchInput {
 
   dispose(): void {
     this.stop();
+  }
+
+  private async tryStartWorkletAndWorker(
+    context: AudioContext,
+    sourceNode: MediaStreamAudioSourceNode,
+    token: number,
+  ): Promise<boolean> {
+    const canUseWorklet =
+      typeof AudioWorkletNode === "function" &&
+      Boolean(context.audioWorklet) &&
+      typeof context.audioWorklet.addModule === "function" &&
+      typeof Blob === "function" &&
+      typeof URL !== "undefined" &&
+      typeof URL.createObjectURL === "function";
+
+    if (!canUseWorklet) {
+      return false;
+    }
+
+    let blobUrl: string | null = null;
+    try {
+      blobUrl = createMicCaptureWorkletBlobUrl();
+      await context.audioWorklet.addModule(blobUrl);
+
+      if (token !== this.sessionToken) {
+        URL.revokeObjectURL(blobUrl);
+        return false;
+      }
+
+      const chunkSize = context.sampleRate >= 40000 ? 1024 : 512;
+      const workletNode = new AudioWorkletNode(context, MIC_CAPTURE_PROCESSOR_NAME, {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        channelCount: 1,
+        processorOptions: { chunkSize },
+      });
+
+      // Keep the audio graph actively pulling without leaking microphone audio to speakers
+      const silentGain = context.createGain();
+      silentGain.gain.value = 0;
+      sourceNode.connect(workletNode);
+      workletNode.connect(silentGain);
+      silentGain.connect(context.destination);
+
+      this.workletBlobUrl = blobUrl;
+      this.workletNode = workletNode;
+      this.silentGainNode = silentGain;
+
+      // Prefer Web Worker for off-main-thread CQT + NNLS; fall back to inline analyzer if Worker fails
+      const worker = this.tryCreateWorker();
+      if (worker) {
+        this.worker = worker;
+        worker.onmessage = (event: MessageEvent<PolyphonicMicWorkerResponse>) => {
+          this.handleWorkerResponse(event.data);
+        };
+        this.postToWorker({
+          type: "init",
+          sensitivity: this.sensitivity,
+          tuningA4Hz: this.tuningA4Hz,
+          minMidi: this.minMidi,
+          maxMidi: this.maxMidi,
+        });
+        if (this.latestScoreContext) {
+          this.postToWorker({ type: "scoreContext", context: this.latestScoreContext });
+        }
+
+        workletNode.port.onmessage = (
+          event: MessageEvent<{ type: string; samples?: Float32Array; sampleRate?: number }>,
+        ) => {
+          if (this.status !== "listening" || !this.worker) return;
+          const data = event.data;
+          if (data?.type === "audio" && data.samples && data.sampleRate) {
+            this.worker.postMessage(
+              {
+                type: "audio",
+                samples: data.samples,
+                sampleRate: data.sampleRate,
+              } satisfies PolyphonicMicWorkerRequest,
+              [data.samples.buffer],
+            );
+          }
+        };
+      } else {
+        this.initInlinePolyphonicEngine();
+        workletNode.port.onmessage = (
+          event: MessageEvent<{ type: string; samples?: Float32Array; sampleRate?: number }>,
+        ) => {
+          if (this.status !== "listening" || !this.inlineAnalyzer || !this.inlineTracker) return;
+          const data = event.data;
+          if (data?.type === "audio" && data.samples && data.sampleRate) {
+            const tracker = this.inlineTracker;
+            this.inlineAnalyzer.processSamples(data.samples, data.sampleRate, (frame) => {
+              tracker.pushFrame(frame);
+            });
+          }
+        };
+      }
+
+      return true;
+    } catch {
+      if (blobUrl) {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // Ignore revoke error
+        }
+      }
+      return false;
+    }
+  }
+
+  private tryCreateWorker(): Worker | null {
+    try {
+      if (this.workerFactory) {
+        return this.workerFactory();
+      }
+      if (typeof Worker !== "function") {
+        return null;
+      }
+      return new Worker(new URL("./polyphonicMicWorker.ts", import.meta.url), {
+        type: "module",
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  private initInlinePolyphonicEngine(): void {
+    this.inlineAnalyzer = new PolyphonicCqtAnalyzer({
+      tuningA4Hz: this.tuningA4Hz,
+    });
+    this.inlineTracker = new PolyphonicMicTracker({
+      sensitivity: this.sensitivity,
+      minMidi: this.minMidi,
+      maxMidi: this.maxMidi,
+      onNoteOn: (pitch, velocity) => {
+        this.onNoteOn?.(pitch, velocity);
+      },
+      onNoteOff: (pitch) => {
+        this.onNoteOff?.(pitch);
+      },
+      onTelemetry: (telemetry) => {
+        this.onPolyphonicTelemetry?.(telemetry);
+      },
+      onCalibrationComplete: (result) => {
+        this.onCalibrationComplete?.(result);
+      },
+    });
+    if (this.latestScoreContext) {
+      this.inlineAnalyzer.setScoreContext(this.latestScoreContext);
+      this.inlineTracker.setScoreContext(this.latestScoreContext);
+    }
+  }
+
+  private startAnalyserFallback(
+    context: AudioContext,
+    sourceNode: MediaStreamAudioSourceNode,
+  ): void {
+    const analyserNode = context.createAnalyser();
+    analyserNode.fftSize = this.fftSize;
+    analyserNode.smoothingTimeConstant = 0;
+    sourceNode.connect(analyserNode);
+
+    this.analyserNode = analyserNode;
+    this.timeDomainBuffer = new Float32Array(new ArrayBuffer(analyserNode.fftSize * 4));
+  }
+
+  private handleWorkerResponse(msg: PolyphonicMicWorkerResponse): void {
+    if (!msg || this.status !== "listening") return;
+    switch (msg.type) {
+      case "noteOn":
+        this.activeWorkerPitches.add(msg.pitch);
+        this.onNoteOn?.(msg.pitch, msg.velocity);
+        break;
+      case "noteOff":
+        this.activeWorkerPitches.delete(msg.pitch);
+        this.onNoteOff?.(msg.pitch);
+        break;
+      case "telemetry":
+        this.onPolyphonicTelemetry?.(msg.telemetry);
+        break;
+      case "calibrationComplete":
+        this.onCalibrationComplete?.(msg.result);
+        break;
+    }
+  }
+
+  private postToWorker(message: PolyphonicMicWorkerRequest): void {
+    try {
+      this.worker?.postMessage(message);
+    } catch {
+      // Ignore worker post errors during shutdown.
+    }
   }
 
   private resolveGetUserMedia():
@@ -569,11 +942,11 @@ export class MicrophonePitchInput {
     if (this.status !== "listening") return;
     this.rafId = this.raf(() => {
       this.rafId = null;
-      this.processFrame();
+      this.processAnalyserFrame();
     });
   }
 
-  private processFrame(): void {
+  private processAnalyserFrame(): void {
     if (
       this.status !== "listening" ||
       !this.analyserNode ||
@@ -589,7 +962,7 @@ export class MicrophonePitchInput {
       this.audioContext.sampleRate,
       this.detectorOptions,
     );
-    this.tracker.pushFrame(detected);
+    this.monoTracker.pushFrame(detected);
 
     if (this.status === "listening") {
       this.scheduleNextFrame();

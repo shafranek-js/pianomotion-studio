@@ -1793,7 +1793,14 @@
   }
 }
 
-/* Wave 4: Opt-In Monophonic Mic Input Toggle */
+/* Polyphonic Acoustic Mic Input Controls */
+.studio-play-along-mic-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+
 .studio-play-along-mic-btn {
   min-height: 26px;
   padding: 0.18rem 0.5rem;
@@ -1802,6 +1809,33 @@
   font-weight: 600;
   gap: 0.3rem;
   transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.studio-play-along-mic-meter {
+  display: inline-block;
+  width: 22px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.studio-play-along-mic-meter__fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #34d399;
+  transition: width 80ms linear;
+}
+
+.studio-play-along-mic-calibrate-btn {
+  min-height: 26px;
+  padding: 0.18rem 0.45rem;
+  border-radius: 0.35rem;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .studio-play-along-mic-btn:disabled {

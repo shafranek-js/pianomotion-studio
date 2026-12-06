@@ -1067,5 +1067,31 @@ describe("PlayAlongEngine", () => {
       expect(engine.getState()).toBe("held");
       engine.dispose();
     });
+
+    it("suppresses user note echo when silentPlayback is true (polyphonic acoustic mic)", () => {
+      const onPlayNote = vi.fn();
+      const notes: Note[] = [
+        createMockNote("lh", 48, 0.0, 1.0, "left", 5),
+        createMockNote("rh", 64, 0.0, 1.0, "right", 3),
+        createMockNote("next", 67, 1.0, 2.0, "right", 5),
+      ];
+      const engine = new PlayAlongEngine({
+        notes,
+        handMode: "both",
+        transitionDurationMs: 0,
+        onPlayNote,
+      });
+
+      engine.start();
+      engine.noteOn(48, 80, { silentPlayback: true });
+      engine.noteOn(64, 82, { silentPlayback: true });
+
+      expect(onPlayNote).not.toHaveBeenCalled();
+      expect(engine.getState()).toBe("held");
+      engine.noteOff(48);
+      engine.noteOff(64);
+      expect(engine.getCurrentStepIndex()).toBe(1);
+      engine.dispose();
+    });
   });
 });

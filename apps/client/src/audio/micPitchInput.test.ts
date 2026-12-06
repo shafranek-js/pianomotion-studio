@@ -283,5 +283,125 @@ describe("micPitchInput", () => {
       expect(mic.getStatus()).toBe("denied");
       expect(mic.getErrorMessage()).toContain("Permission denied");
     });
+
+    it("streams polyphonic AudioWorklet chunks into Web Worker and tears down cleanly without stuck notes", async () => {
+      const workerMessages: unknown[] = [];
+      const workerTerminate = vi.fn();
+      const workerHooks: { onMessage: ((event: MessageEvent) => void) | null } = { onMessage: null };
+
+      const mockWorker = {
+        postMessage: vi.fn((msg: unknown) => {
+          workerMessages.push(msg);
+        }),
+        terminate: workerTerminate,
+        set onmessage(handler: ((event: MessageEvent) => void) | null) {
+          workerHooks.onMessage = handler;
+        },
+        get onmessage() {
+          return workerHooks.onMessage;
+        },
+      } as unknown as Worker;
+
+      const workletPortMessages: unknown[] = [];
+      const workletHooks: { onMessage: ((event: MessageEvent) => void) | null } = { onMessage: null };
+      const workletDisconnect = vi.fn();
+      const gainDisconnect = vi.fn();
+      const sourceDisconnect = vi.fn();
+      const trackStop = vi.fn();
+
+      const OriginalAudioWorkletNode = globalThis.AudioWorkletNode;
+      class MockAudioWorkletNode {
+        port = {
+          postMessage: (msg: unknown) => workletPortMessages.push(msg),
+          set onmessage(fn: ((event: MessageEvent) => void) | null) {
+            workletHooks.onMessage = fn;
+          },
+          get onmessage() {
+            return workletHooks.onMessage;
+          },
+        };
+        connect = vi.fn();
+        disconnect = workletDisconnect;
+      }
+      (globalThis as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode = MockAudioWorkletNode;
+
+      try {
+        const mockStream = {
+          getTracks: () => [{ stop: trackStop }],
+        } as unknown as MediaStream;
+        const mockSource = { connect: vi.fn(), disconnect: sourceDisconnect } as unknown as MediaStreamAudioSourceNode;
+        const mockGain = {
+          gain: { value: 1 },
+          connect: vi.fn(),
+          disconnect: gainDisconnect,
+        } as unknown as GainNode;
+        const mockContext = {
+          state: "running",
+          sampleRate: 48_000,
+          destination: {},
+          audioWorklet: { addModule: vi.fn().mockResolvedValue(undefined) },
+          resume: vi.fn().mockResolvedValue(undefined),
+          close: vi.fn().mockResolvedValue(undefined),
+          createMediaStreamSource: vi.fn(() => mockSource),
+          createGain: vi.fn(() => mockGain),
+        } as unknown as AudioContext;
+
+        const events: string[] = [];
+        const mic = new MicrophonePitchInput({
+          mode: "polyphonic",
+          sensitivity: "high",
+          tuningA4Hz: 442,
+          getUserMedia: vi.fn().mockResolvedValue(mockStream),
+          audioContextFactory: () => mockContext,
+          workerFactory: () => mockWorker,
+          onNoteOn: (pitch) => events.push(`on:${pitch}`),
+          onNoteOff: (pitch) => events.push(`off:${pitch}`),
+        });
+
+        const started = await mic.start();
+        expect(started).toBe(true);
+        expect(mockGain.gain.value).toBe(0);
+        expect(workerMessages[0]).toEqual({
+          type: "init",
+          sensitivity: "high",
+          tuningA4Hz: 442,
+          minMidi: 21,
+          maxMidi: 108,
+        });
+
+        // Score context, calibration, metronome click forward cleanly to worker
+        mic.setScoreContext({ expectedPitches: [48, 60, 64] });
+        mic.setCalibration({ sensitivity: "balanced", tuningA4Hz: 440 });
+        mic.startNoiseCalibration(1.5);
+        mic.notifyMetronomeClick();
+
+        expect(workerMessages.some((m) => (m as { type: string }).type === "scoreContext")).toBe(true);
+        expect(workerMessages.some((m) => (m as { type: string }).type === "calibration")).toBe(true);
+        expect(workerMessages.some((m) => (m as { type: string }).type === "startNoiseCalibration")).toBe(true);
+        expect(workerMessages.some((m) => (m as { type: string }).type === "notifyMetronomeClick")).toBe(true);
+
+        // Simulate audio chunk arriving from AudioWorklet -> transferred to Worker
+        const chunk = new Float32Array(1024);
+        workletHooks.onMessage?.({ data: { type: "audio", samples: chunk, sampleRate: 48_000 } } as MessageEvent);
+        expect(workerMessages.some((m) => (m as { type: string }).type === "audio")).toBe(true);
+
+        // Simulate polyphonic chord noteOn arriving from Worker
+        workerHooks.onMessage?.({ data: { type: "noteOn", pitch: 48, velocity: 84, timeSeconds: 0.1 } } as MessageEvent);
+        workerHooks.onMessage?.({ data: { type: "noteOn", pitch: 64, velocity: 90, timeSeconds: 0.1 } } as MessageEvent);
+        expect(events).toEqual(["on:48", "on:64"]);
+
+        // stop() releases all active worker pitches so nothing sticks, terminates worker, stops worklet & tracks
+        mic.stop();
+        expect(events).toEqual(["on:48", "on:64", "off:48", "off:64"]);
+        expect(workerTerminate).toHaveBeenCalledTimes(1);
+        expect(workletDisconnect).toHaveBeenCalledTimes(1);
+        expect(gainDisconnect).toHaveBeenCalledTimes(1);
+        expect(sourceDisconnect).toHaveBeenCalledTimes(1);
+        expect(trackStop).toHaveBeenCalledTimes(1);
+        expect(workletPortMessages).toContainEqual({ type: "stop" });
+      } finally {
+        (globalThis as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode = OriginalAudioWorkletNode;
+      }
+    });
   });
 });

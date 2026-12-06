@@ -575,4 +575,42 @@ describe("RealtimePracticeEngine", () => {
     expect(beats).toEqual([[true, 0], [false, 1], [false, 2], [false, 3]]);
     engine.dispose();
   });
+
+  it("supports silentPlayback and latencyCompensationMs for acoustic microphone input in Perform mode", () => {
+    let clockMs = 0;
+    const onPlayNote = vi.fn();
+    const graded: Array<{ pitch: number; grade: string; offsetMs: number | null }> = [];
+    const notes: Note[] = [
+      createNote("lh", 48, 1.0, 1.5, "left", 5),
+      createNote("rh", 64, 1.0, 1.5, "right", 3),
+    ];
+
+    const engine = new RealtimePracticeEngine({
+      notes,
+      measures: MEASURES,
+      mode: "perform",
+      handMode: "both",
+      bpm: 120,
+      countInEnabled: false,
+      metronomeEnabled: false,
+      now: () => clockMs,
+      onPlayNote,
+      onNoteGraded: (ev) => graded.push({ pitch: ev.pitch, grade: ev.grade, offsetMs: ev.offsetMs }),
+    });
+
+    engine.start();
+    // Simulate acoustic mic delivering a two-hand chord 50 ms after the beat (would be borderline late without compensation)
+    clockMs = 1050;
+    engine.tick(clockMs);
+    engine.noteOn(48, 85, { silentPlayback: true, latencyCompensationMs: 50 });
+    engine.noteOn(64, 88, { silentPlayback: true, latencyCompensationMs: 50 });
+
+    // Must never echo user's acoustic piano back out the speakers
+    expect(onPlayNote).not.toHaveBeenCalled();
+    expect(graded).toEqual([
+      { pitch: 48, grade: "exact", offsetMs: 0 },
+      { pitch: 64, grade: "exact", offsetMs: 0 },
+    ]);
+    engine.dispose();
+  });
 });

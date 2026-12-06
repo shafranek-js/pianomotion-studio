@@ -106,9 +106,13 @@ export interface PlayAlongTransportProps {
   onStartWeakQueue?: () => void;
   onNextWeakRange?: () => void;
   onExitWeakQueue?: () => void;
-  // Wave 4 additions: Opt-In Monophonic Mic Input (Beta)
+  // Polyphonic Acoustic Microphone Input
   micStatus?: MicInputStatus;
   onToggleMic?: () => void;
+  micLevel?: number;
+  micCalibrating?: boolean;
+  onCalibrateMicNoise?: () => void;
+  /** @deprecated Legacy monophonic notice retained optional for compatibility */
   micMonoNotice?: boolean;
 }
 
@@ -201,6 +205,9 @@ export function PlayAlongTransport({
   onExitWeakQueue,
   micStatus = "idle",
   onToggleMic,
+  micLevel = 0,
+  micCalibrating = false,
+  onCalibrateMicNoise,
   micMonoNotice = false,
 }: PlayAlongTransportProps) {
   const { dict, t } = useI18n();
@@ -988,45 +995,70 @@ export function PlayAlongTransport({
           </label>
         )}
 
-        {/* Opt-In Monophonic Microphone Input (Beta) */}
+        {/* Opt-In Polyphonic Acoustic Microphone Input */}
         {onToggleMic && (
-          <button
-            type="button"
-            className={`studio-transport-controls__toggle-btn studio-play-along-mic-btn ${
-              micStatus === "listening"
-                ? "is-listening is-active"
-                : micStatus === "requesting"
-                  ? "is-requesting"
-                  : micStatus === "denied" || micStatus === "error"
-                    ? "is-denied"
-                    : ""
-            } ${micMonoNotice ? "is-mono-notice" : ""}`}
-            aria-pressed={micStatus === "listening" || micStatus === "requesting"}
-            disabled={micStatus === "unsupported"}
-            onClick={onToggleMic}
-            title={micMonoNotice ? dict.practice.micInputMonoNotice : dict.practice.micInputHint}
-            data-testid="play-along-mic-toggle"
-            data-mic-status={micStatus}
-            data-mic-mono-notice={micMonoNotice ? "true" : undefined}
-          >
-            {micStatus === "listening" && (
-              <span className="studio-play-along-mic-btn__dot" aria-hidden="true" />
+          <div className="studio-play-along-mic-group">
+            <button
+              type="button"
+              className={`studio-transport-controls__toggle-btn studio-play-along-mic-btn ${
+                micStatus === "listening"
+                  ? "is-listening is-active"
+                  : micStatus === "requesting"
+                    ? "is-requesting"
+                    : micStatus === "denied" || micStatus === "error"
+                      ? "is-denied"
+                      : ""
+              } ${micMonoNotice ? "is-mono-notice" : ""}`}
+              aria-pressed={micStatus === "listening" || micStatus === "requesting"}
+              disabled={micStatus === "unsupported"}
+              onClick={onToggleMic}
+              title={dict.practice.micInputHint}
+              data-testid="play-along-mic-toggle"
+              data-mic-status={micStatus}
+            >
+              {micStatus === "listening" && (
+                <span className="studio-play-along-mic-btn__dot" aria-hidden="true" />
+              )}
+              {micStatus === "denied" || micStatus === "unsupported" || micStatus === "error" ? (
+                <MicOff size={13} aria-hidden="true" />
+              ) : (
+                <Mic size={13} aria-hidden="true" />
+              )}
+              <span>
+                {micStatus === "listening"
+                  ? dict.practice.micInputListening
+                  : micStatus === "denied"
+                    ? dict.practice.micInputDenied
+                    : micStatus === "unsupported"
+                      ? dict.practice.micInputUnsupported
+                      : dict.practice.micInputLabel}
+              </span>
+              {micStatus === "listening" && (
+                <span
+                  className="studio-play-along-mic-meter"
+                  aria-hidden="true"
+                  data-testid="play-along-mic-meter"
+                >
+                  <span
+                    className="studio-play-along-mic-meter__fill"
+                    style={{ width: `${Math.round(Math.min(1, Math.max(0, micLevel)) * 100)}%` }}
+                  />
+                </span>
+              )}
+            </button>
+            {micStatus === "listening" && onCalibrateMicNoise && (
+              <button
+                type="button"
+                className={`studio-transport-controls__toggle-btn studio-play-along-mic-calibrate-btn${micCalibrating ? " is-active" : ""}`}
+                disabled={micCalibrating}
+                onClick={onCalibrateMicNoise}
+                title={dict.practice.micCalibrateHint}
+                data-testid="play-along-mic-calibrate"
+              >
+                {micCalibrating ? dict.practice.micCalibrating : dict.practice.micCalibrate}
+              </button>
             )}
-            {micStatus === "denied" || micStatus === "unsupported" || micStatus === "error" ? (
-              <MicOff size={13} aria-hidden="true" />
-            ) : (
-              <Mic size={13} aria-hidden="true" />
-            )}
-            <span>
-              {micStatus === "listening"
-                ? dict.practice.micInputListening
-                : micStatus === "denied"
-                  ? dict.practice.micInputDenied
-                  : micStatus === "unsupported"
-                    ? dict.practice.micInputUnsupported
-                    : dict.practice.micInputLabel}
-            </span>
-          </button>
+          </div>
         )}
 
         {/* MIDI Connection Indicator / Button */}

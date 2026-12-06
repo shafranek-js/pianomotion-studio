@@ -44,6 +44,11 @@ export interface PlayAlongEngineOptions {
   onChordHit?: (step: PlayAlongStep) => void;
 }
 
+export interface PlayAlongNoteInputOptions {
+  /** Skip playing back the user's own note through speakers (prevents echo/feedback with acoustic mic). */
+  readonly silentPlayback?: boolean;
+}
+
 export interface PlayAlongLoopRange {
   startSeconds: number;
   endSeconds: number;
@@ -479,7 +484,7 @@ export class PlayAlongEngine {
     return this.completedPitchesInStep;
   }
 
-  public noteOn(pitch: number, velocity = 80): void {
+  public noteOn(pitch: number, velocity = 80, options?: PlayAlongNoteInputOptions): void {
     if (this.state === "transitioning") {
       this.completeTransitionInstantly();
     } else if (this.state === "held") {
@@ -500,7 +505,9 @@ export class PlayAlongEngine {
     }
 
     this.heldUserPitches.add(pitch);
-    this.options.onPlayNote?.(pitch, velocity, this.userVoiceId(pitch));
+    if (!options?.silentPlayback) {
+      this.options.onPlayNote?.(pitch, velocity, this.userVoiceId(pitch));
+    }
 
     if (this.state !== "waiting" && this.state !== "held") {
       return;

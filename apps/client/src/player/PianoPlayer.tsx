@@ -557,11 +557,23 @@ export function PianoPlayer({
   const strictMatchingRef = useRef(false);
   const [extraHeldPitches, setExtraHeldPitches] = useState<ReadonlySet<number>>(() => new Set());
   const realtimeTargetsRef = useRef(new Map<number, KeyPressInfo>());
-  const playPracticeInput = useCallback((pitch: number, down: boolean, velocity = 90) => {
-    const engine = practiceModeRef.current === "wait" ? playAlongEngineRef.current : realtimeEngineRef.current;
-    if (down) engine?.noteOn(pitch, velocity);
-    else engine?.noteOff(pitch);
-  }, []);
+  const playPracticeInput = useCallback(
+    (
+      pitch: number,
+      down: boolean,
+      velocity = 90,
+      options?: { silentPlayback?: boolean; latencyCompensationMs?: number },
+    ) => {
+      if (practiceModeRef.current === "wait") {
+        if (down) playAlongEngineRef.current?.noteOn(pitch, velocity, options);
+        else playAlongEngineRef.current?.noteOff(pitch);
+      } else {
+        if (down) realtimeEngineRef.current?.noteOn(pitch, velocity, options);
+        else realtimeEngineRef.current?.noteOff(pitch);
+      }
+    },
+    [],
+  );
   const [playAlongStep, setPlayAlongStep] = useState<PlayAlongStep | null>(null);
   const [playAlongTotalSteps, setPlayAlongTotalSteps] = useState(0);
   const [playAlongStepTimes, setPlayAlongStepTimes] = useState<number[]>([]);
@@ -643,7 +655,12 @@ export function PianoPlayer({
   const lastRecordedSummaryAtRef = useRef<number | null>(null);
   const micInputRef = useRef<MicrophonePitchInput | null>(null);
   const [micStatus, setMicStatus] = useState<MicInputStatus>("idle");
-  const [micMonoNotice, setMicMonoNotice] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [micCalibrating, setMicCalibrating] = useState(false);
+  const micLatencyCompRef = useRef<number>(settings.micLatencyCompensationMs ?? 45);
+  useLayoutEffect(() => {
+    micLatencyCompRef.current = settings.micLatencyCompensationMs ?? 45;
+  }, [settings.micLatencyCompensationMs]);
   const touchedStaffPrefsRef = useRef<Set<keyof StaffPreferenceFields>>(new Set());
 
   useEffect(() => {
@@ -783,8 +800,15 @@ export function PianoPlayer({
     micInputRef.current?.dispose();
     micInputRef.current = null;
     setMicStatus("idle");
-    setMicMonoNotice(false);
+    setMicLevel(0);
+    setMicCalibrating(false);
   }, []);
+
+  const handleCalibrateMicNoise = useCallback(() => {
+    if (!micInputRef.current || micStatus !== "listening") return;
+    setMicCalibrating(true);
+    micInputRef.current.startNoiseCalibration(1.5);
+  }, [micStatus]);
 
   const handleToggleMic = useCallback(() => {
     if (micInputRef.current && (micStatus === "listening" || micStatus === "requesting")) {
@@ -795,16 +819,31 @@ export function PianoPlayer({
       micInputRef.current.dispose();
       micInputRef.current = null;
     }
-    if (playAlongHandMode !== "right") {
-      setPlayAlongHandMode("right");
-      setMicMonoNotice(true);
-    }
     const mic = new MicrophonePitchInput({
-      onStatusChange: (status) => setMicStatus(status),
+      mode: "polyphonic",
+      sensitivity: settings.micSensitivity ?? "balanced",
+      tuningA4Hz: settings.micTuningA4Hz ?? 440,
+      onStatusChange: (status) => {
+        setMicStatus(status);
+        if (status !== "listening") {
+          setMicLevel(0);
+          setMicCalibrating(false);
+        }
+      },
+      onPolyphonicTelemetry: (telemetry) => {
+        setMicLevel(Math.min(1, telemetry.rms * 6.5));
+        setMicCalibrating(telemetry.isCalibrating);
+      },
+      onCalibrationComplete: () => {
+        setMicCalibrating(false);
+      },
       onNoteOn: (pitch, velocity) => {
         if (libraryOpenRef.current || viewModeRef.current !== "play_along") return;
         sceneRef.current?.setLivePhysicalPitch(pitch, true);
-        playPracticeInput(pitch, true, velocity);
+        playPracticeInput(pitch, true, velocity, {
+          silentPlayback: true,
+          latencyCompensationMs: micLatencyCompRef.current,
+        });
       },
       onNoteOff: (pitch) => {
         sceneRef.current?.setLivePhysicalPitch(pitch, false);
@@ -813,9 +852,37 @@ export function PianoPlayer({
         }
       },
     });
+    const currentStep = playAlongStepRef.current;
+    if (practiceModeRef.current === "wait" && currentStep) {
+      mic.setScoreContext({
+        expectedPitches: Array.from(currentStep.activePitches),
+        sustainedPitches: Array.from(currentStep.sustainedPitches),
+      });
+    }
     micInputRef.current = mic;
     void mic.start();
-  }, [micStatus, playAlongHandMode, playPracticeInput, stopMicInput]);
+  }, [micStatus, playPracticeInput, settings.micSensitivity, settings.micTuningA4Hz, stopMicInput]);
+
+  useEffect(() => {
+    micInputRef.current?.setCalibration({
+      sensitivity: settings.micSensitivity ?? "balanced",
+      tuningA4Hz: settings.micTuningA4Hz ?? 440,
+    });
+  }, [settings.micSensitivity, settings.micTuningA4Hz]);
+
+  useEffect(() => {
+    if (practiceMode !== "wait") return;
+    const mic = micInputRef.current;
+    if (!mic) return;
+    mic.setScoreContext(
+      playAlongStep
+        ? {
+            expectedPitches: Array.from(playAlongStep.activePitches),
+            sustainedPitches: Array.from(playAlongStep.sustainedPitches),
+          }
+        : null,
+    );
+  }, [playAlongStep, practiceMode, micStatus]);
 
   const canUseMic = viewMode === "play_along" && !libraryOpen;
   useEffect(() => {
@@ -3640,6 +3707,9 @@ export function PianoPlayer({
         }
       },
       onActiveTargetsChange: (targets) => {
+        micInputRef.current?.setScoreContext(
+          targets.size > 0 ? { expectedPitches: Array.from(targets.keys()) } : null,
+        );
         const displayTargets = practiceModeRef.current === "perform"
           ? new Map<number, KeyPressInfo>()
           : targets;
@@ -3649,7 +3719,10 @@ export function PianoPlayer({
           wrongPitchesRef.current.size > 0 ? new Set(wrongPitchesRef.current) : null,
         );
       },
-      onMetronomeBeat: (accent) => { playMetronomeClick({ accent, volume: volume * 0.35 }); },
+      onMetronomeBeat: (accent) => {
+        playMetronomeClick({ accent, volume: volume * 0.35 });
+        micInputRef.current?.notifyMetronomeClick();
+      },
       onPlayNote: (pitch, velocity, id) => {
         try { transportRef.current?.getOutput()?.noteOn(id ?? `practice-${pitch}`, pitch, velocity, 0); }
         catch { /* The output can disconnect during practice. */ }
@@ -4190,7 +4263,9 @@ export function PianoPlayer({
       onToggleStaff={() => setStaffEnabled((v) => !v)}
       micStatus={visibleMicStatus}
       onToggleMic={handleToggleMic}
-      micMonoNotice={micMonoNotice && playAlongHandMode === "right"}
+      micLevel={micLevel}
+      micCalibrating={micCalibrating}
+      onCalibrateMicNoise={handleCalibrateMicNoise}
     />
     {isRealtimePractice && realtime.summary && (
       <PracticeSummaryCard

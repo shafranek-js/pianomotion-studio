@@ -101,6 +101,13 @@ function mapsEqualTargets(
   return true;
 }
 
+export interface RealtimeNoteInputOptions {
+  /** Skip playing back the user's own note through speakers (prevents echo/feedback with acoustic mic). */
+  readonly silentPlayback?: boolean;
+  /** Shift note evaluation backward by microphone pipeline latency in wall-clock milliseconds. */
+  readonly latencyCompensationMs?: number;
+}
+
 export class RealtimePracticeEngine {
   private readonly options: RealtimePracticeEngineOptions;
   private readonly now: () => number;
@@ -702,7 +709,7 @@ export class RealtimePracticeEngine {
     this.options.onRunComplete?.(summary);
   }
 
-  public noteOn(pitch: number, velocity = 80): void {
+  public noteOn(pitch: number, velocity = 80, options?: RealtimeNoteInputOptions): void {
     if (this.heldUserPitches.has(pitch)) return;
     // Apply any clock movement before assigning this attack to a loop pass.
     // The animation tick may not have run yet when a key event arrives at B.
@@ -711,10 +718,19 @@ export class RealtimePracticeEngine {
     }
     const input = this.inputTimeAt(this.now());
     this.heldUserPitches.add(pitch);
-    this.options.onPlayNote?.(pitch, velocity, this.userVoiceId(pitch));
+    if (!options?.silentPlayback) {
+      this.options.onPlayNote?.(pitch, velocity, this.userVoiceId(pitch));
+    }
 
     if (!input) return;
-    const { timeSeconds: evalTime, allowWrongNote } = input;
+    const latencyCompMs =
+      options?.latencyCompensationMs !== undefined &&
+      Number.isFinite(options.latencyCompensationMs) &&
+      options.latencyCompensationMs > 0
+        ? options.latencyCompensationMs
+        : 0;
+    const evalTime = input.timeSeconds - (latencyCompMs / 1000) * this.speed;
+    const { allowWrongNote } = input;
 
     const { exactWindowMs, toleranceWindowMs } = computeTimingWindowsMs(
       this.bpmAt(evalTime),
