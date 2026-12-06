@@ -1,9 +1,12 @@
 name: Deploy GitHub Pages
 
-# GitHub Actions no longer verifies the project: `npm run ci:local` is the
-# gate. This workflow only publishes a build that was already verified on the
-# machine, and it is always started manually.
+# GitHub Actions no longer runs the full verification matrix: `npm run ci:local`
+# is the local gate. This workflow publishes `main` automatically on push and
+# can also be started manually via workflow_dispatch.
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions: {}

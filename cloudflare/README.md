@@ -22,32 +22,13 @@ clearly instead of accidentally shipping a broken offline release.
 Note: This Worker streams the full SoundFont; it does not implement HTTP byte
 ranges. The existing SoundFont browser loader requests the whole source file.
 
-## Explicit production release approval (required)
+## Deployment cadence
 
-The **GitHub `main` branch is also the local development branch**. Commits
-may contain experimental Testing-hand UI/geometry that is not approved for
-public release. The Cloudflare Workers Git-connected build must therefore
-**not** auto-publish every push to `main`.
-
-The existing Cloudflare Build command
+Pushes to `main` automatically build and deploy both Cloudflare Workers
 (`npm run build && npm run verify:release && node cloudflare/prepare-assets.mjs`)
-now fails closed in the final asset preparation step unless the build
-has the environment variable **`PIANOMOTION_CLOUDFLARE_RELEASE_SHA`** set
-to the **exact full 40-character SHA of the checked-out, approved commit**.
-This keeps the previously deployed Worker intact when normal `main` pushes
-happen. Build jobs may appear *failed/blocked* for development commits;
-this is deliberate, not a production site outage. GitHub Pages already
-requires explicit manual workflow dispatch and `PAGES_ENABLED=true`.
+and GitHub Pages (`.github/workflows/deploy-pages.yml`, when repository variable
+`PAGES_ENABLED=true` is enabled). Verify changes locally (`npm run ci:local` or
+targeted suites + `npm run verify:release`) before pushing to `main`.
 
-For an intentional Cloudflare public release, verify the chosen Git commit
-(and its `npm run ci:local` evidence), temporarily set
-`PIANOMOTION_CLOUDFLARE_RELEASE_SHA=<that commit's full SHA>` in the
-Cloudflare build environment, then trigger a new deployment of **that exact
-commit**. After release, retain the pinned SHA or clear the variable;
-subsequent development commits will be blocked until individually approved.
-Never set this to `main`, `latest`, a short SHA, or a wildcard. This gate
-is applied to the documented Git-connected Build path; explicit manual
-`wrangler deploy` from another environment is a separate intentional action.
-
-For a quick local safety test, run
-`node --test cloudflare/release-gate.test.mjs`.
+The legacy opt-in SHA gate helper (`cloudflare/release-gate.mjs`) remains in the
+repository with its regression suite (`node --test cloudflare/release-gate.test.mjs`).
