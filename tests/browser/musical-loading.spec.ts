@@ -1,13 +1,28 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { configureStudioTestOutput, expectStudioCanvas, studioMidiPath } from "./studio-helpers";
+
+const clientPackage = JSON.parse(
+  readFileSync(new URL("../../apps/client/package.json", import.meta.url), "utf8"),
+) as { version: string };
 
 test("status bar and release details display the current application version", async ({page}) => {
   await page.goto("/?empty=true");
   const release = page.locator(".studio-release-disclosure summary");
-  await expect(release).toContainText("v2.0.0");
-  await expect(release).toHaveAttribute("aria-label", /Release details, version 0\.1\.0-dev\.23/);
-  await release.click();
-  await expect(page.getByRole("region", {name: "Release details"})).toContainText("2.0.0");
+  await expect(release).toBeVisible();
+  const buildId = await page.locator("html").getAttribute("data-release-build-id");
+  expect(buildId).toMatch(/^(development|[a-f0-9]{24})$/);
+  const version = buildId && buildId !== "development"
+    ? `${clientPackage.version}+${buildId.slice(0, 8)}`
+    : clientPackage.version;
+  await expect(release).toHaveText(`v${version}`);
+  await expect(release).toHaveAccessibleName(`Release details, version ${version}`);
+  await release.press("Enter");
+  const details = page.getByRole("region", { name: "Release details" });
+  await expect(details.getByText(`${version} · PianoMotion Studio`, { exact: true })).toBeVisible();
+  if (buildId && buildId !== "development") {
+    await expect(details.getByText(`Build ID: ${buildId}`, { exact: true })).toBeVisible();
+  }
 });
 
 test("cold startup has an honest musical staff and an English-only pianist, then clears", async ({page}, info) => {

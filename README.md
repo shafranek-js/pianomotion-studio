@@ -342,7 +342,7 @@ project to be committed, and a reload restores the last autosaved session.
 
 ## Limitations
 
-- **Preview software.** `2.0.0` has no release tag. Behaviour and UI still change between
+- **Preview software.** Behaviour and UI still change between
   development builds; see [release notes](docs/RELEASE_NOTES.md).
 - **Chromium-based browsers are what is verified.** The browser suites run locally on Windows against
   Chrome (`PIANOMOTION_BROWSER_CHANNEL=msedge` selects Edge). Firefox and Safari are untested, and
