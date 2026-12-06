@@ -496,15 +496,21 @@ function isMusicXmlResult(result: PublicMidiSearchResult): boolean {
   }
 }
 
+export interface DownloadedPublicScore {
+  readonly midiBytes: ArrayBuffer;
+  readonly sourceMusicXml?: string;
+}
+
 /**
  * Download and verify a Public Domain / CC MIDI or MusicXML (.mxl / .musicxml) file.
- * MusicXML buffers are automatically converted to canonical Standard MIDI File bytes.
+ * MusicXML buffers are converted to canonical Standard MIDI File bytes while preserving
+ * the original `sourceMusicXml` document for authentic sheet rendering.
  */
-export async function downloadPublicMidiBytes(
+export async function downloadPublicScore(
   result: PublicMidiSearchResult,
   signal?: AbortSignal,
   fetchImpl: typeof fetch = fetch,
-): Promise<ArrayBuffer> {
+): Promise<DownloadedPublicScore> {
   const allowedHosts = getAllowedHostsForProvider(result.provider);
   if (!isApprovedHttpsUrl(result.url, allowedHosts)) {
     throw new Error("The score URL is not on an approved HTTPS host.");
@@ -519,8 +525,8 @@ export async function downloadPublicMidiBytes(
   }
 
   if (isMusicXmlResult(result)) {
-    const { midiBytes } = convertMusicXmlBytesToMidi(buffer);
-    return midiBytes;
+    const { midiBytes, sourceMusicXml } = convertMusicXmlBytesToMidi(buffer);
+    return { midiBytes, sourceMusicXml };
   }
 
   const bytes = new Uint8Array(buffer);
@@ -533,5 +539,18 @@ export async function downloadPublicMidiBytes(
   ) {
     throw new Error("Downloaded file is not a valid Standard MIDI File (missing MThd header).");
   }
-  return buffer;
+  return { midiBytes: buffer };
+}
+
+/**
+ * Download and verify a Public Domain / CC MIDI or MusicXML (.mxl / .musicxml) file,
+ * returning only its canonical Standard MIDI File bytes.
+ */
+export async function downloadPublicMidiBytes(
+  result: PublicMidiSearchResult,
+  signal?: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ArrayBuffer> {
+  const downloaded = await downloadPublicScore(result, signal, fetchImpl);
+  return downloaded.midiBytes;
 }

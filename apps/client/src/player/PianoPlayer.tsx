@@ -248,6 +248,7 @@ type StaffPreferenceFields = Pick<
   | "staffSplitRatio"
   | "staffZoom"
   | "staffFingeringMode"
+  | "staffQuantization"
   | "staffShowFallingNotesInSplit"
   | "scaffoldingPreset"
 >;
@@ -626,7 +627,9 @@ export function PianoPlayer({
 
   const [chordsEnabled, setChordsEnabled] = useState(false);
   const [staffEnabled, setStaffEnabled] = useState(false);
-  const [staffQuantization, setStaffQuantization] = useState<StaffQuantizationMode>("auto");
+  const [staffQuantization, setStaffQuantization] = useState<StaffQuantizationMode>(
+    DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffQuantization,
+  );
   const [staffTimeSigOverrideState, setStaffTimeSigOverrideState] = useState<{
     projectId: string;
     value: StaffTimeSignatureOverride;
@@ -709,6 +712,7 @@ export function PianoPlayer({
         if (!touched.has("staffSplitRatio")) setStaffSplitRatio(loaded.staffSplitRatio);
         if (!touched.has("staffZoom")) setStaffZoom(loaded.staffZoom);
         if (!touched.has("staffFingeringMode")) setStaffFingeringMode(loaded.staffFingeringMode);
+        if (!touched.has("staffQuantization")) setStaffQuantization(loaded.staffQuantization);
         if (!touched.has("staffShowFallingNotesInSplit")) {
           setStaffShowFallingNotesInSplit(loaded.staffShowFallingNotesInSplit);
         }
@@ -744,6 +748,10 @@ export function PianoPlayer({
     if (patch.staffFingeringMode !== undefined) {
       touchedStaffPrefsRef.current.add("staffFingeringMode");
       setStaffFingeringMode(patch.staffFingeringMode);
+    }
+    if (patch.staffQuantization !== undefined) {
+      touchedStaffPrefsRef.current.add("staffQuantization");
+      setStaffQuantization(patch.staffQuantization);
     }
     if (patch.staffShowFallingNotesInSplit !== undefined) {
       touchedStaffPrefsRef.current.add("staffShowFallingNotesInSplit");
@@ -3644,7 +3652,7 @@ export function PianoPlayer({
       onClearAudio={handleClearAudio}
       onAudioOffsetChange={handleAudioOffsetChange}
       staffQuantization={staffQuantization}
-      onStaffQuantizationChange={setStaffQuantization}
+      onStaffQuantizationChange={(mode) => updateStaffPreference({ staffQuantization: mode })}
       staffShowFingers={staffFingeringMode !== "off"}
       onStaffShowFingersChange={(enabled) => updateStaffPreference({ staffFingeringMode: enabled ? "key" : "off" })}
       staffShowNoteNames={staffShowNoteNames}
@@ -4198,7 +4206,7 @@ export function PianoPlayer({
           showFallingNotesInSplit={staffShowFallingNotesInSplit}
           onShowFallingNotesInSplitChange={(show) => updateStaffPreference({ staffShowFallingNotesInSplit: show })}
           quantizationMode={staffQuantization}
-          onQuantizationModeChange={setStaffQuantization}
+          onQuantizationModeChange={(mode) => updateStaffPreference({ staffQuantization: mode })}
           timeSignatureOverride={staffTimeSignatureOverride}
           detectedTimeSignatureLabel={formatTimeSignature(detectedMidiTimeSignature)}
           onTimeSignatureOverrideChange={handleStaffTimeSignatureChange}

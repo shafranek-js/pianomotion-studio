@@ -12,6 +12,7 @@ export const ALLOWED_SCORE_EXTENSIONS = [
   ".mxl",
   ".mlx",
   ".mscz",
+  ".mscx",
   ".gtp",
   ".gp3",
   ".gp4",
@@ -20,7 +21,7 @@ export const ALLOWED_SCORE_EXTENSIONS = [
   ".gp",
 ] as const;
 export const SCORE_FILE_INPUT_ACCEPT =
-  ".mid,.midi,.kar,.musicxml,.xml,.mxl,.mlx,.mscz,.gtp,.gp3,.gp4,.gp5,.gpx,.gp,audio/midi,audio/x-midi,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml";
+  ".mid,.midi,.kar,.musicxml,.xml,.mxl,.mlx,.mscz,.mscx,.gtp,.gp3,.gp4,.gp5,.gpx,.gp,audio/midi,audio/x-midi,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml";
 export const ALLOWED_AUDIO_EXTENSIONS = [".wav", ".mp3", ".ogg", ".flac"] as const;
 export const ALLOWED_PACKAGE_EXTENSIONS = [".json"] as const;
 

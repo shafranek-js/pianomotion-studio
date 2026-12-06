@@ -384,6 +384,7 @@ interface QuantizationCandidate {
   readonly notes: readonly QuantizedStaffNote[];
   readonly meanError: number;
   readonly percentile95Error: number;
+  readonly collapsedRatio: number;
   readonly symbolCount: number;
 }
 
@@ -393,9 +394,9 @@ function buildQuantizationCandidate(
   mode: ResolvedStaffQuantization,
 ): QuantizationCandidate {
   const minStep = getMinimumStep(mode);
-  const errors: number[] = [];
+  const onsetErrors: number[] = [];
 
-  // Cluster near-simultaneous chord onsets within ~25ms
+  // Cluster near-simultaneous chord onsets within ~28ms
   const sorted = [...notes].sort((a, b) => a.startSeconds - b.startSeconds || a.pitch - b.pitch);
   const clusteredStartSec = new Map<string, number>();
   let anchorSec: number | null = null;
@@ -406,15 +407,16 @@ function buildQuantizationCandidate(
     clusteredStartSec.set(n.noteId, anchorSec);
   }
 
+  const rawStarts: number[] = [];
   const quantized = sorted.map((note): QuantizedStaffNote => {
     const rawStart = secondsToUnits(clusteredStartSec.get(note.noteId) ?? note.startSeconds);
     const rawEnd = secondsToUnits(note.endSeconds);
+    rawStarts.push(rawStart);
     const startUnit = Math.max(0, snapUnit(rawStart, mode));
     const endUnit = Math.max(startUnit + minStep, snapUnit(rawEnd, mode));
-    errors.push(
-      Math.abs(startUnit - rawStart) / STAFF_NOTATION_DIVISIONS,
-      Math.abs(endUnit - rawEnd) / STAFF_NOTATION_DIVISIONS,
-    );
+    // Measure rhythmic grid fit using note onsets only: expressive NoteOff
+    // shortening (staccato / non-legato articulation) must not force Auto into 1/32.
+    onsetErrors.push(Math.abs(startUnit - rawStart) / STAFF_NOTATION_DIVISIONS);
     return {
       noteId: note.noteId,
       pitch: note.pitch,
@@ -428,6 +430,28 @@ function buildQuantizationCandidate(
     };
   });
 
+  // Guard against a too-coarse grid collapsing distinct sequential onsets in the same hand.
+  let sequentialPairs = 0;
+  let collapsedPairs = 0;
+  const lastByHand: Record<"left" | "right", { rawStart: number; startUnit: number } | null> = {
+    left: null,
+    right: null,
+  };
+  for (let i = 0; i < quantized.length; i += 1) {
+    const q = quantized[i]!;
+    const rawStart = rawStarts[i]!;
+    const prev = lastByHand[q.hand];
+    if (prev && rawStart - prev.rawStart >= 4) {
+      sequentialPairs += 1;
+      if (q.startUnit === prev.startUnit) {
+        collapsedPairs += 1;
+      }
+    }
+    if (!prev || rawStart - prev.rawStart >= 1) {
+      lastByHand[q.hand] = { rawStart, startUnit: q.startUnit };
+    }
+  }
+
   const definitions = quantized.flatMap((n) =>
     decomposeDuration(n.endUnit - n.startUnit, mode === "triplets"),
   );
@@ -437,11 +461,19 @@ function buildQuantizationCandidate(
   return {
     mode,
     notes: quantized,
-    meanError: errors.reduce((s, e) => s + e, 0) / Math.max(1, errors.length),
-    percentile95Error: getPercentile(errors, 0.95),
+    meanError: onsetErrors.reduce((s, e) => s + e, 0) / Math.max(1, onsetErrors.length),
+    percentile95Error: getPercentile(onsetErrors, 0.95),
+    collapsedRatio: sequentialPairs > 0 ? collapsedPairs / sequentialPairs : 0,
     symbolCount: definitions.length + tieCount + tupletCount,
   };
 }
+
+const MAX_ONSET_P95_BY_MODE: Record<ResolvedStaffQuantization, number> = {
+  eighth: 0.06,
+  sixteenth: 0.06,
+  triplets: 0.04,
+  "thirty-second": 0.035,
+};
 
 export function selectStaffQuantization(
   notes: readonly StaffInputNote[],
@@ -457,7 +489,9 @@ export function selectStaffQuantization(
       ? ["eighth", "sixteenth", "thirty-second", "triplets"]
       : [requestedMode];
   const candidates = modes.map((m) => buildQuantizationCandidate(notes, secondsToUnits, m));
-  const acceptable = candidates.filter((c) => c.percentile95Error <= 0.04);
+  const acceptable = candidates.filter(
+    (c) => c.percentile95Error <= MAX_ONSET_P95_BY_MODE[c.mode] && c.collapsedRatio <= 0.01,
+  );
   const pool = acceptable.length > 0 ? acceptable : candidates;
   return [...pool].sort((a, b) => {
     if (acceptable.length === 0 && Math.abs(a.meanError - b.meanError) > 1e-6) {

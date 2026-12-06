@@ -45,6 +45,7 @@ describe("studio layout preferences", () => {
       staffSplitRatio: 0.6,
       staffZoom: "auto",
       staffFingeringMode: "key",
+      staffQuantization: "auto",
       staffShowFallingNotesInSplit: false,
       scaffoldingPreset: null,
     });
@@ -57,6 +58,7 @@ describe("studio layout preferences", () => {
       staffSplitRatio: 0.546,
       staffZoom: 1.25,
       staffFingeringMode: "all",
+      staffQuantization: "eighth",
       staffShowFallingNotesInSplit: true,
     })).toMatchObject({
       staffLayout: "sheet",
@@ -64,6 +66,7 @@ describe("studio layout preferences", () => {
       staffSplitRatio: 0.55,
       staffZoom: 1.25,
       staffFingeringMode: "all",
+      staffQuantization: "eighth",
       staffShowFallingNotesInSplit: true,
     });
 
@@ -105,6 +108,7 @@ describe("studio layout preferences", () => {
       staffSplitRatio: Number.NaN,
       staffZoom: "wide",
       staffFingeringMode: "smart",
+      staffQuantization: "64th",
       staffShowFallingNotesInSplit: "yes",
     })).toMatchObject({
       staffLayout: "split",
@@ -112,6 +116,7 @@ describe("studio layout preferences", () => {
       staffSplitRatio: 0.6,
       staffZoom: "auto",
       staffFingeringMode: "key",
+      staffQuantization: "auto",
       staffShowFallingNotesInSplit: false,
     });
 
@@ -147,6 +152,7 @@ describe("studio layout preferences", () => {
       staffSplitRatio: 0.6,
       staffZoom: "auto",
       staffFingeringMode: "key",
+      staffQuantization: "auto",
       staffShowFallingNotesInSplit: false,
       scaffoldingPreset: null,
     });

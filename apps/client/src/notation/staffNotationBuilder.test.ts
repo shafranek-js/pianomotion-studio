@@ -163,4 +163,33 @@ describe("staffNotationBuilder", () => {
     const allMatches = [...allXml.matchAll(/<fingering>([^<]+)<\/fingering>/g)].map((m) => m[1]);
     expect(allMatches).toEqual(["1", "2", "3", "1"]);
   });
+
+  it("keeps 1/8 in auto mode when notes have expressive non-legato/staccato releases", () => {
+    // 120 BPM => quarter = 0.5s, eighth = 0.25s; releases shortened to 82-88% (typical MIDI articulation)
+    const model = buildStaffNotation(
+      [
+        { noteId: "e1", pitch: 60, startSeconds: 0.0, endSeconds: 0.43, hand: "right", finger: 1 },
+        { noteId: "e2", pitch: 64, startSeconds: 0.5, endSeconds: 0.71, hand: "right", finger: 3 },
+        { noteId: "e3", pitch: 67, startSeconds: 0.75, endSeconds: 0.96, hand: "right", finger: 5 },
+        { noteId: "e4", pitch: 65, startSeconds: 1.0, endSeconds: 1.42, hand: "right", finger: 4 },
+        { noteId: "b1", pitch: 48, startSeconds: 0.0, endSeconds: 0.88, hand: "left", finger: 5 },
+      ],
+      { bpm: 120, beatsPerBar: 2, beatType: 4, quantizationMode: "auto" },
+    );
+    expect(model.resolvedQuantization).toBe("eighth");
+  });
+
+  it("upgrades auto mode to 1/16 when genuine sixteenth-note onsets are present", () => {
+    // 120 BPM => 16th = 0.125s
+    const model = buildStaffNotation(
+      [
+        { noteId: "s1", pitch: 60, startSeconds: 0.0, endSeconds: 0.11, hand: "right", finger: 1 },
+        { noteId: "s2", pitch: 62, startSeconds: 0.125, endSeconds: 0.23, hand: "right", finger: 2 },
+        { noteId: "s3", pitch: 64, startSeconds: 0.25, endSeconds: 0.36, hand: "right", finger: 3 },
+        { noteId: "s4", pitch: 65, startSeconds: 0.375, endSeconds: 0.48, hand: "right", finger: 4 },
+      ],
+      { bpm: 120, beatsPerBar: 4, quantizationMode: "auto" },
+    );
+    expect(model.resolvedQuantization).toBe("sixteenth");
+  });
 });

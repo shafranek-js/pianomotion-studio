@@ -8,6 +8,7 @@ import type {
 } from "../studio/types";
 import {
   STAFF_QUANTIZATION_OPTIONS,
+  type ResolvedStaffQuantization,
   type StaffQuantizationMode,
 } from "./staffNotationBuilder";
 import {
@@ -59,6 +60,7 @@ export interface StaffToolbarProps {
   readonly fallbackLinear?: boolean;
   readonly fallbackReason?: string | null;
   readonly quantizationMode?: StaffQuantizationMode;
+  readonly resolvedQuantization?: ResolvedStaffQuantization;
   readonly onQuantizationModeChange?: (mode: StaffQuantizationMode) => void;
   readonly timeSignatureOverride?: StaffTimeSignatureOverride;
   readonly detectedTimeSignatureLabel?: string;
@@ -95,6 +97,7 @@ export function StaffToolbar({
   fallbackLinear = false,
   fallbackReason = null,
   quantizationMode = "auto",
+  resolvedQuantization,
   onQuantizationModeChange,
   timeSignatureOverride = "auto",
   detectedTimeSignatureLabel = "4/4",
@@ -349,11 +352,17 @@ export function StaffToolbar({
           disabled={!onQuantizationModeChange}
           onChange={handleQuantizationChange}
         >
-          {STAFF_QUANTIZATION_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
+          {STAFF_QUANTIZATION_OPTIONS.map((opt) => {
+            const resolvedLabel =
+              opt.value === "auto" && resolvedQuantization
+                ? STAFF_QUANTIZATION_OPTIONS.find((item) => item.value === resolvedQuantization)?.label
+                : null;
+            return (
+              <option key={opt.value} value={opt.value}>
+                {resolvedLabel ? `${opt.label} (${resolvedLabel})` : opt.label}
+              </option>
+            );
+          })}
         </select>
       )}
     </div>

@@ -51,6 +51,7 @@ import { buildTonalExerciseMidi } from "./tonalMidiBuilder";
 import {
   searchPublicDomainMidi,
   downloadPublicMidiBytes,
+  downloadPublicScore,
   getFeaturedPublicMelodies,
   type PublicMidiProvider,
   type PublicMidiSearchResult,
@@ -89,8 +90,16 @@ interface BuiltinMelodiesDialogProps {
   onClose(): void;
   /** Existing built-in callback remains valid for current callers. */
   onChoose(entry: BuiltinMelodyEntry): void | boolean | Promise<void | boolean>;
-  onChooseLocal?(entry: LocalFolderEntry, midiBytes: ArrayBuffer): void | Promise<void>;
-  onChooseGenerated?(info: { id: string; title: string; sourceKind: "scales" | "online" }, midiBytes: ArrayBuffer): void | Promise<void>;
+  onChooseLocal?(
+    entry: LocalFolderEntry,
+    midiBytes: ArrayBuffer,
+    sourceMusicXml?: string,
+  ): void | Promise<void>;
+  onChooseGenerated?(
+    info: { id: string; title: string; sourceKind: "scales" | "online" },
+    midiBytes: ArrayBuffer,
+    sourceMusicXml?: string,
+  ): void | Promise<void>;
   busy?: boolean;
 }
 
@@ -691,9 +700,9 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
     try {
       await stopPreview();
       if (!open || generation !== openActionGenerationRef.current) return;
-      const bytes = await localFolderLibrary.openEntryMidi(entry.id);
+      const opened = await localFolderLibrary.openEntryScore(entry.id);
       if (!open || generation !== openActionGenerationRef.current) return;
-      await onChooseLocal(entry, bytes.slice().buffer as ArrayBuffer);
+      await onChooseLocal(entry, opened.midiBytes.slice().buffer as ArrayBuffer, opened.sourceMusicXml);
     } catch (error) {
       setActionError(asErrorMessage(error));
     } finally {
@@ -787,21 +796,22 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
   const openGeneratedBytes = useCallback(async (
     info: { id: string; title: string; sourceKind: "scales" | "online" },
     midiBytes: ArrayBuffer,
+    sourceMusicXml?: string,
   ) => {
     if (onChooseGenerated) {
-      await onChooseGenerated(info, midiBytes);
+      await onChooseGenerated(info, midiBytes, sourceMusicXml);
       return;
     }
     if (onChooseLocal) {
       const syntheticEntry: LocalFolderEntry = {
         id: info.id,
         sourceId: info.sourceKind,
-        name: `${info.title}.mid`,
-        relativePath: `${info.title}.mid`,
+        name: sourceMusicXml ? `${info.title}.musicxml` : `${info.title}.mid`,
+        relativePath: sourceMusicXml ? `${info.title}.musicxml` : `${info.title}.mid`,
         firstLevelFolder: null,
         firstLevelFolderId: null,
         title: info.title,
-        sourceFormat: "midi",
+        sourceFormat: sourceMusicXml ? "musicxml" : "midi",
         size: midiBytes.byteLength,
         lastModified: Date.now(),
         addedAt: Date.now(),
@@ -812,7 +822,7 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
         difficultyScore: 2,
         difficultyTier: "Beginner",
       };
-      await onChooseLocal(syntheticEntry, midiBytes);
+      await onChooseLocal(syntheticEntry, midiBytes, sourceMusicXml);
     }
   }, [onChooseGenerated, onChooseLocal]);
 
@@ -898,9 +908,13 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
     try {
       await stopPreview();
       if (!open || generation !== openActionGenerationRef.current) return;
-      const midiBytes = await downloadPublicMidiBytes(item);
+      const downloaded = await downloadPublicScore(item);
       if (!open || generation !== openActionGenerationRef.current) return;
-      await openGeneratedBytes({ id: item.id, title: item.title, sourceKind: "online" }, midiBytes);
+      await openGeneratedBytes(
+        { id: item.id, title: item.title, sourceKind: "online" },
+        downloaded.midiBytes,
+        downloaded.sourceMusicXml,
+      );
     } catch (error) {
       setActionError(asErrorMessage(error));
     } finally {
@@ -1468,6 +1482,23 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
                               <span className={styles.metaRow}>
                                 <span className={styles.meta}>{entry.location}</span>
                                 <span className={styles.metadata}>
+                                  {entry.local && (() => {
+                                    const fmt = entry.local.sourceFormat;
+                                    const label =
+                                      fmt === "musicxml" || fmt === "mxl"
+                                        ? "MusicXML"
+                                        : fmt === "mscz"
+                                          ? "MuseScore"
+                                          : fmt === "guitar-pro"
+                                            ? "GP"
+                                            : "MIDI";
+                                    const isScore = fmt === "musicxml" || fmt === "mxl" || fmt === "mscz";
+                                    return (
+                                      <span className={`${styles.badge} ${isScore ? styles.badgeIntermediate : styles.badgeNeutral}`}>
+                                        {label}
+                                      </span>
+                                    );
+                                  })()}
                                   {duration ? <span>{duration}</span> : <span>{strings.unknownDuration}</span>}
                                   {entry.noteCount !== undefined && <span>{entry.noteCount} {strings.notes}</span>}
                                   <span className={`${styles.badge} ${tierBadgeClass(entry.difficultyTier)}`}>{entry.difficultyTier} · {dict.melodies.difficulty} {entry.difficultyScore.toFixed(1)}/10</span>

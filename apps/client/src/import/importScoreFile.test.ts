@@ -27,7 +27,7 @@ function runEngineAnalysis(midiBytes: ArrayBuffer, requestId: string): M1Analyze
 }
 
 describe("Multi-format Score Import Pipeline", () => {
-  describe("1. Extension & Format Detection (14 formats)", () => {
+  describe("1. Extension & Format Detection (15 formats)", () => {
     const supportedExtensions = [
       ".mid",
       ".midi",
@@ -37,6 +37,7 @@ describe("Multi-format Score Import Pipeline", () => {
       ".mxl",
       ".mlx",
       ".mscz",
+      ".mscx",
       ".gtp",
       ".gp3",
       ".gp4",
@@ -45,7 +46,7 @@ describe("Multi-format Score Import Pipeline", () => {
       ".gp",
     ];
 
-    it("recognizes all 14 score extensions case-insensitively", () => {
+    it("recognizes all 15 score extensions case-insensitively", () => {
       expect(ALLOWED_SCORE_EXTENSIONS).toEqual(supportedExtensions);
 
       for (const ext of supportedExtensions) {

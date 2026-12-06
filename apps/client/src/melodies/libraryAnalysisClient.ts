@@ -22,6 +22,7 @@ export type LibraryDifficultyTier =
 
 export interface LibraryAnalysisResult {
   midiBytes: Uint8Array;
+  sourceMusicXml?: string;
   title?: string;
   sourceFormat: LibrarySourceFormat;
   durationSeconds: number;
@@ -175,6 +176,9 @@ function validateWorkerResult(
 
   return {
     midiBytes: new Uint8Array(result.midiBytes),
+    ...(typeof result.sourceMusicXml === "string" && result.sourceMusicXml.trim()
+      ? { sourceMusicXml: result.sourceMusicXml }
+      : {}),
     ...(typeof result.title === "string" && result.title.trim()
       ? { title: result.title.trim() }
       : {}),

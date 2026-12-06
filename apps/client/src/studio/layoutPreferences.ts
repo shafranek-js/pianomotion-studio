@@ -4,6 +4,7 @@ import type {
   InspectorTab,
   StaffFingeringMode,
   StaffLayoutMode,
+  StaffQuantizationMode,
   StaffThemeMode,
   StaffZoomSetting,
   StudioLayoutPreferences,
@@ -24,6 +25,7 @@ export const DEFAULT_STUDIO_LAYOUT_PREFERENCES: StudioLayoutPreferences = {
   staffSplitRatio: 0.6,
   staffZoom: "auto",
   staffFingeringMode: "key",
+  staffQuantization: "auto",
   staffShowFallingNotesInSplit: false,
   scaffoldingPreset: null,
 };
@@ -32,6 +34,13 @@ const inspectorTabs: readonly InspectorTab[] = ["scene", "pianist", "audio", "di
 const staffLayoutModes: readonly StaffLayoutMode[] = ["ribbon", "split", "sheet"];
 const staffThemeModes: readonly StaffThemeMode[] = ["paper", "dark"];
 const staffFingeringModes: readonly StaffFingeringMode[] = ["off", "key", "all"];
+const staffQuantizationModes: readonly StaffQuantizationMode[] = [
+  "auto",
+  "eighth",
+  "sixteenth",
+  "thirty-second",
+  "triplets",
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -79,6 +88,9 @@ export function sanitizeStudioLayoutPreferences(value: unknown): StudioLayoutPre
   const staffFingeringMode = staffFingeringModes.includes(value.staffFingeringMode as StaffFingeringMode)
     ? value.staffFingeringMode as StaffFingeringMode
     : DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffFingeringMode;
+  const staffQuantization = staffQuantizationModes.includes(value.staffQuantization as StaffQuantizationMode)
+    ? value.staffQuantization as StaffQuantizationMode
+    : DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffQuantization;
   const scaffoldingPreset = isScaffoldingPresetId(value.scaffoldingPreset)
     ? value.scaffoldingPreset
     : DEFAULT_STUDIO_LAYOUT_PREFERENCES.scaffoldingPreset;
@@ -96,6 +108,7 @@ export function sanitizeStudioLayoutPreferences(value: unknown): StudioLayoutPre
     staffSplitRatio: boundedRoundedRatio(value.staffSplitRatio, DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffSplitRatio, 0.35, 0.8),
     staffZoom: sanitizeStaffZoom(value.staffZoom),
     staffFingeringMode,
+    staffQuantization,
     staffShowFallingNotesInSplit: value.staffShowFallingNotesInSplit === true,
     scaffoldingPreset,
   };

@@ -323,4 +323,42 @@ describe("local folder melody library", () => {
     raw.canonicalMidiCache[entry.id]!.midiBytes[4] = 0xff;
     await expect(library.openEntryMidi(entry.id)).rejects.toThrow("integrity check failed");
   });
+
+  it("indexes .mscx scores, preserves sourceMusicXml in openEntryScore, and backfills missing MusicXML on rescan", async () => {
+    const { library, rawSnapshot } = createLibrary();
+    const xmlPayload = "<score-partwise version=\"3.1\"><part id=\"P1\"/></score-partwise>";
+    const handle = makeDirectory("Scores", [
+      makeFileHandle(makeFile("carol.musicxml", [60, 115, 99], 55)),
+      makeFileHandle(makeFile("etude.mscx", [60, 109, 115], 56)),
+    ]);
+
+    const first = await library.addDirectory(handle, async ({ name }) => ({
+      ...analyzerResult(),
+      ...(name.endsWith(".musicxml") ? { sourceMusicXml: xmlPayload } : {}),
+    }));
+
+    expect(first.snapshot.entries.map((entry) => [entry.name, entry.sourceFormat])).toEqual([
+      ["carol.musicxml", "musicxml"],
+      ["etude.mscx", "mscz"],
+    ]);
+
+    const carol = first.snapshot.entries.find((entry) => entry.name === "carol.musicxml")!;
+    const opened = await library.openEntryScore(carol.id);
+    expect(opened.sourceMusicXml).toBe(xmlPayload);
+
+    // Simulate legacy cache entry before sourceMusicXml caching existed
+    const raw = rawSnapshot() as LocalFolderLibrarySnapshot;
+    delete raw.canonicalMidiCache[carol.id]!.sourceMusicXml;
+
+    const rescanned = await library.rescanDirectory(
+      first.snapshot.sources[0]!.id,
+      async ({ name }) => ({
+        ...analyzerResult(),
+        ...(name.endsWith(".musicxml") ? { sourceMusicXml: xmlPayload } : {}),
+      }),
+    );
+    expect(rescanned.analyzedCount).toBe(1);
+    expect(rescanned.reusedCount).toBe(1);
+    expect((await library.openEntryScore(carol.id)).sourceMusicXml).toBe(xmlPayload);
+  });
 });

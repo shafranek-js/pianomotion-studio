@@ -19,7 +19,7 @@ export const GUITAR_PRO_EXTENSIONS = [
 
 export const MUSICXML_TEXT_EXTENSIONS = [".musicxml", ".xml"] as const;
 export const MUSICXML_COMPRESSED_EXTENSIONS = [".mxl", ".mlx"] as const;
-export const MUSESCORE_EXTENSIONS = [".mscz"] as const;
+export const MUSESCORE_EXTENSIONS = [".mscz", ".mscx"] as const;
 export const KARAOKE_EXTENSIONS = [".kar"] as const;
 export const MIDI_BINARY_EXTENSIONS = [".mid", ".midi"] as const;
 
@@ -118,7 +118,7 @@ export function detectScoreFileFormat(
     return "guitar-pro";
   }
 
-  if (ext === ".mscz") {
+  if (ext === ".mscz" || ext === ".mscx") {
     return "mscz";
   }
 

@@ -19,7 +19,7 @@ export interface LocalFolderStoreAdapter {
 }
 
 interface SnapshotLike {
-  canonicalMidiCache?: Record<string, { sha256: string; midiBytes: Uint8Array }>;
+  canonicalMidiCache?: Record<string, { sha256: string; midiBytes: Uint8Array; sourceMusicXml?: string }>;
   [key: string]: unknown;
 }
 
@@ -27,6 +27,7 @@ interface CacheRecordValue {
   entryId: string;
   sha256: string;
   midiBytes: Uint8Array;
+  sourceMusicXml?: string;
 }
 
 function cacheKey(entryId: string): string {
@@ -159,12 +160,24 @@ function loadFullSnapshot(key: string): Promise<unknown | null> {
       if (legacyCache && typeof legacyCache === "object") {
         for (const [entryId, entry] of Object.entries(legacyCache)) {
           if (entry && typeof entry.sha256 === "string" && entry.midiBytes instanceof Uint8Array && !cache[entryId]) {
-            cache[entryId] = { entryId, sha256: entry.sha256, midiBytes: entry.midiBytes };
+            cache[entryId] = {
+              entryId,
+              sha256: entry.sha256,
+              midiBytes: entry.midiBytes,
+              ...(typeof entry.sourceMusicXml === "string" && entry.sourceMusicXml ? { sourceMusicXml: entry.sourceMusicXml } : {}),
+            };
           }
         }
       }
       setResult({ ...(metadataOnly(metadataValue) as Record<string, unknown>), canonicalMidiCache: Object.fromEntries(
-        Object.entries(cache).map(([entryId, entry]) => [entryId, { sha256: entry.sha256, midiBytes: entry.midiBytes }]),
+        Object.entries(cache).map(([entryId, entry]) => [
+          entryId,
+          {
+            sha256: entry.sha256,
+            midiBytes: entry.midiBytes,
+            ...(entry.sourceMusicXml ? { sourceMusicXml: entry.sourceMusicXml } : {}),
+          },
+        ]),
       ) });
     };
     const metadataRequest = store.get(key);
@@ -188,7 +201,12 @@ function loadFullSnapshot(key: string): Promise<unknown | null> {
         const record = cursor.value as PersistedSettingRecord;
         const value = record.value as Partial<CacheRecordValue> | undefined;
         if (value && typeof value.entryId === "string" && typeof value.sha256 === "string" && value.midiBytes instanceof Uint8Array) {
-          cache[value.entryId] = { entryId: value.entryId, sha256: value.sha256, midiBytes: value.midiBytes };
+          cache[value.entryId] = {
+            entryId: value.entryId,
+            sha256: value.sha256,
+            midiBytes: value.midiBytes,
+            ...(typeof value.sourceMusicXml === "string" && value.sourceMusicXml ? { sourceMusicXml: value.sourceMusicXml } : {}),
+          };
         }
         cursor.continue();
       };
@@ -205,7 +223,11 @@ function loadMidi(key: string, entryId: string): Promise<unknown | null> {
     request.onsuccess = () => {
       const value = recordValue(request.result) as CacheRecordValue | null;
       if (value && value.entryId === entryId) {
-        setResult({ sha256: value.sha256, midiBytes: value.midiBytes });
+        setResult({
+          sha256: value.sha256,
+          midiBytes: value.midiBytes,
+          ...(typeof value.sourceMusicXml === "string" && value.sourceMusicXml ? { sourceMusicXml: value.sourceMusicXml } : {}),
+        });
         return;
       }
       // Compatibility path for a not-yet-migrated monolithic v1 record.
@@ -232,7 +254,12 @@ function saveMetadata(key: string, value: unknown): Promise<void> {
             if (!entry || typeof entry.sha256 !== "string" || !(entry.midiBytes instanceof Uint8Array)) continue;
             store.put({
               key: cacheKey(entryId),
-              value: { entryId, sha256: entry.sha256, midiBytes: entry.midiBytes } satisfies CacheRecordValue,
+              value: {
+                entryId,
+                sha256: entry.sha256,
+                midiBytes: entry.midiBytes,
+                ...(typeof entry.sourceMusicXml === "string" && entry.sourceMusicXml ? { sourceMusicXml: entry.sourceMusicXml } : {}),
+              } satisfies CacheRecordValue,
               updatedAt: Date.now(),
             } satisfies PersistedSettingRecord);
           }
@@ -262,7 +289,12 @@ function saveFullSnapshot(key: string, value: unknown, signal?: AbortSignal): Pr
         const metadataRequest = store.put({ key, value: metadataOnly(value), updatedAt: Date.now() } satisfies PersistedSettingRecord);
         metadataRequest.onerror = () => fail(metadataRequest.error ?? new Error("Could not save local melody metadata."));
         for (const [entryId, entry] of Object.entries(canonicalMidiCache)) {
-          const cacheRecord: CacheRecordValue = { entryId, sha256: entry.sha256, midiBytes: entry.midiBytes };
+          const cacheRecord: CacheRecordValue = {
+            entryId,
+            sha256: entry.sha256,
+            midiBytes: entry.midiBytes,
+            ...(typeof entry.sourceMusicXml === "string" && entry.sourceMusicXml ? { sourceMusicXml: entry.sourceMusicXml } : {}),
+          };
           const request = store.put({ key: cacheKey(entryId), value: cacheRecord, updatedAt: Date.now() } satisfies PersistedSettingRecord);
           request.onerror = () => fail(request.error ?? new Error(`Could not save canonical MIDI for "${entryId}".`));
         }

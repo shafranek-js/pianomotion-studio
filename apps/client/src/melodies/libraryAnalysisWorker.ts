@@ -152,6 +152,7 @@ export async function analyzeLibrarySource(
 
   return {
     midiBytes,
+    ...(imported.sourceMusicXml ? { sourceMusicXml: imported.sourceMusicXml } : {}),
     title: imported.title?.trim() || basenameWithoutExtension(name),
     sourceFormat: imported.sourceFormat,
     durationSeconds,

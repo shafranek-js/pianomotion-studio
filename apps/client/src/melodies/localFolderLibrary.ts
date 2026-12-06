@@ -51,6 +51,12 @@ export interface LocalFolderEntry {
 export interface LocalFolderMidiCacheEntry {
   sha256: string;
   midiBytes: Uint8Array;
+  sourceMusicXml?: string;
+}
+
+export interface OpenedLocalFolderScore {
+  midiBytes: Uint8Array;
+  sourceMusicXml?: string;
 }
 
 export interface LocalFolderLibrarySnapshot {
@@ -75,6 +81,7 @@ export interface LocalFolderAnalysisInput {
 
 export interface LocalFolderAnalysisResult {
   midiBytes: Uint8Array;
+  sourceMusicXml?: string;
   title?: string;
   durationSeconds: number;
   noteCount: number;
@@ -175,7 +182,11 @@ function cloneBytes(bytes: Uint8Array): Uint8Array {
 function cloneSnapshot(snapshot: LocalFolderLibrarySnapshot): LocalFolderLibrarySnapshot {
   const canonicalMidiCache: Record<string, LocalFolderMidiCacheEntry> = {};
   for (const [entryId, cache] of Object.entries(snapshot.canonicalMidiCache)) {
-    canonicalMidiCache[entryId] = { sha256: cache.sha256, midiBytes: cloneBytes(cache.midiBytes) };
+    canonicalMidiCache[entryId] = {
+      sha256: cache.sha256,
+      midiBytes: cloneBytes(cache.midiBytes),
+      ...(cache.sourceMusicXml ? { sourceMusicXml: cache.sourceMusicXml } : {}),
+    };
   }
   return {
     ...snapshot,
@@ -225,7 +236,7 @@ function decodeSnapshot(value: unknown, requireCache = true): LocalFolderLibrary
     if (rawCache === null || typeof rawCache !== "object") {
       throw new Error(`The saved canonical MIDI cache for "${entryId}" is invalid.`);
     }
-    const cache = rawCache as { sha256: unknown; midiBytes: unknown };
+    const cache = rawCache as { sha256: unknown; midiBytes: unknown; sourceMusicXml?: unknown };
     const midiBytes = cache.midiBytes instanceof Uint8Array
       ? cache.midiBytes
       : cache.midiBytes instanceof ArrayBuffer
@@ -234,7 +245,11 @@ function decodeSnapshot(value: unknown, requireCache = true): LocalFolderLibrary
     if (!midiBytes || !isSha256(cache.sha256) || !isSmfBytes(midiBytes)) {
       throw new Error(`The saved canonical MIDI cache for "${entryId}" is invalid.`);
     }
-    canonicalMidiCache[entryId] = { sha256: cache.sha256, midiBytes };
+    canonicalMidiCache[entryId] = {
+      sha256: cache.sha256,
+      midiBytes,
+      ...(typeof cache.sourceMusicXml === "string" && cache.sourceMusicXml ? { sourceMusicXml: cache.sourceMusicXml } : {}),
+    };
   }
 
   if (candidate.sources.some((source) => !isLocalFolderSource(source))) {
@@ -785,18 +800,27 @@ export class LocalFolderLibrary {
     }
   }
 
-  async openEntryMidi(entryId: string): Promise<Uint8Array> {
+  async openEntryScore(entryId: string): Promise<OpenedLocalFolderScore> {
     const snapshot = await this.readMetadataSnapshot();
-    if (!snapshot.entries.some((entry) => entry.id === entryId)) {
+    const entry = snapshot.entries.find((item) => item.id === entryId);
+    if (!entry) {
       throw new Error("The selected melody is no longer in this library.");
     }
     const rawCache = await this.store.loadMidiCache(entryId) as LocalFolderMidiCacheEntry | null;
     const cache = rawCache && rawCache.midiBytes instanceof Uint8Array ? rawCache : null;
     if (!cache) throw new Error("Canonical MIDI is unavailable for this melody. Rescan its source to rebuild the cache.");
-    if (cache.sha256 !== snapshot.entries.find((entry) => entry.id === entryId)?.canonicalMidiSha256 || await sha256(cache.midiBytes) !== cache.sha256) {
+    if (cache.sha256 !== entry.canonicalMidiSha256 || await sha256(cache.midiBytes) !== cache.sha256) {
       throw new Error("Canonical MIDI cache integrity check failed for this melody.");
     }
-    return cloneBytes(cache.midiBytes);
+    return {
+      midiBytes: cloneBytes(cache.midiBytes),
+      ...(typeof cache.sourceMusicXml === "string" && cache.sourceMusicXml ? { sourceMusicXml: cache.sourceMusicXml } : {}),
+    };
+  }
+
+  async openEntryMidi(entryId: string): Promise<Uint8Array> {
+    const opened = await this.openEntryScore(entryId);
+    return opened.midiBytes;
   }
 
   private async findExistingDirectorySource(
@@ -883,8 +907,12 @@ export class LocalFolderLibrary {
 
       const file = candidate.file;
       const lastModified = Number.isFinite(file.lastModified) ? file.lastModified : 0;
+      const needsMusicXmlBackfill =
+        (previousEntry?.sourceFormat === "musicxml" || previousEntry?.sourceFormat === "mxl") &&
+        !previousCache?.sourceMusicXml;
       if (
         previousEntry && previousCache && previousCacheValid &&
+        !needsMusicXmlBackfill &&
         previousEntry.size === file.size &&
         previousEntry.lastModified === lastModified
       ) {
@@ -937,7 +965,13 @@ export class LocalFolderLibrary {
           ...(analysis.previewNotes ? { previewNotes: deepCloneNotes(analysis.previewNotes) } : {}),
         };
         nextEntries.push(entry);
-        nextCache[entryId] = { sha256: canonicalMidiSha256, midiBytes: canonicalBytes };
+        nextCache[entryId] = {
+          sha256: canonicalMidiSha256,
+          midiBytes: canonicalBytes,
+          ...(typeof analysis.sourceMusicXml === "string" && analysis.sourceMusicXml.trim()
+            ? { sourceMusicXml: analysis.sourceMusicXml }
+            : {}),
+        };
         analyzedCount += 1;
       } catch (error) {
         if (controller.signal.aborted) throw makeAbortError();

@@ -575,7 +575,11 @@ export default function App() {
     });
   }, [runCandidate]);
 
-  const openLocalMelody = useCallback(async (entry: LocalFolderEntry, midiBytes: ArrayBuffer) => {
+  const openLocalMelody = useCallback(async (
+    entry: LocalFolderEntry,
+    midiBytes: ArrayBuffer,
+    sourceMusicXml?: string,
+  ) => {
     setLibraryTransitionPending(true);
     setBuiltinMelodiesOpen(false);
     await runCandidate(entry.title, async (signal, progress, runtimeEngineVersion) => {
@@ -586,8 +590,17 @@ export default function App() {
         midiBytes, projectId: crypto.randomUUID(), revision: 0, engineVersion: runtimeEngineVersion,
         sourceContext, signal, onProgress: progress,
       });
-      return { result, rawMidiBytes: midiBytes, sourceContext, session: null,
-        projectName: entry.title, unsaved: true, analysisWorker, libraryMelodyId: entry.id };
+      return {
+        result,
+        rawMidiBytes: midiBytes,
+        ...(sourceMusicXml ? { sourceMusicXml } : {}),
+        sourceContext,
+        session: null,
+        projectName: entry.title,
+        unsaved: true,
+        analysisWorker,
+        libraryMelodyId: entry.id,
+      };
     });
   }, [runCandidate]);
 

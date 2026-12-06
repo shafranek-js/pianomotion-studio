@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import type { Camera3DPreset } from "../render";
+import type { StaffQuantizationMode } from "../notation/staffNotationBuilder.ts";
 import type { ScaffoldingPresetId } from "./scaffoldingPresets.ts";
 
-export type { ScaffoldingPresetId };
+export type { ScaffoldingPresetId, StaffQuantizationMode };
 
 export type StudioView = "performance" | "play_along" | "editor";
 
@@ -40,6 +41,7 @@ export interface StudioLayoutPreferences {
   staffSplitRatio: number;
   staffZoom: StaffZoomSetting;
   staffFingeringMode: StaffFingeringMode;
+  staffQuantization: StaffQuantizationMode;
   staffShowFallingNotesInSplit: boolean;
   scaffoldingPreset: ScaffoldingPresetId | null;
 }

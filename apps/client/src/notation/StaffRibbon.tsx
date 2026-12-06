@@ -1617,6 +1617,7 @@ export function StaffRibbon({
           fallbackLinear={scorePayload.fallbackLinear}
           fallbackReason={scorePayload.fallbackReason}
           quantizationMode={quantizationMode}
+          resolvedQuantization={model.resolvedQuantization}
           onQuantizationModeChange={onQuantizationModeChange}
           timeSignatureOverride={timeSignatureOverride}
           detectedTimeSignatureLabel={detectedTimeSignatureLabel}
