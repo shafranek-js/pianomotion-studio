@@ -520,16 +520,25 @@ body:has(.studio-shell) {
   color: var(--studio-text);
 }
 
+.studio-workspace-content:has(> .studio-workspace-layout) {
+  height: max(100%, 360px);
+}
+
 .studio-workspace-content > .studio-workspace-layout {
   width: 100%;
+  height: 100%;
   min-width: 0;
-  min-height: 100%;
-  flex: 1 0 auto;
+  min-height: 0;
+  flex: 1 1 0;
 }
 
 /* Short windows scroll the work area instead of crushing keys and tools. */
 .studio-workspace-content.view-performance { min-height: max(100%, 360px); }
+.studio-workspace-content.view-play_along { min-height: max(100%, 360px); }
 .studio-workspace-content.view-editor { min-height: max(100%, 560px); }
+.studio-workspace-content.view-editor:has(> .studio-workspace-layout) {
+  height: max(100%, 560px);
+}
 
 .studio-workspace-content .player-card {
   width: 100%;

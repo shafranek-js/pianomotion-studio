@@ -4011,9 +4011,10 @@ export function PianoPlayer({
           onSeek={handleSeek}
         />
       ) : undefined}
-      staffRibbon={!focusMode && staffEnabled ? (
+      staffRibbon={staffEnabled ? (
         <StaffRibbon
           model={staffNotationModel}
+          hideToolbar={focusMode}
           showFingers={staffFingeringMode !== "off"}
           fingeringMode={staffFingeringMode}
           onFingeringModeChange={(mode) => updateStaffPreference({ staffFingeringMode: mode })}

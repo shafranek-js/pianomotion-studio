@@ -176,7 +176,11 @@ select, input[type="file"] {
   color: #e8eee8;
 }
 
-select { padding: 0.62rem 0.72rem; }
+select {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.45rem 0.72rem;
+}
 input[type="file"] { padding: 0.38rem; color: #bac5bc; font-size: 0.76rem; }
 input[type="file"]::file-selector-button {
   min-height: 2rem;

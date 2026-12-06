@@ -111,6 +111,7 @@ export interface StaffRibbonProps {
   readonly studyMaskActive?: boolean;
   readonly showGuideNotes?: boolean;
   readonly showIntervalArcs?: boolean;
+  readonly hideToolbar?: boolean;
 }
 
 const STUDY_MASK_TIME_EPSILON = 1e-4;
@@ -451,6 +452,7 @@ export function StaffRibbon({
   studyMaskActive = false,
   showGuideNotes = false,
   showIntervalArcs = false,
+  hideToolbar = false,
 }: StaffRibbonProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sheetStageRef = useRef<HTMLDivElement | null>(null);
@@ -726,13 +728,15 @@ export function StaffRibbon({
       osmd.EngravingRules.SystemThinLineWidth = 0.1;
     }
 
-    osmd.Zoom = effectiveZoom;
     osmdInstanceRef.current = osmd;
 
     void osmd
       .load(scorePayload.xml)
       .then(() => {
         if (renderGenerationRef.current !== generation) return;
+        // OSMD's load() internally calls clear(), which resets zoom back to 1.0,
+        // so Zoom must be applied after load() resolves and right before render().
+        osmd.Zoom = effectiveZoom;
         osmd.render();
 
         // 1. Remove empty SVG pages/nodes produced by OSMD
@@ -1568,7 +1572,7 @@ export function StaffRibbon({
         ? styles.osmdDark
         : styles.osmdDarkVertical;
 
-  const ribbonTotalHeightPx = ribbonHeightPx + RIBBON_TOOLBAR_HEIGHT_PX;
+  const ribbonTotalHeightPx = ribbonHeightPx + (hideToolbar ? 0 : RIBBON_TOOLBAR_HEIGHT_PX);
 
   return (
     <div
@@ -1587,29 +1591,31 @@ export function StaffRibbon({
       role="region"
       aria-label="Grand staff notation"
     >
-      <StaffToolbar
-        layoutMode={layoutMode}
-        onLayoutModeChange={onLayoutModeChange}
-        theme={resolvedTheme}
-        onThemeChange={onThemeChange}
-        zoom={zoom}
-        effectiveZoom={effectiveZoom}
-        onZoomChange={onZoomChange}
-        fingeringMode={effectiveFingeringMode}
-        onFingeringModeChange={onFingeringModeChange}
-        showNoteNames={showNoteNames}
-        onShowNoteNamesChange={onShowNoteNamesChange}
-        showFallingNotesInSplit={showFallingNotesInSplit}
-        onShowFallingNotesInSplitChange={onShowFallingNotesInSplitChange}
-        sourceKind={scorePayload.sourceKind}
-        fallbackLinear={scorePayload.fallbackLinear}
-        fallbackReason={scorePayload.fallbackReason}
-        quantizationMode={quantizationMode}
-        onQuantizationModeChange={onQuantizationModeChange}
-        hasLoop={hasLoop}
-        onClearLoop={onClearLoop}
-        addon={toolbarAddon}
-      />
+      {!hideToolbar && (
+        <StaffToolbar
+          layoutMode={layoutMode}
+          onLayoutModeChange={onLayoutModeChange}
+          theme={resolvedTheme}
+          onThemeChange={onThemeChange}
+          zoom={zoom}
+          effectiveZoom={effectiveZoom}
+          onZoomChange={onZoomChange}
+          fingeringMode={effectiveFingeringMode}
+          onFingeringModeChange={onFingeringModeChange}
+          showNoteNames={showNoteNames}
+          onShowNoteNamesChange={onShowNoteNamesChange}
+          showFallingNotesInSplit={showFallingNotesInSplit}
+          onShowFallingNotesInSplitChange={onShowFallingNotesInSplitChange}
+          sourceKind={scorePayload.sourceKind}
+          fallbackLinear={scorePayload.fallbackLinear}
+          fallbackReason={scorePayload.fallbackReason}
+          quantizationMode={quantizationMode}
+          onQuantizationModeChange={onQuantizationModeChange}
+          hasLoop={hasLoop}
+          onClearLoop={onClearLoop}
+          addon={toolbarAddon}
+        />
+      )}
       <div
         ref={scrollRef}
         className={isRibbon ? styles.scrollTrack : styles.scrollTrackVertical}
