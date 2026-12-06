@@ -541,4 +541,38 @@ describe("RealtimePracticeEngine", () => {
     expect(performBeats).toEqual([[false, 3]]);
     performEngine.dispose();
   });
+
+  it("emits audible count-in clicks in Perform mode even when ongoing metronome is disabled", () => {
+    let clockMs = 0;
+    const notes: Note[] = [createNote("n1", 60, 0.0, 0.5, "right", 1)];
+    const beats: Array<[boolean, number]> = [];
+    const engine = new RealtimePracticeEngine({
+      notes,
+      measures: MEASURES,
+      mode: "perform",
+      bpm: 120,
+      beatsPerBar: 4,
+      countInEnabled: true,
+      metronomeEnabled: false,
+      now: () => clockMs,
+      onMetronomeBeat: (accent, beatIndex) => beats.push([accent, beatIndex]),
+    });
+
+    engine.start();
+    expect(beats).toEqual([[true, 0]]);
+    for (let i = 1; i <= 3; i += 1) {
+      clockMs = i * 500;
+      engine.tick(clockMs);
+    }
+    expect(beats).toEqual([[true, 0], [false, 1], [false, 2], [false, 3]]);
+
+    // Entering playing mode must NOT emit ongoing metronome beats while metronomeEnabled is false
+    clockMs = 2000;
+    engine.tick(clockMs);
+    expect(engine.getState()).toBe("playing");
+    clockMs = 3000;
+    engine.tick(clockMs);
+    expect(beats).toEqual([[true, 0], [false, 1], [false, 2], [false, 3]]);
+    engine.dispose();
+  });
 });

@@ -3439,11 +3439,19 @@ export function PianoPlayer({
       measureNumber: number, startSeconds, endSeconds,
     }));
   }, [practiceTempoTimeline, normalizedSourceMusicXml, staffNotationModel.measureSpans]);
-  const [weakPractice, setWeakPractice] = useState<{ ranges: readonly WeakMeasureRange[]; index: number } | null>(null);
-  const weakRange = weakPractice?.ranges[weakPractice.index] ?? null;
+  const [weakPractice, setWeakPractice] = useState<{
+    projectId: string;
+    ranges: readonly WeakMeasureRange[];
+    index: number;
+  } | null>(null);
+  const activeWeakPractice = weakPractice && weakPractice.projectId === analysis.projectId && viewMode === "play_along"
+    ? weakPractice
+    : null;
+  const weakRange = activeWeakPractice?.ranges[activeWeakPractice.index] ?? null;
   const isRealtimePractice = viewMode === "play_along" && practiceMode !== "wait";
   const realtimeLoop = weakRange ?? activePlayAlongLoop;
   const realtime = useRealtimePractice(realtimeEngineRef, {
+    projectId: analysis.projectId,
     enabled: isRealtimePractice && !libraryOpen && !needsReplan,
     mode: practiceMode,
     notes: document?.notes,
@@ -3465,8 +3473,14 @@ export function PianoPlayer({
         }
       },
       onActiveTargetsChange: (targets) => {
-        realtimeTargetsRef.current = targets;
-        sceneRef.current?.setPlayAlongState(targets);
+        const displayTargets = practiceModeRef.current === "perform"
+          ? new Map<number, KeyPressInfo>()
+          : targets;
+        realtimeTargetsRef.current = displayTargets;
+        sceneRef.current?.setPlayAlongState(
+          displayTargets,
+          wrongPitchesRef.current.size > 0 ? new Set(wrongPitchesRef.current) : null,
+        );
       },
       onMetronomeBeat: (accent) => { playMetronomeClick({ accent, volume: volume * 0.35 }); },
       onPlayNote: (pitch, velocity, id) => {
@@ -3479,12 +3493,22 @@ export function PianoPlayer({
       },
       onWrongNote: (pitch) => {
         clearStaffWrongNote();
+        wrongPitchesRef.current.add(pitch);
         setStaffWrongNote({ pitch, id: ++wrongNoteSeqRef.current });
-        sceneRef.current?.setPlayAlongState(realtimeTargetsRef.current, new Set([pitch]));
+        sceneRef.current?.setPlayAlongState(
+          realtimeTargetsRef.current,
+          new Set(wrongPitchesRef.current),
+        );
         wrongNoteTimerRef.current = setTimeout(() => {
           wrongNoteTimerRef.current = null;
+          wrongPitchesRef.current.delete(pitch);
           setStaffWrongNote(null);
-          if (realtimeEngineRef.current) sceneRef.current?.setPlayAlongState(realtimeTargetsRef.current);
+          if (realtimeEngineRef.current) {
+            sceneRef.current?.setPlayAlongState(
+              realtimeTargetsRef.current,
+              wrongPitchesRef.current.size > 0 ? new Set(wrongPitchesRef.current) : null,
+            );
+          }
         }, 650);
       },
     },
@@ -3499,6 +3523,7 @@ export function PianoPlayer({
     if (mode === practiceMode) return;
     realtimeEngineRef.current?.stop();
     playAlongEngineRef.current?.stop();
+    wrongPitchesRef.current.clear();
     clearStaffWrongNote();
     clearWeakPractice();
     realtime.clearResults();
@@ -3541,7 +3566,11 @@ export function PianoPlayer({
       enabled: true,
     });
     if (!loop.success) return;
-    setWeakPractice({ ranges: ranges.map((item, i) => i === index ? { ...item, endSeconds: loop.data.endSeconds } : item), index });
+    setWeakPractice({
+      projectId: analysis.projectId,
+      ranges: ranges.map((item, i) => i === index ? { ...item, endSeconds: loop.data.endSeconds } : item),
+      index,
+    });
     engine.setLoopRange(loop.data);
     startRealtimePractice(loop.data.startSeconds);
   };
@@ -3874,13 +3903,13 @@ export function PianoPlayer({
       measureHeatmap={isRealtimePractice ? realtime.heatmap : undefined}
       onJumpToMeasure={jumpToPracticeMeasure}
       weakMeasureCount={realtime.weakQueue.length}
-      weakQueueIndex={weakPractice?.index ?? null}
-      weakQueueTotal={weakPractice?.ranges.length}
+      weakQueueIndex={activeWeakPractice?.index ?? null}
+      weakQueueTotal={activeWeakPractice?.ranges.length}
       activeWeakRange={weakRange}
       onStartWeakQueue={() => practiceWeakRange(realtime.weakQueue, 0)}
       onNextWeakRange={() => {
-        if (weakPractice && weakPractice.index + 1 < weakPractice.ranges.length) {
-          practiceWeakRange(weakPractice.ranges, weakPractice.index + 1);
+        if (activeWeakPractice && activeWeakPractice.index + 1 < activeWeakPractice.ranges.length) {
+          practiceWeakRange(activeWeakPractice.ranges, activeWeakPractice.index + 1);
         } else clearWeakPractice();
       }}
       onExitWeakQueue={clearWeakPractice}

@@ -321,9 +321,8 @@ export class RealtimePracticeEngine {
       this.countInStartTimeSeconds = startTime;
       this.setState("count_in");
       this.options.onCountInBeat?.(1);
-      if (this.metronomeEnabled) {
-        this.options.onMetronomeBeat?.(true, 0);
-      }
+      // Count-in clicks are audible even when the ongoing metronome is off (e.g. Perform mode).
+      this.options.onMetronomeBeat?.(true, 0);
       this.scheduleRaf();
     } else {
       this.countInBeat = null;
@@ -565,9 +564,7 @@ export class RealtimePracticeEngine {
       beatCursor += 1;
       this.countInBeat = beatCursor;
       this.options.onCountInBeat?.(beatCursor);
-      if (this.metronomeEnabled) {
-        this.options.onMetronomeBeat?.(beatCursor === 1, beatCursor - 1);
-      }
+      this.options.onMetronomeBeat?.(beatCursor === 1, beatCursor - 1);
     }
 
     if (this.countInProgressBeats + 1e-9 >= this.countInTotalBeats) {

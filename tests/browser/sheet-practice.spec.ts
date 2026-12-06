@@ -4,7 +4,6 @@ import { loadStudioSong } from "./studio-helpers";
 test("Sheet Practice grades a Perform run, queues weak measures, and stops a counted-in Flow run", async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.clock.install();
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
 
@@ -15,6 +14,7 @@ test("Sheet Practice grades a Perform run, queues weak measures, and stops a cou
     const status = await page.getByTestId("studio-status").textContent({ timeout: 2_000 }).catch(() => null);
     throw new Error(`The practice fixture did not open. Status: ${status ?? "unavailable"}. Page errors: ${pageErrors.join(" | ") || "none"}.`, { cause });
   }
+  await page.clock.install();
   await page.getByRole("button", { name: "Play along", exact: true }).click();
 
   const controls = page.getByLabel("Play along practice controls");

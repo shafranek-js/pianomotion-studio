@@ -17,6 +17,7 @@ type RuntimeCallbacks = Pick<RealtimePracticeEngineOptions,
   "onTimeChange" | "onPlayNote" | "onStopNote" | "onActiveTargetsChange" | "onMetronomeBeat" | "onWrongNote">;
 
 interface RealtimePracticeSettings {
+  projectId?: string;
   enabled: boolean;
   mode: "wait" | "flow" | "perform";
   notes: RealtimePracticeEngineOptions["notes"] | undefined;
@@ -33,9 +34,10 @@ interface RealtimePracticeSettings {
 
 export function useRealtimePractice(
   engineRef: RefObject<RealtimePracticeEngine | null>,
-  { enabled, mode, notes, fingeringPlan, performancePlan, measures, handMode,
+  { projectId, enabled, mode, notes, fingeringPlan, performancePlan, measures, handMode,
     autoPlayOtherHand, bpm, tempoTimeline, loopRange, callbacks }: RealtimePracticeSettings,
 ) {
+  const [trackedProjectId, setTrackedProjectId] = useState(projectId);
   const [state, setState] = useState<RealtimePracticeState>("idle");
   const [speed, setSpeed] = useState(1);
   const [metronome, setMetronome] = useState(true);
@@ -49,6 +51,23 @@ export function useRealtimePractice(
   const callbackRef = useRef(callbacks);
   const rampRef = useRef<TempoRampState | null>(null);
   const configRef = useRef({ speed, countIn, metronome, handMode, autoPlayOtherHand, loopRange, rampEnabled });
+
+  if (trackedProjectId !== projectId) {
+    setTrackedProjectId(projectId);
+    setState("idle");
+    setBeat(null);
+    setRampState(null);
+    setGrades(new Map());
+    setWrongByMeasure(new Map());
+    setSummary(null);
+  }
+  if (!loopRange && rampState !== null) {
+    setRampState(null);
+  }
+
+  useEffect(() => {
+    rampRef.current = null;
+  }, [projectId]);
 
   useLayoutEffect(() => {
     callbackRef.current = callbacks;

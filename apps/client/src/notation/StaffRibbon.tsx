@@ -387,6 +387,12 @@ export function StaffRibbon({
   const dragStateRef = useRef<DragLoopState | null>(null);
   const lastClickedMeasureRef = useRef<EngravedMeasureBox | null>(null);
   const practiceLoopRef = useRef<PracticeLoop | null>(practiceLoop);
+  const wrongNoteEventRef = useRef<StaffWrongNoteEvent | null>(wrongNoteEvent);
+
+  useEffect(() => {
+    wrongNoteEventRef.current = wrongNoteEvent;
+    lastLiveHighlightKeyRef.current = "__dirty__";
+  }, [wrongNoteEvent]);
 
   const [ribbonHeightPx, setRibbonHeightPx] = useState<number>(156);
   const [viewportWidth, setViewportWidth] = useState<number>(1000);
@@ -1080,23 +1086,67 @@ export function StaffRibbon({
         }
       }
 
-      // Live playback notehead highlight (deduplicated so DOM isn't touched when unchanged)
+      // Live playback notehead highlight + realtime wrong-note ghost (deduplicated)
       if (!playAlongActive && osmdHostRef.current) {
         const heads = noteheadsRef.current;
-        if (heads.length > 0) {
+        const wrongEvent = wrongNoteEventRef.current;
+        if (heads.length > 0 || wrongEvent) {
           const activeHeads: EngravedNoteheadAnchor[] = [];
           for (const nh of heads) {
             if (Math.abs(nh.timeSeconds - liveTime) <= 0.07) {
               activeHeads.push(nh);
             }
           }
-          const nextKey = activeHeads.map((h) => h.id).join("|");
+          const nextKey = `${activeHeads.map((h) => h.id).join("|")}#${wrongEvent?.id ?? ""}`;
           if (nextKey !== lastLiveHighlightKeyRef.current) {
             lastLiveHighlightKeyRef.current = nextKey;
+            let ghost = null;
+            if (wrongEvent) {
+              const measures = measuresRef.current;
+              const activeMeasure =
+                (activeHeads[0]
+                  ? measures.find((m) => m.measureNumber === activeHeads[0]!.measureNumber)
+                  : undefined) ??
+                measures.find(
+                  (m) =>
+                    liveTime >= m.startSeconds - 1e-3 &&
+                    liveTime <= m.endSeconds + 1e-3,
+                ) ??
+                measures[0] ??
+                null;
+              if (activeMeasure) {
+                let activeX: number;
+                if (activeHeads.length > 0) {
+                  activeX =
+                    activeHeads.reduce((sum, head) => sum + head.cx, 0) /
+                    activeHeads.length;
+                } else {
+                  const dur = Math.max(
+                    1e-6,
+                    activeMeasure.endSeconds - activeMeasure.startSeconds,
+                  );
+                  const frac = Math.max(
+                    0.08,
+                    Math.min(
+                      0.92,
+                      (liveTime - activeMeasure.startSeconds) / dur,
+                    ),
+                  );
+                  activeX = activeMeasure.x + frac * activeMeasure.width;
+                }
+                ghost = computeGhostNotePlacement(
+                  wrongEvent.pitch,
+                  null,
+                  activeMeasure,
+                  activeX,
+                  model.fifths,
+                );
+              }
+            }
             renderLiveNoteOverlay(osmdHostRef.current, {
               active: activeHeads,
               completed: [],
-              ghost: null,
+              ghost,
               theme: resolvedTheme,
             });
           }
@@ -1108,7 +1158,7 @@ export function StaffRibbon({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [currentTime, getLiveTime, isRibbon, playAlongActive, resolvedTheme]);
+  }, [currentTime, getLiveTime, isRibbon, model.fifths, playAlongActive, resolvedTheme]);
 
   // Hit-test an engraved measure at viewport client coordinates via SVG ScreenCTM inverse
   const findMeasureAtClientPoint = useCallback(
