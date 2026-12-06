@@ -160,6 +160,13 @@ import { playbackBlocker, type PlaybackBlocker } from "./playbackReadiness";
 import { analyzePieceHarmony } from "../harmony/harmonyAnalyzer";
 import { ChordRibbon } from "../harmony/ChordRibbon";
 import { buildStaffNotation, type StaffQuantizationMode } from "../notation/staffNotationBuilder";
+import {
+  extractMidiTimeSignature,
+  formatTimeSignature,
+  quarterNotesPerBar,
+  resolveEffectiveTimeSignature,
+  type StaffTimeSignatureOverride,
+} from "../notation/midiTimeSignature";
 import type { SparseFingeringNote } from "../notation/sparseFingering";
 import { StaffRibbon, type StaffWrongNoteEvent } from "../notation/StaffRibbon";
 import { playMetronomeClick } from "../audio/metronomeAudio";
@@ -620,6 +627,20 @@ export function PianoPlayer({
   const [chordsEnabled, setChordsEnabled] = useState(false);
   const [staffEnabled, setStaffEnabled] = useState(false);
   const [staffQuantization, setStaffQuantization] = useState<StaffQuantizationMode>("auto");
+  const [staffTimeSigOverrideState, setStaffTimeSigOverrideState] = useState<{
+    projectId: string;
+    value: StaffTimeSignatureOverride;
+  }>({ projectId: analysis.projectId, value: "auto" });
+  const staffTimeSignatureOverride: StaffTimeSignatureOverride =
+    staffTimeSigOverrideState.projectId === analysis.projectId
+      ? staffTimeSigOverrideState.value
+      : "auto";
+  const handleStaffTimeSignatureChange = useCallback(
+    (value: StaffTimeSignatureOverride) => {
+      setStaffTimeSigOverrideState({ projectId: analysis.projectId, value });
+    },
+    [analysis.projectId],
+  );
   const [staffShowNoteNames, setStaffShowNoteNames] = useState(false);
   const [staffHarmony, setStaffHarmony] = useState(false);
   const [staffKeyboardFocus, setStaffKeyboardFocus] = useState(true);
@@ -3699,16 +3720,27 @@ export function PianoPlayer({
 
   const firstTempoMpqn = document?.tempoMap?.[0]?.microsecondsPerQuarterNote;
   const pieceBpm = firstTempoMpqn ? Math.max(20, Math.min(300, Math.round(60_000_000 / firstTempoMpqn))) : 120;
-  const pieceBeatsPerBar = 4;
+  const detectedMidiTimeSignature = useMemo(
+    () => extractMidiTimeSignature(rawMidiBytes),
+    [rawMidiBytes],
+  );
+  const effectiveTimeSignature = useMemo(
+    () => resolveEffectiveTimeSignature(staffTimeSignatureOverride, detectedMidiTimeSignature),
+    [staffTimeSignatureOverride, detectedMidiTimeSignature],
+  );
+  const pieceBeatsPerBar = effectiveTimeSignature.beatsPerBar;
+  const pieceBeatType = effectiveTimeSignature.beatType;
+  const pieceQuarterNotesPerBar = quarterNotesPerBar(effectiveTimeSignature);
   const pieceHarmony = useMemo(
-    () => analyzePieceHarmony(document?.notes ?? [], { bpm: pieceBpm, beatsPerBar: pieceBeatsPerBar }),
-    [document?.notes, pieceBpm, pieceBeatsPerBar],
+    () => analyzePieceHarmony(document?.notes ?? [], { bpm: pieceBpm, beatsPerBar: pieceQuarterNotesPerBar }),
+    [document?.notes, pieceBpm, pieceQuarterNotesPerBar],
   );
   const staffNotationModel = useMemo(
     () =>
       buildStaffNotation(document?.notes ?? [], {
         bpm: pieceBpm,
         beatsPerBar: pieceBeatsPerBar,
+        beatType: pieceBeatType,
         key: pieceHarmony.key ? { tonic: pieceHarmony.key.tonic, mode: pieceHarmony.key.mode } : null,
         quantizationMode: staffQuantization,
         tempoMap: document?.tempoMap,
@@ -3720,7 +3752,7 @@ export function PianoPlayer({
           isManual: assignment.fingerMode === "manual",
         })),
       }),
-    [document?.notes, document?.tempoMap, pieceBpm, pieceBeatsPerBar, pieceHarmony.key, staffQuantization, staffFingeringMode, draftPlan.assignments],
+    [document?.notes, document?.tempoMap, pieceBpm, pieceBeatsPerBar, pieceBeatType, pieceHarmony.key, staffQuantization, staffFingeringMode, draftPlan.assignments],
   );
   const practiceTempoTimeline = useMemo(() => TempoTimeline.fromTempoMap(document?.tempoMap, pieceBpm),
     [document?.tempoMap, pieceBpm]);
@@ -3892,6 +3924,7 @@ export function PianoPlayer({
             fingeringPlan: draftPlan,
             bpm: pieceBpm,
             beatsPerBar: pieceBeatsPerBar,
+            beatType: pieceBeatType,
             fifths: staffNotationModel.fifths,
           })
         : null,
@@ -3903,6 +3936,7 @@ export function PianoPlayer({
       draftPlan,
       pieceBpm,
       pieceBeatsPerBar,
+      pieceBeatType,
       staffNotationModel.fifths,
     ],
   );
@@ -3982,7 +4016,7 @@ export function PianoPlayer({
     if (!documentNotes?.length) return 0;
     return Math.min(...documentNotes.map((n) => n.startSeconds));
   }, [documentNotes]);
-  const barDurationSeconds = (60 / pieceBpm) * pieceBeatsPerBar;
+  const barDurationSeconds = (60 / pieceBpm) * pieceQuarterNotesPerBar;
   const currentBarNumber = Math.max(
     1,
     Math.min(pieceHarmony.totalBars || 1, Math.floor(Math.max(0, currentTime) / barDurationSeconds) + 1),
@@ -3998,17 +4032,19 @@ export function PianoPlayer({
 
   useEffect(() => () => cancelCountIn(), [cancelCountIn]);
 
+  const metronomeBeatSeconds = (60 / pieceBpm) * (4 / pieceBeatType);
+
   useEffect(() => {
     if (!isPlaying || !metronomeEnabled || currentTime < 0) {
       lastMetronomeBeatRef.current = null;
       return;
     }
-    const beatIndex = Math.floor(currentTime / (60 / pieceBpm));
+    const beatIndex = Math.floor(currentTime / metronomeBeatSeconds);
     if (beatIndex !== lastMetronomeBeatRef.current) {
       lastMetronomeBeatRef.current = beatIndex;
       playMetronomeClick({ accent: beatIndex % pieceBeatsPerBar === 0, volume: volume * 0.35 });
     }
-  }, [isPlaying, metronomeEnabled, currentTime, pieceBpm, pieceBeatsPerBar, volume]);
+  }, [isPlaying, metronomeEnabled, currentTime, metronomeBeatSeconds, pieceBeatsPerBar, volume]);
 
   const handleTogglePlayWithCountIn = useCallback(() => {
     if (countInTimerRef.current !== null) {
@@ -4019,7 +4055,7 @@ export function PianoPlayer({
       let beat = 1;
       setCountInBeat(beat);
       playMetronomeClick({ accent: true, volume: volume * 0.35 });
-      const beatIntervalMs = Math.max(120, Math.round((60000 / pieceBpm) / Math.max(0.25, speed)));
+      const beatIntervalMs = Math.max(120, Math.round((metronomeBeatSeconds * 1000) / Math.max(0.25, speed)));
       countInTimerRef.current = window.setInterval(() => {
         beat += 1;
         if (beat <= pieceBeatsPerBar) {
@@ -4033,7 +4069,7 @@ export function PianoPlayer({
       return;
     }
     void togglePlay();
-  }, [cancelCountIn, isPlaying, isBuffering, countInEnabled, volume, pieceBpm, speed, pieceBeatsPerBar, togglePlay]);
+  }, [cancelCountIn, isPlaying, isBuffering, countInEnabled, volume, metronomeBeatSeconds, speed, pieceBeatsPerBar, togglePlay]);
 
   const playbackInputBlocked = useCallback(() => !canUsePlaybackInput(viewModeRef.current,
     libraryOpenRef.current || busy || needsReplan || poseEditActive || transportBlocker !== null ||
@@ -4163,6 +4199,9 @@ export function PianoPlayer({
           onShowFallingNotesInSplitChange={(show) => updateStaffPreference({ staffShowFallingNotesInSplit: show })}
           quantizationMode={staffQuantization}
           onQuantizationModeChange={setStaffQuantization}
+          timeSignatureOverride={staffTimeSignatureOverride}
+          detectedTimeSignatureLabel={formatTimeSignature(detectedMidiTimeSignature)}
+          onTimeSignatureOverrideChange={handleStaffTimeSignatureChange}
           sourceMusicXml={normalizedSourceMusicXml ?? null}
           sparseNotes={sparseStaffNotes}
           playAlongActive={viewMode === "play_along" && !isRealtimePractice}
@@ -4310,7 +4349,7 @@ export function PianoPlayer({
       currentTime={currentTime}
       duration={document?.durationSeconds ?? 0}
       bpm={pieceBpm}
-      beatsPerBar={pieceBeatsPerBar}
+      beatsPerBar={pieceQuarterNotesPerBar}
       onSeekTime={handleSeek}
       practiceLoop={visiblePracticeLoop}
       practiceBookmarks={practiceState.bookmarks}
@@ -4363,7 +4402,7 @@ export function PianoPlayer({
       currentBar={currentBarNumber}
       totalBars={pieceHarmony.totalBars}
       bpm={pieceBpm}
-      beatsPerBar={pieceBeatsPerBar}
+      beatsPerBar={pieceQuarterNotesPerBar}
       countInEnabled={countInEnabled}
       onToggleCountIn={() => setCountInEnabled((v) => !v)}
       metronomeEnabled={metronomeEnabled}

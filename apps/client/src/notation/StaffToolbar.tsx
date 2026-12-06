@@ -10,6 +10,10 @@ import {
   STAFF_QUANTIZATION_OPTIONS,
   type StaffQuantizationMode,
 } from "./staffNotationBuilder";
+import {
+  STAFF_TIME_SIGNATURE_OPTIONS,
+  type StaffTimeSignatureOverride,
+} from "./midiTimeSignature";
 import styles from "./StaffRibbon.module.css";
 
 interface NotationDictLike {
@@ -29,6 +33,8 @@ interface NotationDictLike {
   readonly originalScore?: string;
   readonly quantizedMidi?: string;
   readonly quantization?: string;
+  readonly timeSignature?: string;
+  readonly timeSignatureAuto?: string;
   readonly loopHint?: string;
   readonly clearLoop?: string;
   readonly splitterLabel?: string;
@@ -54,6 +60,9 @@ export interface StaffToolbarProps {
   readonly fallbackReason?: string | null;
   readonly quantizationMode?: StaffQuantizationMode;
   readonly onQuantizationModeChange?: (mode: StaffQuantizationMode) => void;
+  readonly timeSignatureOverride?: StaffTimeSignatureOverride;
+  readonly detectedTimeSignatureLabel?: string;
+  readonly onTimeSignatureOverrideChange?: (value: StaffTimeSignatureOverride) => void;
   readonly hasLoop?: boolean;
   readonly onClearLoop?: () => void;
   readonly addon?: ReactNode;
@@ -87,6 +96,9 @@ export function StaffToolbar({
   fallbackReason = null,
   quantizationMode = "auto",
   onQuantizationModeChange,
+  timeSignatureOverride = "auto",
+  detectedTimeSignatureLabel = "4/4",
+  onTimeSignatureOverrideChange,
   hasLoop = false,
   onClearLoop,
   addon,
@@ -111,6 +123,8 @@ export function StaffToolbar({
     originalScore: n?.originalScore ?? "MusicXML",
     quantizedMidi: n?.quantizedMidi ?? "MIDI",
     quantization: n?.quantization ?? "Quantization",
+    timeSignature: n?.timeSignature ?? "Time signature",
+    timeSignatureAuto: n?.timeSignatureAuto ?? "Auto ({sig})",
     loopHint: n?.loopHint ?? "Drag across measures to set A–B loop",
     clearLoop: n?.clearLoop ?? "Clear A–B",
     fallbackLinearHint:
@@ -131,6 +145,15 @@ export function StaffToolbar({
     )?.value;
     if (next) {
       onQuantizationModeChange?.(next);
+    }
+  };
+
+  const handleTimeSignatureChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    const next = STAFF_TIME_SIGNATURE_OPTIONS.find(
+      (opt) => opt.value === event.currentTarget.value,
+    )?.value;
+    if (next) {
+      onTimeSignatureOverrideChange?.(next);
     }
   };
 
@@ -297,6 +320,25 @@ export function StaffToolbar({
       >
         {sourceKind === "musicxml" ? labels.originalScore : labels.quantizedMidi}
       </span>
+
+      {(sourceKind === "midi" || fallbackLinear) && onTimeSignatureOverrideChange && (
+        <select
+          className={styles.toolbarSelect}
+          data-testid="staff-time-signature-select"
+          aria-label={labels.timeSignature}
+          title={labels.timeSignature}
+          value={timeSignatureOverride}
+          onChange={handleTimeSignatureChange}
+        >
+          {STAFF_TIME_SIGNATURE_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.value === "auto"
+                ? labels.timeSignatureAuto.replace("{sig}", detectedTimeSignatureLabel)
+                : opt.label}
+            </option>
+          ))}
+        </select>
+      )}
 
       {(sourceKind === "midi" || fallbackLinear) && (
         <select

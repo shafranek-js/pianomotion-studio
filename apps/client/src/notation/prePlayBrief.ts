@@ -59,6 +59,7 @@ export interface BuildPrePlayBriefInput {
   readonly fingeringPlan?: FingeringPlan | null;
   readonly bpm: number;
   readonly beatsPerBar: number;
+  readonly beatType?: number;
   readonly fifths?: number;
 }
 
@@ -256,8 +257,14 @@ export function buildPrePlayBrief(input: BuildPrePlayBriefInput): PrePlayBriefDa
     Number.isFinite(input.beatsPerBar) && input.beatsPerBar > 0
       ? Math.round(input.beatsPerBar)
       : 4;
-  const timeSignature = `${beatsPerBar}/4`;
-  const barDurationSeconds = (60 / bpm) * beatsPerBar;
+  const beatType =
+    typeof input.beatType === "number" &&
+    Number.isFinite(input.beatType) &&
+    input.beatType > 0
+      ? Math.round(input.beatType)
+      : 4;
+  const timeSignature = `${beatsPerBar}/${beatType}`;
+  const barDurationSeconds = (60 / bpm) * ((beatsPerBar * 4) / beatType);
 
   const harmonyKey = input.harmony?.key ?? null;
   const fifths =

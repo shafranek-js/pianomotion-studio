@@ -520,6 +520,8 @@ export const en: TranslationDictionary = {
     originalScore: "MusicXML",
     quantizedMidi: "MIDI",
     quantization: "Grid",
+    timeSignature: "Time signature",
+    timeSignatureAuto: "Auto ({sig})",
     loopHint: "Drag across measures to set A–B loop",
     clearLoop: "Clear A–B",
     splitterLabel: "Resize notation and keyboard split",

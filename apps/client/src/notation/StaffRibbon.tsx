@@ -43,6 +43,7 @@ import {
   type StaffNotationModel,
   type StaffQuantizationMode,
 } from "./staffNotationBuilder";
+import type { StaffTimeSignatureOverride } from "./midiTimeSignature";
 import { StaffToolbar } from "./StaffToolbar";
 import { renderStaffHarmony, scoreHarmonyWindows } from "./staffHarmony";
 import {
@@ -85,6 +86,9 @@ export interface StaffRibbonProps {
   readonly onShowFallingNotesInSplitChange?: (show: boolean) => void;
   readonly quantizationMode?: StaffQuantizationMode;
   readonly onQuantizationModeChange?: (mode: StaffQuantizationMode) => void;
+  readonly timeSignatureOverride?: StaffTimeSignatureOverride;
+  readonly detectedTimeSignatureLabel?: string;
+  readonly onTimeSignatureOverrideChange?: (value: StaffTimeSignatureOverride) => void;
   readonly sourceMusicXml?: string | null;
   readonly sparseNotes?: readonly SparseFingeringNote[];
   readonly playAlongActive?: boolean;
@@ -430,6 +434,9 @@ export function StaffRibbon({
   onShowFallingNotesInSplitChange,
   quantizationMode = "auto",
   onQuantizationModeChange,
+  timeSignatureOverride = "auto",
+  detectedTimeSignatureLabel = "4/4",
+  onTimeSignatureOverrideChange,
   sourceMusicXml = null,
   sparseNotes,
   playAlongActive = false,
@@ -1611,6 +1618,9 @@ export function StaffRibbon({
           fallbackReason={scorePayload.fallbackReason}
           quantizationMode={quantizationMode}
           onQuantizationModeChange={onQuantizationModeChange}
+          timeSignatureOverride={timeSignatureOverride}
+          detectedTimeSignatureLabel={detectedTimeSignatureLabel}
+          onTimeSignatureOverrideChange={onTimeSignatureOverrideChange}
           hasLoop={hasLoop}
           onClearLoop={onClearLoop}
           addon={toolbarAddon}

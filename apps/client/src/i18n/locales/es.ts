@@ -520,6 +520,8 @@ export const es: TranslationDictionary = {
     originalScore: "MusicXML",
     quantizedMidi: "MIDI",
     quantization: "Cuadrícula",
+    timeSignature: "Compás",
+    timeSignatureAuto: "Auto ({sig})",
     loopHint: "Arrastra sobre los compases para fijar el bucle A–B",
     clearLoop: "Borrar A–B",
     splitterLabel: "Ajustar división entre partitura y teclado",

@@ -520,6 +520,8 @@ export const cs: TranslationDictionary = {
     originalScore: "MusicXML",
     quantizedMidi: "MIDI",
     quantization: "Mřížka",
+    timeSignature: "Takt",
+    timeSignatureAuto: "Auto ({sig})",
     loopHint: "Tažením přes takty nastavíte smyčku A–B",
     clearLoop: "Zrušit A–B",
     splitterLabel: "Změnit poměr not a klaviatury",

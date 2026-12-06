@@ -520,6 +520,8 @@ export const uk: TranslationDictionary = {
     originalScore: "MusicXML",
     quantizedMidi: "MIDI",
     quantization: "Сітка",
+    timeSignature: "Розмір такту",
+    timeSignatureAuto: "Авто ({sig})",
     loopHint: "Проведіть по тактах, щоб задати повтор A–B",
     clearLoop: "Скинути A–B",
     splitterLabel: "Змінити розділення нот і клавіатури",

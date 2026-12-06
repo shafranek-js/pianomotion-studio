@@ -538,6 +538,8 @@ export interface NotationTranslations {
   originalScore: string;
   quantizedMidi: string;
   quantization: string;
+  timeSignature: string;
+  timeSignatureAuto: string;
   loopHint: string;
   clearLoop: string;
   splitterLabel: string;

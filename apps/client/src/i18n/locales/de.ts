@@ -520,6 +520,8 @@ export const de: TranslationDictionary = {
     originalScore: "MusicXML",
     quantizedMidi: "MIDI",
     quantization: "Raster",
+    timeSignature: "Taktart",
+    timeSignatureAuto: "Auto ({sig})",
     loopHint: "Über Takte ziehen, um eine A–B-Schleife festzulegen",
     clearLoop: "A–B löschen",
     splitterLabel: "Teilung zwischen Noten und Klaviatur anpassen",

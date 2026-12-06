@@ -157,4 +157,24 @@ describe("buildPrePlayBrief", () => {
     expect(brief.chordSummary).toEqual([]);
     expect(brief.alerts).toEqual([]);
   });
+
+  it("formats non-quarter beatType signatures such as 6/8 and 2/4", () => {
+    const brief68 = buildPrePlayBrief({
+      notes: [],
+      measures: [],
+      bpm: 120,
+      beatsPerBar: 6,
+      beatType: 8,
+    });
+    expect(brief68.timeSignature).toBe("6/8");
+
+    const brief24 = buildPrePlayBrief({
+      notes: [],
+      measures: [],
+      bpm: 120,
+      beatsPerBar: 2,
+      beatType: 4,
+    });
+    expect(brief24.timeSignature).toBe("2/4");
+  });
 });
