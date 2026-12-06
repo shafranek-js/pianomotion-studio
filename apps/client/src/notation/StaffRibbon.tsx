@@ -45,6 +45,12 @@ import {
 } from "./staffNotationBuilder";
 import { StaffToolbar } from "./StaffToolbar";
 import { renderStaffHarmony, scoreHarmonyWindows } from "./staffHarmony";
+import {
+  renderGradedNotesOverlay,
+  renderMeasureHeatmapOverlay,
+  type StaffGradedNoteOverlayInput,
+  type StaffMeasureHeatmapOverlayInput,
+} from "./staffPracticeOverlays";
 import { TempoTimeline } from "./tempoTimeline";
 import styles from "./StaffRibbon.module.css";
 
@@ -92,6 +98,9 @@ export interface StaffRibbonProps {
   readonly manualFingerByNoteId?: ReadonlyMap<string, number>;
   readonly toolbarAddon?: ReactNode;
   readonly harmonyNotes?: readonly HarmonyNoteInput[];
+  readonly gradedNotes?: ReadonlyMap<string, StaffGradedNoteOverlayInput> | null;
+  readonly measureHeatmap?: readonly StaffMeasureHeatmapOverlayInput[] | null;
+  readonly countInBeat?: number | null;
 }
 
 const SINGLE_LINE_SHEET_MAX_WIDTH = 1_000_000;
@@ -351,6 +360,9 @@ export function StaffRibbon({
   manualFingerByNoteId,
   toolbarAddon,
   harmonyNotes,
+  gradedNotes = null,
+  measureHeatmap = null,
+  countInBeat = null,
 }: StaffRibbonProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sheetStageRef = useRef<HTMLDivElement | null>(null);
@@ -871,6 +883,18 @@ export function StaffRibbon({
       theme: resolvedTheme,
     });
   }, [renderVersion, selectedNoteId, manualFingerByNoteId, showFingers, resolvedTheme]);
+
+  useEffect(() => {
+    const container = osmdHostRef.current;
+    if (!container) return;
+    renderGradedNotesOverlay(container, noteheadsRef.current, gradedNotes);
+  }, [gradedNotes, renderVersion]);
+
+  useEffect(() => {
+    const container = osmdHostRef.current;
+    if (!container) return;
+    renderMeasureHeatmapOverlay(container, measuresRef.current, measureHeatmap);
+  }, [measureHeatmap, renderVersion]);
 
   // Play Along live notehead highlight + ghost red wrong-note overlay
   useEffect(() => {
@@ -1396,6 +1420,15 @@ export function StaffRibbon({
           />
         </div>
       </div>
+      {countInBeat != null && Number.isFinite(countInBeat) && countInBeat > 0 ? (
+        <div
+          className={styles.countInBadge}
+          data-testid="staff-count-in-badge"
+          aria-live="polite"
+        >
+          {countInBeat}
+        </div>
+      ) : null}
     </div>
   );
 }

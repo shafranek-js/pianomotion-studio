@@ -54,14 +54,6 @@ function relativeBoneMatrices(hand: RiggedExperimentalHand): Map<string, THREE.M
   }));
 }
 
-function matrixFromGroup(group: RiggedExperimentalHandPose["group"]): THREE.Matrix4 {
-  return new THREE.Matrix4().compose(
-    new THREE.Vector3(...group.position),
-    new THREE.Quaternion(...group.quaternion),
-    new THREE.Vector3(...group.scale),
-  );
-}
-
 function transformMotionPose(pose: ReturnType<typeof sourcePose>, transform: THREE.Matrix4) {
   const move = (point: [number, number, number]): [number, number, number] => {
     const world = posePointToWorld(point).applyMatrix4(transform);

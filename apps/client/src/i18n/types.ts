@@ -357,6 +357,42 @@ export interface PracticeTranslations {
   bookmarkNameRequired: string;
   invalidSavedState: string;
   unsavedChanges: string;
+  modeWait: string;
+  modeLabel: string;
+  statusPlaying: string;
+  statusPaused: string;
+  statusCompleted: string;
+  heatmapLabel: string;
+  modeFlow: string;
+  modePerform: string;
+  strictMatching: string;
+  strictMatchingHint: string;
+  autoRamp: string;
+  autoRampHint: string;
+  autoRampProgress: string;
+  autoRampReached: string;
+  countIn: string;
+  metronome: string;
+  practiceWeakMeasures: string;
+  weakQueueProgress: string;
+  nextWeakFragment: string;
+  exitWeakQueue: string;
+  runSummaryTitle: string;
+  pitchAccuracy: string;
+  rhythmAccuracy: string;
+  meanOffset: string;
+  gradeExact: string;
+  gradeEarly: string;
+  gradeLate: string;
+  gradeMissed: string;
+  gradeWrong: string;
+  weakMeasuresLabel: string;
+  retryRun: string;
+  dismissSummary: string;
+  gradeBreakdown: string;
+  measureLabel: string;
+  measureHeatmapBar: string;
+  noWeakMeasures: string;
 }
 
 export interface InspectorTranslations {

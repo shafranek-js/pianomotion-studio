@@ -8,6 +8,7 @@ vi.mock("../render3d", () => ({ PianoScene3D: class {
   setPerformancePlan = vi.fn(); setPixelsPerSecond = vi.fn(); setDisplaySettings = mocks.settings;
   setPlayAlongMode = vi.fn(); setPlayAlongTargetPitches = vi.fn(); setLivePressedPitches = vi.fn();
   setCameraPreset = vi.fn(); setKeyInputHandlers = vi.fn(); setVisible = mocks.visible;
+  setKeyboardFocus = vi.fn();
   destroy = mocks.destroy;
 } }));
 
@@ -55,7 +56,7 @@ describe("transactional 3D activation", () => {
 
     scene.set3DMode(true);
 
-    expect(mocks.init).toHaveBeenCalledWith({}, { initialHandModel: "anatomical-improved" });
+    expect(mocks.init).toHaveBeenCalledWith({}, expect.objectContaining({ initialHandModel: "anatomical-improved" }));
   });
 
   it("reports pose editing unavailable when no 3D scene exists", () => {

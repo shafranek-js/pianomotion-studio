@@ -22,7 +22,9 @@ export async function expectStudioCanvas(page: Page, timeout = 90_000) {
 
 /** UI scenarios can choose the real lightweight synth; audio acceptance keeps the product default. */
 export async function configureStudioTestOutput(page: Page) {
-  await page.getByRole("button", { name: "Open preferences", exact: true }).click();
+  const trigger = page.getByRole("button", { name: "Open preferences", exact: true });
+  await expect(trigger).toBeVisible();
+  await trigger.press("Enter");
   const preferences = page.getByRole("dialog", { name: "Preferences", exact: true });
   await preferences.locator("#settings-sound-output").selectOption("synth");
   await expect.poll(async () => (await committedStudioSettings(page)).soundOutput).toBe("synth");
@@ -54,7 +56,7 @@ export async function waitForLoadingToClear(page: Page, timeout = 120_000) {
 
 export async function loadStudioSong(
   page: Page,
-  options: { output?: "synth" | "soundfont"; dimension?: "2d" } = {},
+  options: { output?: "synth" | "soundfont"; dimension?: "2d"; midiPath?: string } = {},
 ) {
   const base = process.env.PIANOMOTION_PREVIEW_BASE ?? "/";
   const url = base.includes("?") ? `${base}&empty=true` : `${base}?empty=true`;
@@ -67,7 +69,7 @@ export async function loadStudioSong(
   // on a CI runner used to push every interaction past its timeout. Audio
   // acceptance passes output: "soundfont" and keeps the product default.
   if ((options.output ?? "synth") === "synth") await configureStudioTestOutput(page);
-  await page.locator("#midi-file").setInputFiles(studioMidiPath);
+  await page.locator("#midi-file").setInputFiles(options.midiPath ?? studioMidiPath);
   await expectStudioCanvas(page);
   await waitForLoadingToClear(page);
   if (options.dimension === "2d") {

@@ -562,6 +562,8 @@ export function clearOsmdOverlays(mount: HTMLElement): void {
   removeOverlayByClass(mount, LIVE_OVERLAY_CLASS);
   removeOverlayByClass(mount, "pm-note-interaction-overlay");
   removeOverlayByClass(mount, "pm-osmd-harmony-overlay");
+  removeOverlayByClass(mount, "pm-osmd-grade-overlay");
+  removeOverlayByClass(mount, "pm-osmd-heatmap-overlay");
 }
 
 /**

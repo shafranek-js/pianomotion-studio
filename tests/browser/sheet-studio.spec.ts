@@ -478,9 +478,7 @@ test("A-B loop drag on engraved measures and Play Along red ghost note overlay o
     const ghostNote = page.locator(
       '[data-testid="staff-ribbon"] svg .pm-osmd-live-overlay [data-ghost-note]',
     );
-    await expect(ghostNote).toHaveCount(1, { timeout: 2_000 });
-    const fill = await ghostNote.getAttribute("fill");
-    expect(fill === "#dc2626" || fill === "#f87171").toBe(true);
+    await expect(ghostNote).toHaveAttribute("fill", /^(#dc2626|#f87171)$/, { timeout: 2_000 });
   } finally {
     await page.keyboard.up(wrongBinding.key);
   }

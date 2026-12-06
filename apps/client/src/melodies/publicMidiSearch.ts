@@ -175,7 +175,7 @@ export function parseCommonsResponse(payload: unknown): PublicMidiSearchResult[]
       continue;
     }
 
-    let pathLower = "";
+    let pathLower: string;
     try {
       pathLower = new URL(fileUrl).pathname.toLowerCase();
     } catch {

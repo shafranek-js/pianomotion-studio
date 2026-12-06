@@ -66,9 +66,10 @@ export function StudioInspector(props: StudioInspectorProps) {
   const { tab, result, profile, settings, keyStyle, audioRecording, audioOffset, sourceName, busy } = props;
   const { t, dict } = useI18n();
   const stageAppearance = normalizeStageAppearance(settings.stageAppearance);
+  const document = result?.document;
   const playabilitySummary = useMemo(
-    () => (result?.document ? checkPianoPlayability(result.document) : null),
-    [result?.document],
+    () => (document ? checkPianoPlayability(document) : null),
+    [document],
   );
 
   if (tab === "scene") return (

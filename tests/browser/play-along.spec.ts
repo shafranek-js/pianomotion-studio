@@ -1,22 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { configureStudioTestOutput, expectStudioCanvas, waitForLoadingToClear } from "./studio-helpers";
+import { fileURLToPath } from "node:url";
+import { loadStudioSong } from "./studio-helpers";
+
+const anthemPath = fileURLToPath(new URL("../../builtin_melodies/midi/Гімн України.mid", import.meta.url));
 
 test("Play along mode activates, provides step-by-step chord practice, and handles hand filtering and navigation", async ({ page }) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
 
-  await page.goto("/");
-
-  await expect(page).toHaveTitle("PianoMotion Studio");
-  await expectStudioCanvas(page, 60_000);
-  // The start-up score replaces the workspace until playback is ready; switch to
-  // the lightweight synth only once its controls are reachable.
-  await waitForLoadingToClear(page);
+  await loadStudioSong(page, { dimension: "2d", midiPath: anthemPath });
   await expect(page.getByTestId("studio-header").getByText("Гімн України")).toBeVisible();
-  await configureStudioTestOutput(page);
-  await waitForLoadingToClear(page);
-  await page.getByRole("button", { name: "Performance", exact: true }).click();
-  await page.getByRole("button", { name: "2D", exact: true }).click();
 
   // 1. Switch to "Play along" mode
   const playAlongButton = page.getByRole("button", { name: "Play along", exact: true });

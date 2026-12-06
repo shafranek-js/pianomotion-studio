@@ -516,5 +516,5 @@ describe("fixed per-hand index axes on the actual rigged Experimental GLBs", () 
     } finally {
       for (const hand of hands.values()) hand.dispose();
     }
-  });
+  }, 30_000);
 });

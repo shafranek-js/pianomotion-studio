@@ -2342,6 +2342,15 @@ test("actual engine articulation matrix captures assigned notes, posed hands, an
   await installLiveNoteSourceProbe(page);
   await installActualKeyFootprintProbe(page);
 
+  type CameraCapture = {
+    camera: "pov" | "side_arch";
+    path: string;
+    visibleSkinPixelCount: number;
+    diagnostics: HandModelDiagnostics | null;
+    posedProbe: PosedSceneProbe | null;
+    actualKeyFootprints: ActualKeyFootprintProbe[] | null;
+  };
+
   const capturePose = async (category: string, timeSeconds: number) => {
     await seekToTime(page, timeSeconds);
     const currentTime = (await browserSnapshot(page))?.currentTimeSeconds ?? timeSeconds;
@@ -2362,7 +2371,7 @@ test("actual engine articulation matrix captures assigned notes, posed hands, an
         note.hand === expected.hand && note.finger === expected.finger), `${category} live note source must retain the Worker assignment`).toBe(true);
     }
 
-    const cameraCaptures: any[] = [];
+    const cameraCaptures: CameraCapture[] = [];
     for (const camera of ["pov", "side_arch"] as const) {
       await setCamera(page, camera);
       await expectLoadedModel(page, "anatomical-improved");
@@ -2394,7 +2403,7 @@ test("actual engine articulation matrix captures assigned notes, posed hands, an
     return { category, requestedPoseTimeSeconds: timeSeconds, capturedPoseTimeSeconds: currentTime, expectedContacts, liveSource, cameraCaptures };
   };
 
-  const categoryCaptures: any[] = [];
+  const categoryCaptures: Array<Awaited<ReturnType<typeof capturePose>>> = [];
   categoryCaptures.push(await capturePose("single-white", whitePoseTime!));
   categoryCaptures.push(await capturePose("single-black", blackPoseTime!));
   categoryCaptures.push(await capturePose("chord", chordPoseTime!));
@@ -2403,7 +2412,14 @@ test("actual engine articulation matrix captures assigned notes, posed hands, an
   categoryCaptures.push(await capturePose("fast-run", fastRunPoseTime!));
 
   const captureSequenceProbes = async (events: typeof sectionEvents.scale) => {
-    const records: any[] = [];
+    const records: Array<{
+      sourceEvent: (typeof events)[number];
+      currentTimeSeconds: number;
+      activeNotes: ReturnType<typeof activeNotesAt>;
+      liveSource: LiveNoteSourceCapture | null;
+      posedProbe: PosedSceneProbe | null;
+      actualKeyFootprints: ActualKeyFootprintProbe[] | null;
+    }> = [];
     for (const event of events) {
       const noteEnd = event.endSeconds ?? event.timeSeconds + 0.1;
       const sampleTime = event.timeSeconds + Math.min(0.08, Math.max(0.02, (noteEnd - event.timeSeconds) * 0.5));

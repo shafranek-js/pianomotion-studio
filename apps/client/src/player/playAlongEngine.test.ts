@@ -1,5 +1,6 @@
 import type { Note } from "@handthesia/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseMusicXmlToCanonicalScore } from "../import/musicXmlImporter";
 import {
   clusterNotesIntoSteps,
   PlayAlongEngine,
@@ -17,6 +18,26 @@ function createMockNote(id: string, pitch: number, start: number, end: number, h
     finger,
     glissando: false,
   };
+}
+
+function importMusicXmlNotes(xml: string): Note[] {
+  const score = parseMusicXmlToCanonicalScore(xml);
+  const ppq = score.ppq ?? 480;
+  const secondsPerQuarter = 0.5; // The fixture uses the importer's default 120 BPM.
+  return score.tracks.flatMap((track, trackIndex) =>
+    track.notes.map((note, noteIndex) => {
+      const startSeconds = note.startTick / ppq * secondsPerQuarter;
+      const endSeconds = (note.startTick + note.durationTicks) / ppq * secondsPerQuarter;
+      return createMockNote(
+        `musicxml-${trackIndex}-${noteIndex}`,
+        note.pitch,
+        startSeconds,
+        endSeconds,
+        track.hand ?? note.hand ?? "right",
+        note.finger ?? 1,
+      );
+    }),
+  );
 }
 
 afterEach(() => vi.useRealTimers());
@@ -785,5 +806,266 @@ describe("PlayAlongEngine", () => {
     expect(rebuilt.getCurrentStep()?.timeSeconds).toBe(2.5);
     engine.dispose();
     rebuilt.dispose();
+  });
+
+  describe("W3.1: Tie support and strict MIDI matching", () => {
+    const TIED_THEN_REPEATED_MUSIC_XML = `
+      <score-partwise version="4.0">
+        <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="start"/><voice>1</voice></note>
+          </measure>
+          <measure number="2">
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="stop"/><voice>1</voice></note>
+          </measure>
+          <measure number="3">
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+          </measure>
+        </part>
+      </score-partwise>
+    `;
+
+    it("keeps a repeated note after a real MusicXML tie as a fresh attack after canonical import", () => {
+      const notes = importMusicXmlNotes(TIED_THEN_REPEATED_MUSIC_XML);
+
+      // The importer merges the tie stop into the first C4; the next C4 remains a separate note.
+      expect(notes).toHaveLength(2);
+      expect(notes.map((note) => [note.startSeconds, note.endSeconds])).toEqual([
+        [0, 4],
+        [4, 4.5],
+      ]);
+
+      const steps = clusterNotesIntoSteps(notes, null, "right");
+      expect(steps).toHaveLength(2);
+      expect(steps[0]!.timeSeconds).toBe(0);
+      expect(steps[0]!.activePitches).toEqual(new Set([60]));
+      expect(steps[1]!.timeSeconds).toBe(4);
+      expect(steps[1]!.activePitches).toEqual(new Set([60]));
+      expect(steps[1]!.tiedPitches.has(60)).toBe(false);
+    });
+
+    it("does not infer tied continuations from MIDI-shaped notes without source note identity", () => {
+      const notes = [
+        createMockNote("c-start", 60, 0, 1, "right"),
+        createMockNote("c-following", 60, 1, 2, "right"),
+      ];
+
+      const steps = clusterNotesIntoSteps(notes, null, "right");
+      expect(steps).toHaveLength(2);
+      expect(steps[1]!.activePitches).toEqual(new Set([60]));
+    });
+
+    it("includes sustained pitches from earlier steps in tiedPitches and tolerates noteOn on a sustained pitch", () => {
+      const notes: Note[] = [
+        createMockNote("lh1", 48, 0.0, 0.5, "left", 5),
+        createMockNote("rh1", 60, 0.0, 2.0, "right", 1),
+        createMockNote("lh2", 52, 0.5, 1.0, "left", 3),
+        createMockNote("lh3", 55, 1.0, 2.0, "left", 1),
+      ];
+
+      const onWrongNote = vi.fn();
+      const onStepError = vi.fn();
+      const engine = new PlayAlongEngine({
+        notes,
+        transitionDurationMs: 0,
+        onWrongNote,
+        onStepError,
+      });
+
+      const steps = engine.getSteps();
+      // The canonical note stays active across later steps, independent of tie metadata.
+      expect(steps[1]!.tiedPitches.has(60)).toBe(true);
+      expect(steps[2]!.activePitches).toEqual(new Set([55]));
+      expect(steps[2]!.tiedPitches.has(60)).toBe(true);
+
+      engine.start();
+      engine.noteOn(48);
+      engine.noteOn(60);
+      engine.noteOff(48); // keep 60 held across step 1 & step 2
+      expect(engine.getCurrentStepIndex()).toBe(1);
+
+      engine.noteOn(52);
+      engine.noteOff(52);
+      expect(engine.getCurrentStepIndex()).toBe(2);
+
+      // Re-striking a sustained pitch during step 2 must NOT trigger wrong-note or step-error
+      engine.noteOn(60);
+      expect(onWrongNote).not.toHaveBeenCalled();
+      expect(onStepError).not.toHaveBeenCalled();
+
+      // Pressing wrong pitch 61 fires BOTH onWrongNote and onStepError
+      engine.noteOn(61);
+      expect(onWrongNote).toHaveBeenCalledWith(61);
+      expect(onStepError).toHaveBeenCalledWith(steps[2], 61);
+      engine.dispose();
+    });
+
+    it("blocks step completion while extra wrong keys are held in strictMatching mode and completes on release", () => {
+      const notes: Note[] = [
+        createMockNote("n1", 60, 0.0, 1.0, "right", 1),
+        createMockNote("n2", 64, 0.0, 1.0, "right", 3),
+        createMockNote("n3", 67, 1.0, 2.0, "right", 5),
+      ];
+
+      const onChordHit = vi.fn();
+      const onWrongNote = vi.fn();
+      const onStepError = vi.fn();
+      const engine = new PlayAlongEngine({
+        notes,
+        strictMatching: true,
+        transitionDurationMs: 0,
+        onChordHit,
+        onWrongNote,
+        onStepError,
+      });
+
+      expect(engine.getStrictMatching()).toBe(true);
+      engine.start();
+
+      // Hold a wrong key 61 while pressing the target chord [60, 64]
+      engine.noteOn(61);
+      expect(onWrongNote).toHaveBeenCalledWith(61);
+      expect(onStepError).toHaveBeenCalledTimes(1);
+      expect(engine.getExtraHeldPitches()).toEqual(new Set([61]));
+
+      engine.noteOn(60);
+      engine.noteOn(64);
+      // Blocked from entering "held" while wrong key 61 is still down!
+      expect(engine.getState()).toBe("waiting");
+      expect(onChordHit).not.toHaveBeenCalled();
+      expect(engine.getExtraHeldPitches()).toEqual(new Set([61]));
+
+      // Release wrong key 61 while 60 & 64 remain held -> transitions cleanly to "held"!
+      engine.noteOff(61);
+      expect(engine.getExtraHeldPitches()).toEqual(new Set());
+      expect(engine.getState()).toBe("held");
+      expect(onChordHit).toHaveBeenCalledTimes(1);
+
+      // Releasing 60 & 64 advances to step 1
+      engine.noteOff(60);
+      engine.noteOff(64);
+      expect(engine.getCurrentStepIndex()).toBe(1);
+      expect(engine.getState()).toBe("waiting");
+      engine.dispose();
+    });
+
+    it("advances cleanly in strictMatching mode when extra wrong key is released after active keys were already released", () => {
+      const notes: Note[] = [
+        createMockNote("n1", 60, 0.0, 1.0, "right", 1),
+        createMockNote("n2", 64, 1.0, 2.0, "right", 3),
+      ];
+
+      const onChordHit = vi.fn();
+      const engine = new PlayAlongEngine({
+        notes,
+        strictMatching: true,
+        transitionDurationMs: 0,
+        onChordHit,
+      });
+
+      engine.start();
+      engine.noteOn(61); // extra wrong key held
+      engine.noteOn(60); // target pressed
+      engine.noteOff(60); // target released before wrong key released
+      expect(engine.getState()).toBe("waiting");
+      expect(onChordHit).not.toHaveBeenCalled();
+
+      // Release extra wrong key 61 -> fires onChordHit and advances straight to step 1
+      engine.noteOff(61);
+      expect(onChordHit).toHaveBeenCalledTimes(1);
+      expect(engine.getCurrentStepIndex()).toBe(1);
+      expect(engine.getState()).toBe("waiting");
+      engine.dispose();
+    });
+
+    it("blocks release and legato advancement after an extra key is pressed in the held step", () => {
+      const notes: Note[] = [
+        createMockNote("n1", 60, 0.0, 1.0, "right", 1),
+        createMockNote("n2", 64, 1.0, 2.0, "right", 3),
+      ];
+
+      const engine = new PlayAlongEngine({
+        notes,
+        strictMatching: true,
+        transitionDurationMs: 0,
+      });
+
+      engine.start();
+      engine.noteOn(60);
+      expect(engine.getState()).toBe("held");
+      engine.noteOn(61);
+      engine.noteOn(64);
+      expect(engine.getCurrentStepIndex()).toBe(0);
+      expect(engine.getExtraHeldPitches()).toEqual(new Set([61, 64]));
+
+      engine.noteOff(60);
+      engine.noteOff(64);
+      expect(engine.getCurrentStepIndex()).toBe(0);
+      expect(engine.getExtraHeldPitches()).toEqual(new Set([61]));
+
+      engine.noteOff(61);
+      expect(engine.getCurrentStepIndex()).toBe(1);
+      expect(engine.getState()).toBe("waiting");
+
+      engine.noteOn(64);
+      expect(engine.getState()).toBe("held");
+
+      engine.setStrictMatching(false);
+      expect(engine.getStrictMatching()).toBe(false);
+      engine.dispose();
+    });
+
+    it.each(["waiting", "held"] as const)("releases a strict %s step when strict matching is turned off", (state) => {
+      const engine = new PlayAlongEngine({
+        notes: [
+          createMockNote("n1", 60, 0, 1, "right", 1),
+          createMockNote("n2", 64, 1, 2, "right", 3),
+        ],
+        strictMatching: true,
+        transitionDurationMs: 0,
+      });
+
+      engine.start();
+      const pitches = state === "waiting" ? [61, 60] : [60, 61];
+      pitches.forEach((pitch) => engine.noteOn(pitch));
+      engine.noteOff(60);
+      expect(engine.getState()).toBe(state);
+      expect(engine.getCurrentStepIndex()).toBe(0);
+
+      engine.setStrictMatching(false);
+      expect(engine.getCurrentStepIndex()).toBe(1);
+      expect(engine.getState()).toBe("waiting");
+      engine.dispose();
+    });
+
+    it("does not treat sustained pitches as extra held pitches in strictMatching mode", () => {
+      const notes: Note[] = [
+        createMockNote("lh1", 48, 0.0, 0.5, "left", 5),
+        createMockNote("rh1", 60, 0.0, 2.0, "right", 1),
+        createMockNote("lh2", 52, 1.0, 2.0, "left", 3),
+      ];
+
+      const engine = new PlayAlongEngine({
+        notes,
+        strictMatching: true,
+        transitionDurationMs: 0,
+      });
+
+      engine.start();
+      engine.noteOn(48);
+      engine.noteOn(60);
+      expect(engine.getState()).toBe("held");
+
+      engine.noteOff(48); // keep sustained 60 held into step 1
+      expect(engine.getCurrentStepIndex()).toBe(1);
+      expect(engine.getExtraHeldPitches()).toEqual(new Set());
+
+      engine.noteOn(52);
+      // Sustained 60 is allowed, so step 1 completes cleanly in strict mode!
+      expect(engine.getState()).toBe("held");
+      engine.dispose();
+    });
   });
 });

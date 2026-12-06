@@ -20,6 +20,7 @@ export interface PlayAlongStep {
   targetPitches: Set<number>;
   activePitches: Set<number>;
   sustainedPitches: Set<number>;
+  tiedPitches: Set<number>;
   handAssignments: Map<number, { hand: "left" | "right"; finger: number | null }>;
 }
 
@@ -30,6 +31,7 @@ export interface PlayAlongEngineOptions {
   handMode?: PlayAlongHandMode;
   autoPlayOtherHand?: boolean;
   transitionDurationMs?: number;
+  strictMatching?: boolean;
   onStepChange?: (step: PlayAlongStep | null, state: PlayAlongState) => void;
   onStateChange?: (state: PlayAlongState) => void;
   onTimeChange?: (timeSeconds: number) => void;
@@ -38,6 +40,7 @@ export interface PlayAlongEngineOptions {
   /** Optional stable voice identity; legacy callbacks may ignore this argument. */
   onStopNote?: (pitch: number, voiceId?: string) => void;
   onWrongNote?: (pitch: number) => void;
+  onStepError?: (step: PlayAlongStep, pitch: number) => void;
   onChordHit?: (step: PlayAlongStep) => void;
 }
 
@@ -49,21 +52,16 @@ export interface PlayAlongLoopRange {
 export const CLUSTER_WINDOW_SECONDS = 0.045; // 45ms chord onset cluster window
 export const DEFAULT_TRANSITION_MS = 250;
 
-const safeRaf = typeof requestAnimationFrame !== "undefined"
-  ? requestAnimationFrame
-  : (cb: (time: number) => void) => setTimeout(() => cb(Date.now()), 16) as unknown as number;
-
-const safeCaf = typeof cancelAnimationFrame !== "undefined"
-  ? cancelAnimationFrame
-  : (id: number) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
-
-/** Clusters notes into sequential chord/note steps by onset time. */
-export function clusterNotesIntoSteps(
+/**
+ * Resolves playable notes with fingering and performance timings. MusicXML tie
+ * chains are merged by the canonical importer; this layer does not infer ties
+ * from pitch and abutting note times.
+ */
+export function resolvePlayableNotes(
   notes: Note[],
   fingeringPlan?: FingeringPlan | null,
-  handMode: PlayAlongHandMode = "both",
   performancePlan?: Pick<PerformancePlan, "events"> | null,
-): PlayAlongStep[] {
+): PlayAlongNote[] {
   if (!notes || notes.length === 0) return [];
 
   const assignmentByNoteId = new Map(
@@ -79,7 +77,6 @@ export function clusterNotesIntoSteps(
     }
   }
 
-  // All playable notes with resolved hands, fingers, and performed timings
   const allPlayableNotes: PlayAlongNote[] = [];
   for (const rawNote of notes) {
     const a = assignmentByNoteId.get(rawNote.noteId);
@@ -98,6 +95,32 @@ export function clusterNotesIntoSteps(
       endSeconds,
     });
   }
+
+  if (allPlayableNotes.length === 0) return [];
+
+  return allPlayableNotes;
+}
+
+const safeRaf = typeof requestAnimationFrame !== "undefined"
+  ? requestAnimationFrame
+  : (cb: (time: number) => void) => setTimeout(() => cb(Date.now()), 16) as unknown as number;
+
+const safeCaf = typeof cancelAnimationFrame !== "undefined"
+  ? cancelAnimationFrame
+  : (id: number) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
+
+/** Clusters notes into sequential chord/note steps by onset time. */
+export function clusterNotesIntoSteps(
+  notes: Note[],
+  fingeringPlan?: FingeringPlan | null,
+  handMode: PlayAlongHandMode = "both",
+  performancePlan?: Pick<PerformancePlan, "events"> | null,
+): PlayAlongStep[] {
+  const allPlayableNotes = resolvePlayableNotes(
+    notes,
+    fingeringPlan,
+    performancePlan,
+  );
 
   if (allPlayableNotes.length === 0) return [];
 
@@ -125,6 +148,8 @@ export function clusterNotesIntoSteps(
     const minTime = currentCluster.reduce((min, n) => Math.min(min, n.startSeconds), currentCluster[0]!.startSeconds);
     const maxEnd = currentCluster.reduce((max, n) => Math.max(max, n.endSeconds), currentCluster[0]!.endSeconds);
     const activePitches = new Set(currentCluster.map((n) => n.pitch));
+    const sustainedPitches = new Set<number>();
+    const tiedPitches = new Set<number>();
     const handAssignments = new Map<number, { hand: "left" | "right"; finger: number | null }>();
 
     for (const note of currentCluster) {
@@ -133,20 +158,20 @@ export function clusterNotesIntoSteps(
 
     // Identify notes that are actively sounding (sustained) during this step
     // but were struck in earlier steps
-    const sustainedPitches = new Set<number>();
     for (const n of allPlayableNotes) {
       if (handMode === "right" && n.hand !== "right") continue;
       if (handMode === "left" && n.hand !== "left") continue;
       // Started before this cluster and still sounding
       if (n.startSeconds < minTime - CLUSTER_WINDOW_SECONDS && n.endSeconds > minTime + 0.05) {
         sustainedPitches.add(n.pitch);
+        tiedPitches.add(n.pitch);
         if (!handAssignments.has(n.pitch)) {
           handAssignments.set(n.pitch, { hand: n.hand, finger: n.finger });
         }
       }
     }
 
-    const targetPitches = new Set([...activePitches, ...sustainedPitches]);
+    const targetPitches = new Set([...activePitches, ...sustainedPitches, ...tiedPitches]);
 
     steps.push({
       index: steps.length,
@@ -156,6 +181,7 @@ export function clusterNotesIntoSteps(
       targetPitches,
       activePitches,
       sustainedPitches,
+      tiedPitches,
       handAssignments,
     });
 
@@ -184,6 +210,7 @@ export class PlayAlongEngine {
   private handMode: PlayAlongHandMode = "both";
   private autoPlayOtherHand = true;
   private transitionDurationMs = DEFAULT_TRANSITION_MS;
+  private strictMatching = false;
 
   private readonly heldUserPitches = new Set<number>();
   private readonly completedPitchesInStep = new Set<number>();
@@ -209,39 +236,17 @@ export class PlayAlongEngine {
     this.handMode = options.handMode ?? "both";
     this.autoPlayOtherHand = options.autoPlayOtherHand ?? true;
     this.transitionDurationMs = options.transitionDurationMs ?? DEFAULT_TRANSITION_MS;
+    this.strictMatching = options.strictMatching ?? false;
     this.rebuildSteps();
   }
 
   public rebuildSteps(): void {
     this.cancelCompanionAudio();
-    const assignmentByNoteId = new Map(
-      (this.options.fingeringPlan?.assignments ?? []).map((a) => [a.noteId, a]),
+    this.allPlayableNotes = resolvePlayableNotes(
+      this.options.notes,
+      this.options.fingeringPlan,
+      this.options.performancePlan,
     );
-    const pressByNoteId = new Map<string, number>();
-    const releaseByNoteId = new Map<string, number>();
-    if (this.options.performancePlan?.events) {
-      for (const ev of this.options.performancePlan.events) {
-        if (ev.type === "press") pressByNoteId.set(ev.noteId, ev.timeSeconds);
-        else if (ev.type === "release") releaseByNoteId.set(ev.noteId, ev.timeSeconds);
-      }
-    }
-
-    this.allPlayableNotes = (this.options.notes ?? [])
-      .filter((n) => assignmentByNoteId.get(n.noteId)?.disposition !== "unplayable")
-      .map((n) => {
-        const a = assignmentByNoteId.get(n.noteId);
-        const startSeconds = pressByNoteId.get(n.noteId) ?? n.startSeconds;
-        const rawEnd = releaseByNoteId.get(n.noteId) ?? n.endSeconds;
-        const endSeconds = rawEnd > startSeconds ? rawEnd : Math.max(startSeconds + 0.05, n.endSeconds);
-        return {
-          noteId: n.noteId,
-          pitch: n.pitch,
-          hand: a?.hand ?? n.hand,
-          finger: a?.finger ?? n.finger ?? null,
-          startSeconds,
-          endSeconds,
-        };
-      });
 
     this.steps = clusterNotesIntoSteps(
       this.options.notes,
@@ -338,6 +343,46 @@ export class PlayAlongEngine {
 
   public getAutoPlayOtherHand(): boolean {
     return this.autoPlayOtherHand;
+  }
+
+  public setStrictMatching(enabled: boolean): void {
+    if (this.strictMatching === enabled) return;
+    this.strictMatching = enabled;
+    if (!enabled) {
+      const step = this.getCurrentStep();
+      if (step) this.settleReleasedStep(step);
+    }
+  }
+
+  public getStrictMatching(): boolean {
+    return this.strictMatching;
+  }
+
+  public getExtraHeldPitches(): ReadonlySet<number> {
+    const step = this.getCurrentStep();
+    if (!step || (this.state !== "waiting" && this.state !== "held")) {
+      return new Set<number>();
+    }
+    return this.computeExtraHeldPitches(step);
+  }
+
+  private hasStrictMatchingConflict(step: PlayAlongStep): boolean {
+    return this.strictMatching && this.computeExtraHeldPitches(step).size > 0;
+  }
+
+  private computeExtraHeldPitches(step: PlayAlongStep): Set<number> {
+    const extra = new Set<number>();
+    for (const p of this.heldUserPitches) {
+      if (
+        !step.activePitches.has(p) &&
+        !step.sustainedPitches.has(p) &&
+        !step.tiedPitches.has(p) &&
+        !this.isPitchSustainedInPiece(p, step.timeSeconds)
+      ) {
+        extra.add(p);
+      }
+    }
+    return extra;
   }
 
   /** Restricts practice navigation to steps whose onset is inside [A, B). */
@@ -441,8 +486,10 @@ export class PlayAlongEngine {
       const currentStep = this.getCurrentStep();
       if (
         currentStep &&
+        !this.hasStrictMatchingConflict(currentStep) &&
         !currentStep.activePitches.has(pitch) &&
         !currentStep.sustainedPitches.has(pitch) &&
+        !currentStep.tiedPitches.has(pitch) &&
         !this.isPitchSustainedInPiece(pitch, currentStep.timeSeconds) &&
         this.isPitchInNextStep(pitch)
       ) {
@@ -466,7 +513,7 @@ export class PlayAlongEngine {
       this.completedPitchesInStep.add(pitch);
 
       const allSatisfied = Array.from(step.activePitches).every((p) => this.completedPitchesInStep.has(p));
-      if (allSatisfied) {
+      if (allSatisfied && !this.hasStrictMatchingConflict(step)) {
         if (this.state === "waiting") {
           this.setState("held");
           if (this.autoPlayOtherHand && this.handMode !== "both") {
@@ -475,28 +522,17 @@ export class PlayAlongEngine {
           this.options.onChordHit?.(step);
         }
 
-        // Determine which currently-held target keys must be released to advance:
-        // Prefer pitches that end before/at the next step if any are currently held;
-        // otherwise require releasing whichever active pitches of this step are currently held.
-        const toRelease = this.getPitchesToReleaseForStep(step);
-        const heldEnding = toRelease.filter((p) => this.heldUserPitches.has(p));
-        this.waitReleasePitches.clear();
-        if (heldEnding.length > 0) {
-          for (const p of heldEnding) {
-            this.waitReleasePitches.add(p);
-          }
-        } else {
-          for (const p of step.activePitches) {
-            if (this.heldUserPitches.has(p)) {
-              this.waitReleasePitches.add(p);
-            }
-          }
-        }
+        this.populateWaitReleasePitches(step);
       }
-    } else if (step.sustainedPitches.has(pitch) || this.isPitchSustainedInPiece(pitch, step.timeSeconds)) {
-      // User is holding or re-striking an active sustained note from companion hand / score - valid
+    } else if (
+      step.tiedPitches.has(pitch) ||
+      step.sustainedPitches.has(pitch) ||
+      this.isPitchSustainedInPiece(pitch, step.timeSeconds)
+    ) {
+      // User is holding or re-striking an active sustained/tied note from companion hand / score - valid
     } else {
       this.options.onWrongNote?.(pitch);
+      this.options.onStepError?.(step, pitch);
     }
 
     this.options.onStepChange?.(step, this.state);
@@ -509,26 +545,68 @@ export class PlayAlongEngine {
     const step = this.getCurrentStep();
     if (!step) return;
 
-    // "Как только пользователь отпускает клавиши - руки и пальцы сдвигаются в новое положение и показывают новые клавиши"
     if (this.state === "held") {
       this.waitReleasePitches.delete(pitch);
-
-      const anyActiveStillHeld = Array.from(step.activePitches).some((p) => this.heldUserPitches.has(p));
-      if (this.waitReleasePitches.size === 0 || !anyActiveStillHeld) {
-        this.waitReleasePitches.clear();
-        this.advanceToNextStep();
-        return; // Advance handled step change notification with nextStep
-      }
     }
+    if ((this.state === "held" || this.strictMatching) && this.settleReleasedStep(step)) return;
 
     this.options.onStepChange?.(step, this.state);
+  }
+
+  private settleReleasedStep(step: PlayAlongStep): boolean {
+    if ((this.state !== "waiting" && this.state !== "held") || this.hasStrictMatchingConflict(step)) return false;
+    const activePitches = Array.from(step.activePitches);
+    const anyActiveStillHeld = activePitches.some((pitch) => this.heldUserPitches.has(pitch));
+    if (this.state === "waiting") {
+      if (!activePitches.length || !activePitches.every((pitch) => this.completedPitchesInStep.has(pitch))) {
+        return false;
+      }
+      if (anyActiveStillHeld) {
+        this.setState("held");
+        if (this.autoPlayOtherHand && this.handMode !== "both") this.triggerCompanionAudio(step);
+        this.options.onChordHit?.(step);
+        this.populateWaitReleasePitches(step);
+        this.options.onStepChange?.(step, this.state);
+        return true;
+      }
+      this.options.onChordHit?.(step);
+    } else if (this.waitReleasePitches.size > 0 && anyActiveStillHeld) {
+      return false;
+    }
+
+    this.waitReleasePitches.clear();
+    this.advanceToNextStep();
+    return true;
+  }
+
+  private populateWaitReleasePitches(step: PlayAlongStep): void {
+    // Determine which currently-held target keys must be released to advance:
+    // Prefer pitches that end before/at the next step if any are currently held;
+    // otherwise require releasing whichever active pitches of this step are currently held.
+    const toRelease = this.getPitchesToReleaseForStep(step);
+    const heldEnding = toRelease.filter((p) => this.heldUserPitches.has(p));
+    this.waitReleasePitches.clear();
+    if (heldEnding.length > 0) {
+      for (const p of heldEnding) {
+        this.waitReleasePitches.add(p);
+      }
+    } else {
+      for (const p of step.activePitches) {
+        if (this.heldUserPitches.has(p)) {
+          this.waitReleasePitches.add(p);
+        }
+      }
+    }
   }
 
   private getPitchesToReleaseForStep(step: PlayAlongStep): number[] {
     const nextIndex = this.getNextEligibleIndex(this.currentStepIndex);
     const nextStep = nextIndex === null ? undefined : this.steps[nextIndex];
     const endingPitches = step.notes
-      .filter((n) => step.activePitches.has(n.pitch) && (!nextStep || n.endSeconds <= nextStep.timeSeconds + 0.1))
+      .filter((n) =>
+        step.activePitches.has(n.pitch) &&
+        (!nextStep || (n.endSeconds <= nextStep.timeSeconds + 0.1 && !nextStep.tiedPitches.has(n.pitch)))
+      )
       .map((n) => n.pitch);
     return endingPitches.length > 0 ? endingPitches : Array.from(step.activePitches);
   }
@@ -669,7 +747,7 @@ export class PlayAlongEngine {
       }
     }
     const allSatisfied = Array.from(step.activePitches).every((p) => this.completedPitchesInStep.has(p));
-    if (allSatisfied && step.activePitches.size > 0 && this.completedPitchesInStep.size > 0) {
+    if (allSatisfied && !this.hasStrictMatchingConflict(step) && step.activePitches.size > 0 && this.completedPitchesInStep.size > 0) {
       this.setState("held");
       if (this.autoPlayOtherHand && this.handMode !== "both") {
         this.triggerCompanionAudio(step);

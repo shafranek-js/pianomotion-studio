@@ -21,6 +21,7 @@ import {
   Transport,
   decodeAudioRecording,
   getAudioContext,
+  resumeAudioContext,
   getMasterGain,
   SyncedAudioSource,
   parseSf2Async,
@@ -122,6 +123,12 @@ import { VideoExportModal, type ExportSceneDataSource } from "../export";
 import { getSharedWebMidiInputManager, type WebMidiInputStatus } from "../midi";
 import { PlayAlongEngine, type PlayAlongHandMode, type PlayAlongState, type PlayAlongStep } from "./playAlongEngine";
 import { PlayAlongTransport } from "../studio/PlayAlongTransport";
+import { PracticeSummaryCard } from "../studio/PracticeSummaryCard";
+import type { RealtimePracticeEngine } from "./realtimePracticeEngine";
+import type { PlayAlongPracticeMode, WeakMeasureRange } from "./practiceScoring";
+import { useRealtimePractice } from "./useRealtimePractice";
+import { TempoTimeline } from "../notation/tempoTimeline";
+import { applyFingeringOverlayToMusicXml } from "../notation/musicXmlFingeringOverlay";
 import { PracticePanel } from "../studio/PracticePanel";
 import type { KeyPressInfo } from "../render/keyboardView";
 import { buildRecoverySnapshot } from "./recoverySnapshot";
@@ -469,7 +476,7 @@ export function PianoPlayer({
   const [poseEditFingerFilter, setPoseEditFingerFilter] = useState<RiggedPoseEditFingerFilter>("all");
   const [poseEditTransformMode, setPoseEditTransformMode] = useState<RiggedPoseEditTransformMode>("rotate");
   const [poseEditUndoAvailable, setPoseEditUndoAvailable] = useState(false);
-  const [poseEditDraftRevision, setPoseEditDraftRevision] = useState(0);
+  const [poseEditDraftCount, setPoseEditDraftCount] = useState(0);
   const [poseEditStatus, setPoseEditStatus] = useState<string | null>(null);
   const [poseEditError, setPoseEditError] = useState<string | null>(null);
   const [poseEditPresetName, setPoseEditPresetName] = useState("");
@@ -494,6 +501,7 @@ export function PianoPlayer({
   const [editorViewTime, setEditorViewTime] = useState<number | null>(null);
   const [assignmentControlsHost, setAssignmentControlsHost] = useState<HTMLDivElement | null>(null);
   const [sceneRevision, setSceneRevision] = useState(0);
+  const [poseEditScene, setPoseEditScene] = useState<PianoScene | null>(null);
   const [forceReplan, setForceReplan] = useState(() => analysisWorker ? 0 : 1);
 
   const refreshPoseEditTimepoints = useCallback(() => {
@@ -509,7 +517,7 @@ export function PianoPlayer({
     try {
       const draft = createPoseEditDraft(scene, session.timepoint, session.positionIndex, session.totalPositions);
       poseEditDraftsRef.current.set(session.timepointId, draft);
-      setPoseEditDraftRevision(value => value + 1);
+      setPoseEditDraftCount(poseEditDraftsRef.current.size);
       return draft;
     } catch (error) {
       setPoseEditError(`Could not keep the current pose draft: ${errorMessage(error)}`);
@@ -522,6 +530,21 @@ export function PianoPlayer({
   }, [refreshPoseEditTimepoints, sceneRevision, analysis.motionPlan]);
 
   const playAlongEngineRef = useRef<PlayAlongEngine | null>(null);
+  const realtimeEngineRef = useRef<RealtimePracticeEngine | null>(null);
+  const realtimeSeekRef = useRef<(time: number) => void>(() => {});
+  const realtimeToggleRef = useRef<() => void>(() => {});
+  const realtimePrefetchTimeRef = useRef(-Infinity);
+  const [practiceMode, setPracticeMode] = useState<PlayAlongPracticeMode>("wait");
+  const practiceModeRef = useRef<PlayAlongPracticeMode>("wait");
+  const [strictMatching, setStrictMatching] = useState(false);
+  const strictMatchingRef = useRef(false);
+  const [extraHeldPitches, setExtraHeldPitches] = useState<ReadonlySet<number>>(() => new Set());
+  const realtimeTargetsRef = useRef(new Map<number, KeyPressInfo>());
+  const playPracticeInput = useCallback((pitch: number, down: boolean, velocity = 90) => {
+    const engine = practiceModeRef.current === "wait" ? playAlongEngineRef.current : realtimeEngineRef.current;
+    if (down) engine?.noteOn(pitch, velocity);
+    else engine?.noteOff(pitch);
+  }, []);
   const [playAlongStep, setPlayAlongStep] = useState<PlayAlongStep | null>(null);
   const [playAlongTotalSteps, setPlayAlongTotalSteps] = useState(0);
   const [playAlongStepTimes, setPlayAlongStepTimes] = useState<number[]>([]);
@@ -693,20 +716,20 @@ export function PianoPlayer({
     keyStyle !== appliedKeyStyle || analysis.engineVersion !== engineVersion,
   );
   const transportBlocker = playbackBlocker({ busy, needsReplan, preparingOutput, isPlaying, isBuffering });
+  const poseEdit3DActive = is3DView && viewMode !== "editor" && (poseEditScene?.is3DMode() ?? false);
   const poseEditAvailabilityById = useMemo(() => {
-    const scene = sceneRef.current;
-    if (scene) return scene.getPoseEditAvailabilityForTimepoints(poseEditTimepoints);
+    const scene = poseEditScene;
+    if (scene && poseEdit3DActive) return scene.getPoseEditAvailabilityForTimepoints(poseEditTimepoints);
     return Object.fromEntries(poseEditTimepoints.map(timepoint => [timepoint.id, {
       available: false,
       leftAvailable: false,
       rightAvailable: false,
       reason: "no-3d-scene" as const,
     }]));
-  }, [poseEditTimepoints, sceneRevision, is3DView, viewMode, settings.handModel]);
+  }, [poseEditScene, poseEditTimepoints, poseEdit3DActive]);
   const poseEditSelectedIndex = poseEditTimepoints.findIndex(point => point.id === poseEditTimepointId);
   const poseEditSelectedTimepoint = poseEditSelectedIndex >= 0 ? poseEditTimepoints[poseEditSelectedIndex]! : null;
   const poseEditModelMatches = settings.handModel === RIGGED_EXPERIMENTAL_HAND_MODEL_ID;
-  const poseEdit3DActive = is3DView && viewMode !== "editor" && (sceneRef.current?.is3DMode() ?? false);
   const poseEditCanEnter = poseEditModelMatches && poseEdit3DActive && viewMode === "performance" && !needsReplan &&
     poseEditTimepoints.some(timepoint => {
       const availability = poseEditAvailabilityById[timepoint.id];
@@ -721,14 +744,14 @@ export function PianoPlayer({
           ? "No sampled time is available for both loaded hands yet. Confirm both hands are loaded and wait for motion coverage."
           : null
     : null;
-  const poseEditSourceHashes = sceneRef.current?.getPoseEditSourceHashes() ?? { left: null, right: null };
+  const poseEditSourceHashes = poseEditScene?.getPoseEditSourceHashes() ?? { left: null, right: null };
   const poseEditSourceHashesVerified = [poseEditSourceHashes.left, poseEditSourceHashes.right].every(value => typeof value === "string" && /^[a-f0-9]{64}$/i.test(value));
-  const poseEditSampleSources: Record<RiggedPoseEditSide, RiggedPoseEditSampleSource | null> = useMemo(() => poseEditSelectedTimepoint
+  const poseEditSampleSources: Record<RiggedPoseEditSide, RiggedPoseEditSampleSource | null> = useMemo(() => poseEditSelectedTimepoint && poseEdit3DActive
     ? {
-        left: sceneRef.current?.getPoseEditSampleSource(poseEditSelectedTimepoint, "left") ?? null,
-        right: sceneRef.current?.getPoseEditSampleSource(poseEditSelectedTimepoint, "right") ?? null,
+        left: poseEditScene?.getPoseEditSampleSource(poseEditSelectedTimepoint, "left") ?? null,
+        right: poseEditScene?.getPoseEditSampleSource(poseEditSelectedTimepoint, "right") ?? null,
       }
-    : { left: null, right: null }, [poseEditSelectedTimepoint, poseEditTimepoints, sceneRevision]);
+    : { left: null, right: null }, [poseEditScene, poseEditSelectedTimepoint, poseEdit3DActive]);
   useEffect(() => {
     onPlaybackReadinessChange?.(result.requestId, transportBlocker);
   }, [onPlaybackReadinessChange, result.requestId, transportBlocker]);
@@ -1185,6 +1208,7 @@ export function PianoPlayer({
       }).then(scene => {
         if (!live) { scene.destroy(); return; }
         sceneRef.current = scene;
+        setPoseEditScene(scene);
         const motionBuffer = createPlaybackMotionBuffer(result);
         motionBufferRef.current = motionBuffer;
         scene.setMotionBuffer(motionBuffer);
@@ -1208,7 +1232,7 @@ export function PianoPlayer({
             if (libraryOpenRef.current) return;
             sceneRef.current?.setLivePhysicalPitch(pitch, true);
             if (viewModeRef.current === "play_along") {
-              playAlongEngineRef.current?.noteOn(pitch, 90);
+              playPracticeInput(pitch, true);
             } else {
               try {
                 transportRef.current?.getOutput()?.noteOn(`mouse-${pitch}`, pitch, 90, 0);
@@ -1221,7 +1245,7 @@ export function PianoPlayer({
             if (libraryOpenRef.current) return;
             sceneRef.current?.setLivePhysicalPitch(pitch, false);
             if (viewModeRef.current === "play_along") {
-              playAlongEngineRef.current?.noteOff(pitch);
+              playPracticeInput(pitch, false);
             } else {
               try {
                 transportRef.current?.getOutput()?.noteOff(`mouse-${pitch}`, pitch, 0);
@@ -1231,7 +1255,7 @@ export function PianoPlayer({
             }
           }
         );
-        if (viewModeRef.current === "play_along" && playAlongEngineRef.current) {
+        if (viewModeRef.current === "play_along" && practiceModeRef.current === "wait" && playAlongEngineRef.current) {
           const step = playAlongEngineRef.current.getCurrentStep();
           const completed = playAlongEngineRef.current.getCompletedPitchesInStep();
           const held = playAlongEngineRef.current.getHeldUserPitches();
@@ -1355,16 +1379,6 @@ export function PianoPlayer({
   }, []);
 
   useEffect(() => {
-    if (poseEditActive && settings.handModel !== RIGGED_EXPERIMENTAL_HAND_MODEL_ID) {
-      saveCurrentPoseEditDraft();
-      void sceneRef.current?.setPoseEditMode(false);
-      sceneRef.current?.setPoseEditSelectionListener(undefined);
-      sceneRef.current?.setPoseEditChangeListener(undefined);
-      poseEditSessionRef.current = null;
-      setPoseEditActive(false);
-      setPoseEditUndoAvailable(false);
-      setPoseEditStatus("The hand model changed. The unsaved pose was kept as an in-memory draft.");
-    }
     sceneRef.current?.setDisplaySettings({
       showFingerLabels: settings.showFingerLabels,
       showNoteNames: settings.showNoteNames,
@@ -1382,7 +1396,7 @@ export function PianoPlayer({
     transportRef.current?.setLeadInSeconds(Math.abs(settings.leadInSeconds));
     sceneRef.current?.setLeadInDurationSeconds(Math.abs(settings.leadInSeconds));
     refreshPoseEditTimepoints();
-  }, [settings, poseEditActive, saveCurrentPoseEditDraft, refreshPoseEditTimepoints]);
+  }, [settings, refreshPoseEditTimepoints]);
 
   useEffect(() => {
     sceneRef.current?.setDisplaySettings({ showFallingNotes: effectiveShowFallingNotes });
@@ -1770,6 +1784,7 @@ export function PianoPlayer({
       performancePlan: analysis.performancePlan,
       handMode: playAlongHandMode,
       autoPlayOtherHand,
+      strictMatching: strictMatchingRef.current,
       onStepChange: (step, state) => {
         const nextStepIndex = step?.index ?? null;
         if (nextStepIndex !== lastNotifiedStepIndex || state === "completed" || state === "idle") {
@@ -1780,6 +1795,7 @@ export function PianoPlayer({
         setPlayAlongState(state);
         setPlayAlongHeldPitches(new Set(engine.getHeldUserPitches()));
         setPlayAlongCompletedPitches(new Set(engine.getCompletedPitchesInStep()));
+        setExtraHeldPitches(new Set(engine.getExtraHeldPitches()));
 
         if (step) {
           transportRef.current?.prefetchWindowAt(step.timeSeconds, 8);
@@ -1848,7 +1864,8 @@ export function PianoPlayer({
         sceneRef.current?.setPlayAlongState(targetMap, new Set(wrongPitchesRef.current));
         setTimeout(() => {
           wrongPitchesRef.current.delete(pitch);
-          if (libraryOpenRef.current) return;
+          if (libraryOpenRef.current || practiceModeRef.current !== "wait" ||
+              playAlongEngineRef.current !== engine) return;
           const currentEngine = playAlongEngineRef.current;
           const currentStep = currentEngine?.getCurrentStep() ?? null;
           const currentTargetMap = currentEngine ? buildStepTargetMap(currentStep, currentEngine) : new Map<number, KeyPressInfo>();
@@ -1871,7 +1888,7 @@ export function PianoPlayer({
     setPlayAlongTotalSteps(engine.getSteps().length);
     setPlayAlongStepTimes(engine.getSteps().map((step) => step.timeSeconds));
     setPlayAlongLoopAvailable(engine.hasEligibleLoopSteps());
-    if (viewModeRef.current === "play_along") {
+    if (viewModeRef.current === "play_along" && practiceModeRef.current === "wait") {
       const suspended = playAlongLibrarySuspensionRef.current;
       if (suspended) {
         engine.seekToStep(suspended.stepIndex);
@@ -1921,14 +1938,15 @@ export function PianoPlayer({
         skipNextPlayAlongViewStartRef.current = false;
         return;
       }
-      playAlongEngineRef.current?.start();
+      if (practiceMode === "wait") playAlongEngineRef.current?.start();
+      else playAlongEngineRef.current?.stop();
     } else {
       playAlongEngineRef.current?.stop();
       wrongPitchesRef.current.clear();
       sceneRef.current?.clearLivePhysicalPitches();
       sceneRef.current?.setPlayAlongState(null);
     }
-  }, [viewMode, libraryOpen]);
+  }, [viewMode, libraryOpen, practiceMode]);
 
   useEffect(() => {
     const inputManager = getSharedWebMidiInputManager();
@@ -1941,17 +1959,13 @@ export function PianoPlayer({
     const unsubInput = inputManager.subscribeInput((event) => {
       if (libraryOpenRef.current) return;
       const isDown = event.type === "noteOn" && event.velocity > 0;
-      if (shouldStartFromMidi(event, playIntentRef.current || bufferingPausedRef.current || transportRef.current?.getState() === "playing")) {
+      if (viewModeRef.current !== "play_along" && shouldStartFromMidi(event, playIntentRef.current || bufferingPausedRef.current || transportRef.current?.getState() === "playing")) {
         requestMidiPlaybackRef.current();
       }
       sceneRef.current?.setLivePhysicalPitch(event.pitch, isDown);
 
       if (viewModeRef.current === "play_along") {
-        if (isDown) {
-          playAlongEngineRef.current?.noteOn(event.pitch, event.velocity);
-        } else {
-          playAlongEngineRef.current?.noteOff(event.pitch);
-        }
+        playPracticeInput(event.pitch, isDown, event.velocity);
       } else {
         const output = transportRef.current?.getOutput();
         try {
@@ -1971,7 +1985,7 @@ export function PianoPlayer({
       unsubOutput();
       unsubInput();
     };
-  }, []);
+  }, [playPracticeInput]);
 
   useEffect(() => {
     if (viewMode !== "play_along") return;
@@ -1992,11 +2006,19 @@ export function PianoPlayer({
       if (e.repeat) return;
 
       if (e.key === " " || e.key === "ArrowRight") {
+        if (practiceModeRef.current !== "wait") {
+          if (e.key === " ") {
+            e.preventDefault();
+            realtimeToggleRef.current();
+          }
+          return;
+        }
         e.preventDefault();
         playAlongEngineRef.current?.nextStep();
         return;
       }
       if (e.key === "ArrowLeft") {
+        if (practiceModeRef.current !== "wait") return;
         e.preventDefault();
         playAlongEngineRef.current?.previousStep();
         return;
@@ -2006,7 +2028,7 @@ export function PianoPlayer({
       if (pitch !== undefined) {
         heldKeys.add(e.key);
         sceneRef.current?.setLivePhysicalPitch(pitch, true);
-        playAlongEngineRef.current?.noteOn(pitch, 90);
+        playPracticeInput(pitch, true);
         e.preventDefault();
       }
     };
@@ -2022,7 +2044,7 @@ export function PianoPlayer({
       if (pitch !== undefined && heldKeys.has(e.key)) {
         heldKeys.delete(e.key);
         sceneRef.current?.setLivePhysicalPitch(pitch, false);
-        playAlongEngineRef.current?.noteOff(pitch);
+        playPracticeInput(pitch, false);
         e.preventDefault();
         return;
       }
@@ -2035,7 +2057,7 @@ export function PianoPlayer({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [viewMode]);
+  }, [viewMode, playPracticeInput]);
 
   useEffect(() => {
     let raf = 0;
@@ -2064,7 +2086,7 @@ export function PianoPlayer({
       }
       if (now - lastUiUpdate >= 70) {
         lastUiUpdate = now;
-        if (!isPlayAlong) {
+        if (!isPlayAlong || practiceModeRef.current !== "wait") {
           setCurrentTime(time);
         }
       }
@@ -2283,6 +2305,12 @@ export function PianoPlayer({
       setPoseEditError("Use the sampled pose controls to change time while hand editing.");
       return;
     }
+    if (viewModeRef.current === "play_along") {
+      if (libraryOpenRef.current) return;
+      if (practiceModeRef.current === "wait") playAlongEngineRef.current?.seekToTime(time);
+      else realtimeSeekRef.current(time);
+      return;
+    }
     const resumeWhenReady = bufferingPausedRef.current && playIntentRef.current;
     seekEpochRef.current += 1;
     bufferingPausedRef.current = resumeWhenReady;
@@ -2409,7 +2437,7 @@ export function PianoPlayer({
         setPoseEditStatus("Restored the in-memory draft for this sampled time.");
       } else if (draft) {
         poseEditDraftsRef.current.delete(timepoint.id);
-        setPoseEditDraftRevision(value => value + 1);
+        setPoseEditDraftCount(poseEditDraftsRef.current.size);
         setPoseEditStatus("A draft from a different GLB source was discarded and the animated sample was loaded.");
       }
       setPoseEditTimepointId(timepoint.id);
@@ -2456,7 +2484,7 @@ export function PianoPlayer({
         setPoseEditStatus("Restored the in-memory draft for this sampled time.");
       } else if (draft) {
         poseEditDraftsRef.current.delete(timepoint.id);
-        setPoseEditDraftRevision(value => value + 1);
+        setPoseEditDraftCount(poseEditDraftsRef.current.size);
         setPoseEditStatus("A draft from a different GLB source was discarded and the animated sample was loaded.");
       } else {
         setPoseEditStatus(null);
@@ -2568,7 +2596,7 @@ export function PianoPlayer({
       }
       poseEditDraftsRef.current.clear();
       poseEditSessionRef.current = null;
-      setPoseEditDraftRevision(value => value + 1);
+      setPoseEditDraftCount(0);
       setPoseEditActive(false);
       setPoseEditUndoAvailable(false);
       setPoseEditStatus("Canceled. Unsaved hand pose drafts were discarded; the animated sample is restored.");
@@ -2896,6 +2924,10 @@ export function PianoPlayer({
       (bookmark.timeSeconds < currentLoop.startSeconds || bookmark.timeSeconds >= currentLoop.endSeconds);
     const jump = () => {
       if (viewModeRef.current === "play_along") {
+        if (practiceModeRef.current !== "wait") {
+          realtimeSeekRef.current(bookmark.timeSeconds);
+          return;
+        }
         const engine = playAlongEngineRef.current;
         const eligible = engine?.getSteps()
           .map((step, index) => ({ step, index }))
@@ -2926,6 +2958,7 @@ export function PianoPlayer({
     updatePracticeState(next);
     transportRef.current?.setLoop(null);
     playAlongEngineRef.current?.setLoopRange(null);
+    realtimeEngineRef.current?.setLoopRange(null);
     setPlayAlongLoopAvailable(true);
     void persistPracticeRecovery(next).catch((error) => {
       onStatusChange({ kind: "error", message: `${dict.practice.title}: ${errorMessage(error)}` });
@@ -3197,7 +3230,7 @@ export function PianoPlayer({
     fingerFilter: poseEditFingerFilter,
     transformMode: poseEditTransformMode,
     undoAvailable: poseEditUndoAvailable,
-    draftCount: poseEditDraftsRef.current.size,
+    draftCount: poseEditDraftCount,
     sampleSources: poseEditSampleSources,
     sourceHashesVerified: poseEditSourceHashesVerified,
     presets: poseEditPresets,
@@ -3227,7 +3260,7 @@ export function PianoPlayer({
     onDeletePreset: () => { void handlePoseEditPresetDelete(); },
   }), [poseEditActive, poseEditCanEnter, poseEdit3DActive, poseEditModelMatches, poseEditEntryMessage, poseEditBusy, poseEditPresetBusy, needsReplan,
     poseEditTimepoints, poseEditAvailabilityById, poseEditTimepointId, poseEditSide, poseEditBoneName, poseEditFingerFilter,
-    poseEditTransformMode, poseEditUndoAvailable, poseEditDraftRevision, poseEditSampleSources, poseEditSourceHashesVerified,
+    poseEditTransformMode, poseEditUndoAvailable, poseEditDraftCount, poseEditSampleSources, poseEditSourceHashesVerified,
     poseEditPresets, poseEditPresetId, poseEditPresetName, poseEditRenamePresetName, poseEditStatus, poseEditError, handlePoseEditEnter, handlePoseEditCancel,
     handlePoseEditSeek, handlePoseEditSideChange, handlePoseEditFilterChange, handlePoseEditTransformModeChange, handlePoseEditUndo,
     handlePoseEditSelectWholeHand, handlePoseEditPresetChange,
@@ -3395,8 +3428,133 @@ export function PianoPlayer({
       }),
     [document?.notes, document?.tempoMap, pieceBpm, pieceBeatsPerBar, pieceHarmony.key, staffQuantization, staffFingeringMode, draftPlan.assignments],
   );
+  const practiceTempoTimeline = useMemo(() => TempoTimeline.fromTempoMap(document?.tempoMap, pieceBpm),
+    [document?.tempoMap, pieceBpm]);
+  const practiceMeasures = useMemo(() => {
+    const original = normalizedSourceMusicXml
+      ? applyFingeringOverlayToMusicXml(normalizedSourceMusicXml, [], practiceTempoTimeline, "off")
+      : null;
+    const spans = original?.ok ? original.measureSpans : staffNotationModel.measureSpans;
+    return spans.map(({ number, startSeconds, endSeconds }) => ({
+      measureNumber: number, startSeconds, endSeconds,
+    }));
+  }, [practiceTempoTimeline, normalizedSourceMusicXml, staffNotationModel.measureSpans]);
+  const [weakPractice, setWeakPractice] = useState<{ ranges: readonly WeakMeasureRange[]; index: number } | null>(null);
+  const weakRange = weakPractice?.ranges[weakPractice.index] ?? null;
+  const isRealtimePractice = viewMode === "play_along" && practiceMode !== "wait";
+  const realtimeLoop = weakRange ?? activePlayAlongLoop;
+  const realtime = useRealtimePractice(realtimeEngineRef, {
+    enabled: isRealtimePractice && !libraryOpen && !needsReplan,
+    mode: practiceMode,
+    notes: document?.notes,
+    fingeringPlan: draftPlan,
+    performancePlan: analysis.performancePlan,
+    measures: practiceMeasures,
+    handMode: playAlongHandMode,
+    autoPlayOtherHand,
+    bpm: pieceBpm,
+    tempoTimeline: practiceTempoTimeline,
+    loopRange: realtimeLoop,
+    callbacks: {
+      onTimeChange: (time) => {
+        playAlongTimeRef.current = time;
+        const last = realtimePrefetchTimeRef.current;
+        if (time < last || time - last >= 2) {
+          realtimePrefetchTimeRef.current = time;
+          transportRef.current?.prefetchWindowAt(time, 8);
+        }
+      },
+      onActiveTargetsChange: (targets) => {
+        realtimeTargetsRef.current = targets;
+        sceneRef.current?.setPlayAlongState(targets);
+      },
+      onMetronomeBeat: (accent) => { playMetronomeClick({ accent, volume: volume * 0.35 }); },
+      onPlayNote: (pitch, velocity, id) => {
+        try { transportRef.current?.getOutput()?.noteOn(id ?? `practice-${pitch}`, pitch, velocity, 0); }
+        catch { /* The output can disconnect during practice. */ }
+      },
+      onStopNote: (pitch, id) => {
+        try { transportRef.current?.getOutput()?.noteOff(id ?? `practice-${pitch}`, pitch, 0); }
+        catch { /* The output can disconnect during practice. */ }
+      },
+      onWrongNote: (pitch) => {
+        clearStaffWrongNote();
+        setStaffWrongNote({ pitch, id: ++wrongNoteSeqRef.current });
+        sceneRef.current?.setPlayAlongState(realtimeTargetsRef.current, new Set([pitch]));
+        wrongNoteTimerRef.current = setTimeout(() => {
+          wrongNoteTimerRef.current = null;
+          setStaffWrongNote(null);
+          if (realtimeEngineRef.current) sceneRef.current?.setPlayAlongState(realtimeTargetsRef.current);
+        }, 650);
+      },
+    },
+  });
+  const clearWeakPractice = () => {
+    if (!weakPractice) return;
+    realtimeEngineRef.current?.stop();
+    realtimeEngineRef.current?.setLoopRange(activePlayAlongLoop);
+    setWeakPractice(null);
+  };
+  const selectPracticeMode = (mode: PlayAlongPracticeMode) => {
+    if (mode === practiceMode) return;
+    realtimeEngineRef.current?.stop();
+    playAlongEngineRef.current?.stop();
+    clearStaffWrongNote();
+    clearWeakPractice();
+    realtime.clearResults();
+    realtime.changeSpeed(mode === "flow" ? 0.6 : 1);
+    if (mode !== "wait") realtime.setMetronome(mode === "flow");
+    practiceModeRef.current = mode;
+    setPracticeMode(mode);
+  };
+  const startRealtimePractice = (time?: number) => {
+    realtimePrefetchTimeRef.current = -Infinity;
+    void resumeAudioContext().catch(() => undefined);
+    realtime.start(time);
+  };
+  const toggleRealtimePractice = () => {
+    const engine = realtimeEngineRef.current;
+    if (!engine || libraryOpenRef.current) return;
+    const state = engine.getState();
+    if (state === "playing") engine.pause();
+    else if (state === "count_in") engine.stop();
+    else if (state === "paused") engine.resume();
+    else {
+      const time = engine.getCurrentTime();
+      const loop = engine.getLoopRange();
+      const withinLoop = !loop || (time >= loop.startSeconds && time < loop.endSeconds);
+      startRealtimePractice(state === "idle" && withinLoop ? time : undefined);
+    }
+  };
+  useLayoutEffect(() => {
+    realtimeSeekRef.current = realtime.seek;
+    realtimeToggleRef.current = toggleRealtimePractice;
+  });
+
+  const practiceWeakRange = (ranges: readonly WeakMeasureRange[], index: number) => {
+    const range = ranges[index];
+    const engine = realtimeEngineRef.current;
+    if (!range || !engine) return;
+    const loop = PracticeLoopSchema.safeParse({
+      startSeconds: range.startSeconds,
+      endSeconds: Math.min(range.endSeconds, practiceDuration),
+      enabled: true,
+    });
+    if (!loop.success) return;
+    setWeakPractice({ ranges: ranges.map((item, i) => i === index ? { ...item, endSeconds: loop.data.endSeconds } : item), index });
+    engine.setLoopRange(loop.data);
+    startRealtimePractice(loop.data.startSeconds);
+  };
+  const jumpToPracticeMeasure = (measureNumber: number) => {
+    const measure = practiceMeasures.find((value) => value.measureNumber === measureNumber);
+    if (measure) handleSeek(measure.startSeconds);
+  };
+  const visiblePracticeLoop = isRealtimePractice && weakRange
+    ? { startSeconds: weakRange.startSeconds, endSeconds: weakRange.endSeconds, enabled: true }
+    : practiceState.loop;
+  const documentNotes = document?.notes;
   const sparseStaffNotes = useMemo<SparseFingeringNote[]>(() => {
-    const notes = document?.notes ?? [];
+    const notes = documentNotes ?? [];
     if (notes.length === 0) return [];
     const assignmentById = new Map(
       draftPlan.assignments.map((assignment) => [assignment.noteId, assignment]),
@@ -3413,11 +3571,11 @@ export function PianoPlayer({
         isManual: assignment?.fingerMode === "manual",
       };
     });
-  }, [document?.notes, draftPlan.assignments]);
+  }, [documentNotes, draftPlan.assignments]);
   const firstNoteSeconds = useMemo(() => {
-    if (!document?.notes.length) return 0;
-    return Math.min(...document.notes.map((n) => n.startSeconds));
-  }, [document?.notes]);
+    if (!documentNotes?.length) return 0;
+    return Math.min(...documentNotes.map((n) => n.startSeconds));
+  }, [documentNotes]);
   const barDurationSeconds = (60 / pieceBpm) * pieceBeatsPerBar;
   const currentBarNumber = Math.max(
     1,
@@ -3600,13 +3758,16 @@ export function PianoPlayer({
           onQuantizationModeChange={setStaffQuantization}
           sourceMusicXml={normalizedSourceMusicXml ?? null}
           sparseNotes={sparseStaffNotes}
-          playAlongActive={viewMode === "play_along"}
-          playAlongStep={playAlongStep}
-          completedPitches={playAlongCompletedPitches}
+          playAlongActive={viewMode === "play_along" && !isRealtimePractice}
+          playAlongStep={isRealtimePractice ? null : playAlongStep}
+          completedPitches={isRealtimePractice ? undefined : playAlongCompletedPitches}
           wrongNoteEvent={staffWrongNote}
-          practiceLoop={practiceState.loop}
-          onLoopChange={handleTransportLoopChange}
-          onClearLoop={() => commitPracticeLoop(null)}
+          gradedNotes={isRealtimePractice ? realtime.grades : null}
+          measureHeatmap={isRealtimePractice ? realtime.heatmap : null}
+          countInBeat={isRealtimePractice ? realtime.beat : null}
+          practiceLoop={visiblePracticeLoop}
+          onLoopChange={(...args) => { clearWeakPractice(); handleTransportLoopChange(...args); }}
+          onClearLoop={() => { clearWeakPractice(); commitPracticeLoop(null); }}
           currentTime={currentTime}
           getLiveTime={getLiveStaffTime}
           onSeek={handleSeek}
@@ -3663,7 +3824,7 @@ export function PianoPlayer({
     />
   );
 
-  const transport = viewMode === "play_along" ? (
+  const transport = viewMode === "play_along" ? (<>
     <PlayAlongTransport
       currentStepIndex={playAlongStep?.index ?? 0}
       totalSteps={playAlongTotalSteps}
@@ -3682,24 +3843,73 @@ export function PianoPlayer({
       onConnectMidi={() => { void getSharedWebMidiInputManager().requestPermissionFromUserGesture(); }}
       autoPlayOtherHand={autoPlayOtherHand}
       onAutoPlayOtherHandChange={setAutoPlayOtherHand}
+      practiceMode={practiceMode}
+      onPracticeModeChange={selectPracticeMode}
+      strictMatching={strictMatching}
+      onStrictMatchingChange={(enabled) => {
+        strictMatchingRef.current = enabled;
+        setStrictMatching(enabled);
+        const engine = playAlongEngineRef.current;
+        engine?.setStrictMatching(enabled);
+        setExtraHeldPitches(new Set(engine?.getExtraHeldPitches()));
+      }}
+      extraHeldPitches={extraHeldPitches}
+      realtimeState={realtime.state}
+      realtimeSpeed={realtime.speed}
+      onRealtimeSpeedChange={realtime.changeSpeed}
+      onToggleRealtimePlay={toggleRealtimePractice}
+      onStopRealtime={() => {
+        realtimeEngineRef.current?.stop();
+        realtime.seek(realtimeLoop?.startSeconds ?? 0);
+        realtime.clearResults();
+      }}
+      countInEnabled={realtime.countIn}
+      onToggleCountIn={() => realtime.setCountIn((enabled) => !enabled)}
+      countInBeat={realtime.beat}
+      metronomeEnabled={realtime.metronome}
+      onToggleMetronome={() => realtime.setMetronome((enabled) => !enabled)}
+      autoRampEnabled={realtime.rampEnabled}
+      onToggleAutoRamp={realtime.toggleRamp}
+      tempoRampState={realtimeLoop ? realtime.rampState : null}
+      measureHeatmap={isRealtimePractice ? realtime.heatmap : undefined}
+      onJumpToMeasure={jumpToPracticeMeasure}
+      weakMeasureCount={realtime.weakQueue.length}
+      weakQueueIndex={weakPractice?.index ?? null}
+      weakQueueTotal={weakPractice?.ranges.length}
+      activeWeakRange={weakRange}
+      onStartWeakQueue={() => practiceWeakRange(realtime.weakQueue, 0)}
+      onNextWeakRange={() => {
+        if (weakPractice && weakPractice.index + 1 < weakPractice.ranges.length) {
+          practiceWeakRange(weakPractice.ranges, weakPractice.index + 1);
+        } else clearWeakPractice();
+      }}
+      onExitWeakQueue={clearWeakPractice}
       currentTime={currentTime}
       duration={document?.durationSeconds ?? 0}
       bpm={pieceBpm}
       beatsPerBar={pieceBeatsPerBar}
-      onSeekTime={(timeSeconds) => {
-        if (!libraryOpenRef.current) playAlongEngineRef.current?.seekToTime(timeSeconds);
-      }}
-      practiceLoop={practiceState.loop}
+      onSeekTime={handleSeek}
+      practiceLoop={visiblePracticeLoop}
       practiceBookmarks={practiceState.bookmarks}
-      onLoopChange={handleTransportLoopChange}
-      onToggleLoop={handleToggleQuickLoop}
+      onLoopChange={(...args) => { clearWeakPractice(); handleTransportLoopChange(...args); }}
+      onToggleLoop={weakRange ? clearWeakPractice : handleToggleQuickLoop}
       onJumpToBookmark={handleJumpToBookmark}
       chordsEnabled={chordsEnabled}
       onToggleChords={() => setChordsEnabled((v) => !v)}
       staffEnabled={staffEnabled}
       onToggleStaff={() => setStaffEnabled((v) => !v)}
     />
-  ) : (
+    {isRealtimePractice && realtime.summary && (
+      <PracticeSummaryCard
+        summary={realtime.summary}
+        weakMeasureQueue={realtime.weakQueue}
+        onPracticeWeakMeasures={() => practiceWeakRange(realtime.weakQueue, 0)}
+        onJumpToMeasure={jumpToPracticeMeasure}
+        onRetry={() => startRealtimePractice()}
+        onDismiss={() => realtime.setSummary(null)}
+      />
+    )}
+  </>) : (
     <StudioTransport
       playing={isPlaying || isBuffering}
       currentTime={currentTime}
@@ -3753,7 +3963,7 @@ export function PianoPlayer({
     loop={practiceState.loop}
     bookmarks={practiceState.bookmarks}
     disabled={busy || needsReplan}
-    loopAvailable={viewMode !== "play_along" || loopHasPlayAlongStep}
+    loopAvailable={viewMode !== "play_along" || isRealtimePractice || loopHasPlayAlongStep}
     onSetLoopStart={(seconds) => setPracticeLoopPoint("startSeconds", seconds)}
     onSetLoopEnd={(seconds) => setPracticeLoopPoint("endSeconds", seconds)}
     onLoopEnabledChange={handleLoopEnabledChange}
