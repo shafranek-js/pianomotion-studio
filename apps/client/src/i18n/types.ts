@@ -65,6 +65,8 @@ export interface HeaderTranslations {
   exportVideo: string;
   keyboardShortcuts: string;
   about: string;
+  aboutDescription: string;
+  aboutLicense: string;
   documentation: string;
   openMidi: string;
   openPackage: string;

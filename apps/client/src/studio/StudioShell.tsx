@@ -1066,6 +1066,12 @@ function KeyboardShortcutsDialog({
   );
 }
 
+const ABOUT_GITHUB_URL = "https://github.com/shafranek-js";
+const ABOUT_LINKEDIN_URL = "https://www.linkedin.com/in/grabovsky/";
+const ABOUT_EMAIL = "pavel.p.popovic@gmail.com";
+const ABOUT_TELEGRAM_URL = "https://t.me/jsx_xsj";
+const ABOUT_LICENSE_URL = "https://github.com/shafranek-js/pianomotion-studio/blob/main/LICENSE";
+
 function AboutDialog({
   open,
   onOpenChange,
@@ -1077,30 +1083,115 @@ function AboutDialog({
   onReturnFocus: () => void;
   dict: TranslationDictionary;
 }) {
+  const shortBuildId = /^[a-f0-9]{24}$/.test(studioBuildId) ? studioBuildId.slice(0, 8) : "";
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="studio-shortcuts-overlay" />
         <Dialog.Content
-          className="studio-shortcuts-dialog"
+          className="studio-shortcuts-dialog studio-about-dialog"
+          data-testid="studio-about-dialog"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             window.requestAnimationFrame(onReturnFocus);
           }}
         >
-          <div className="studio-shortcuts-dialog__heading">
-            <Dialog.Title>{dict.header.about}</Dialog.Title>
-            <Dialog.Close asChild>
-              <button type="button" className="studio-icon-button" aria-label={dict.common.close} title={dict.common.close}>
-                <X size={17} aria-hidden="true" />
-              </button>
-            </Dialog.Close>
-          </div>
-          <Dialog.Description className="studio-shortcuts-dialog__description">
-            {dict.header.file === "File" ? "Browser-based piano performance and fingering workspace." : "Prohlížečové prostředí pro klavírní interpretaci a prstoklad."}
-          </Dialog.Description>
-          <div style={{ marginTop: "1rem", fontSize: "0.875rem", color: "#c2cbd5" }}>
-            <p><strong>{dict.common.version}:</strong> v{studioReleaseVersion}</p>
+          <div className="studio-about-card">
+            <div className="studio-about-brand">
+              <span className="studio-about-brand__mark" aria-hidden="true">
+                <Piano size={20} strokeWidth={1.8} />
+              </span>
+              <span className="studio-about-brand__name">PianoMotion Studio</span>
+            </div>
+
+            <Dialog.Title className="studio-sr-only">{dict.header.about}</Dialog.Title>
+
+            <div className="studio-about-version">
+              <span>v{clientPackage.version}</span>
+              {shortBuildId && <span className="studio-about-version__build">({shortBuildId})</span>}
+            </div>
+
+            <Dialog.Description className="studio-about-description">
+              {dict.header.aboutDescription}
+            </Dialog.Description>
+
+            <div className="studio-about-links">
+              <a
+                href={ABOUT_GITHUB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="studio-about-link"
+              >
+                <svg viewBox="0 0 24 24" className="studio-about-link__icon" fill="currentColor" aria-hidden="true">
+                  <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
+                </svg>
+                <div className="studio-about-link__body">
+                  <div className="studio-about-link__title">GitHub</div>
+                  <div className="studio-about-link__meta">github.com/shafranek-js</div>
+                </div>
+              </a>
+
+              <a
+                href={ABOUT_LINKEDIN_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="studio-about-link"
+              >
+                <svg viewBox="0 0 24 24" className="studio-about-link__icon studio-about-link__icon--linkedin" fill="currentColor" aria-hidden="true">
+                  <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z" />
+                </svg>
+                <div className="studio-about-link__body">
+                  <div className="studio-about-link__title">LinkedIn</div>
+                  <div className="studio-about-link__meta">linkedin.com/in/grabovsky</div>
+                </div>
+              </a>
+
+              <a
+                href={`mailto:${ABOUT_EMAIL}`}
+                className="studio-about-link"
+              >
+                <svg viewBox="0 0 24 24" className="studio-about-link__icon" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="5" width="18" height="14" rx="2" />
+                  <path d="m3 7 9 6 9-6" />
+                </svg>
+                <div className="studio-about-link__body">
+                  <div className="studio-about-link__title">Email</div>
+                  <div className="studio-about-link__meta">{ABOUT_EMAIL}</div>
+                </div>
+              </a>
+
+              <a
+                href={ABOUT_TELEGRAM_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="studio-about-link"
+              >
+                <svg viewBox="0 0 24 24" className="studio-about-link__icon studio-about-link__icon--telegram" fill="currentColor" aria-hidden="true">
+                  <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
+                </svg>
+                <div className="studio-about-link__body">
+                  <div className="studio-about-link__title">Telegram</div>
+                  <div className="studio-about-link__meta">t.me/jsx_xsj</div>
+                </div>
+              </a>
+            </div>
+
+            <div className="studio-about-footer">
+              <a
+                href={ABOUT_LICENSE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="studio-about-license"
+              >
+                {dict.header.aboutLicense}
+              </a>
+              <Dialog.Close asChild>
+                <button type="button" className="studio-about-close">
+                  {dict.common.close}
+                </button>
+              </Dialog.Close>
+            </div>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

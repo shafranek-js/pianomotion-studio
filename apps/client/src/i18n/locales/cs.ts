@@ -62,6 +62,8 @@ export const cs: TranslationDictionary = {
     exportVideo: "Export videa a zvuku",
     keyboardShortcuts: "Klávesové zkratky",
     about: "O aplikaci PianoMotion Studio",
+    aboutDescription: "100% lokální, offline platforma pro klavírní interpretaci, 3D kinematiku rukou, notové studio a polyfonní cvičení s mikrofonem. Plánování prstokladu, syntéza zvuku i AI rozpoznávání not běží lokálně v prohlížeči.",
+    aboutLicense: "Licence: MIT (s uvedením autora)",
     documentation: "Dokumentace",
     openMidi: "Otevřít soubor skladby...",
     openPackage: "Otevřít balíček projektu...",

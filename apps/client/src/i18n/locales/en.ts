@@ -62,6 +62,8 @@ export const en: TranslationDictionary = {
     exportVideo: "Export video & audio",
     keyboardShortcuts: "Keyboard shortcuts",
     about: "About PianoMotion Studio",
+    aboutDescription: "100% Local-First, offline-capable piano performance, 3D hand kinematics, sheet studio, and polyphonic acoustic practice platform. All fingering planning, synthesis, and AI note recognition run locally in your browser.",
+    aboutLicense: "License: MIT (with attribution)",
     documentation: "Documentation",
     openMidi: "Open melody file...",
     openPackage: "Open project package...",
