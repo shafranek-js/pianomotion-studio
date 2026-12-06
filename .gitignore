@@ -19,6 +19,8 @@ __pycache__/
 
 # Generated authorized built-in bank; source + notices live under assets/soundfonts.
 /apps/client/public/soundfonts/
+# Generated Basic Pitch weights bundle; source + license live under assets/models & docs/licenses.
+/apps/client/public/models/basic-pitch/
 scratch/
 # Local CI runner logs (tools/ci-local.mjs).
 /.ci-local/

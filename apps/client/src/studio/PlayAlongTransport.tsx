@@ -112,6 +112,10 @@ export interface PlayAlongTransportProps {
   micLevel?: number;
   micCalibrating?: boolean;
   onCalibrateMicNoise?: () => void;
+  micEngine?: "dsp" | "ai";
+  micEngineLoading?: boolean;
+  micPerfDegraded?: boolean;
+  onToggleMicEngine?: () => void;
   /** @deprecated Legacy monophonic notice retained optional for compatibility */
   micMonoNotice?: boolean;
 }
@@ -208,6 +212,10 @@ export function PlayAlongTransport({
   micLevel = 0,
   micCalibrating = false,
   onCalibrateMicNoise,
+  micEngine = "dsp",
+  micEngineLoading = false,
+  micPerfDegraded = false,
+  onToggleMicEngine,
   micMonoNotice = false,
 }: PlayAlongTransportProps) {
   const { dict, t } = useI18n();
@@ -1046,6 +1054,30 @@ export function PlayAlongTransport({
                 </span>
               )}
             </button>
+            {micStatus === "listening" && onToggleMicEngine && (
+              <button
+                type="button"
+                className={`studio-transport-controls__toggle-btn studio-play-along-mic-engine-btn${
+                  micEngine === "ai" ? " is-ai is-active" : ""
+                }${micPerfDegraded ? " is-degraded" : ""}`}
+                aria-pressed={micEngine === "ai"}
+                disabled={micEngineLoading}
+                onClick={onToggleMicEngine}
+                title={
+                  micPerfDegraded
+                    ? dict.practice.micPerfDegradedHint
+                    : dict.practice.micEngineSwitchHint
+                }
+                data-testid="play-along-mic-engine-toggle"
+                data-mic-engine={micEngine}
+              >
+                {micEngineLoading
+                  ? dict.practice.micEngineLoadingShort
+                  : micEngine === "ai"
+                    ? dict.practice.micEngineAiShort
+                    : dict.practice.micEngineDspShort}
+              </button>
+            )}
             {micStatus === "listening" && onCalibrateMicNoise && (
               <button
                 type="button"

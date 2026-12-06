@@ -49,6 +49,9 @@ export type SoundOutputSetting = z.infer<typeof SoundOutputSchema>;
 export const CalculationEngineSchema = z.enum(["python", "typescript"]);
 export type CalculationEngine = z.infer<typeof CalculationEngineSchema>;
 
+export const MicEngineSchema = z.enum(["dsp", "ai"]);
+export type MicEngineSetting = z.infer<typeof MicEngineSchema>;
+
 export const MicSensitivitySchema = z.enum(["low", "balanced", "high"]);
 export type MicSensitivitySetting = z.infer<typeof MicSensitivitySchema>;
 
@@ -58,6 +61,20 @@ export const DEFAULT_MIC_TUNING_A4_HZ = 440;
 export const MIN_MIC_LATENCY_COMP_MS = 0;
 export const MAX_MIC_LATENCY_COMP_MS = 180;
 export const DEFAULT_MIC_LATENCY_COMP_MS = 45;
+export const DEFAULT_MIC_LATENCY_DSP_MS = 45;
+export const DEFAULT_MIC_LATENCY_AI_MS = 115;
+export const MIN_MIC_LATENCY_OFFSET_MS = -40;
+export const MAX_MIC_LATENCY_OFFSET_MS = 120;
+export const DEFAULT_MIC_LATENCY_OFFSET_MS = 0;
+
+export function resolveEffectiveMicLatencyMs(
+  engine: MicEngineSetting,
+  offsetMs = DEFAULT_MIC_LATENCY_OFFSET_MS,
+): number {
+  const base = engine === "ai" ? DEFAULT_MIC_LATENCY_AI_MS : DEFAULT_MIC_LATENCY_DSP_MS;
+  const safeOffset = Number.isFinite(offsetMs) ? offsetMs : 0;
+  return Math.max(0, Math.round(base + safeOffset));
+}
 
 export const HandModelSchema = z.enum(["anatomical", "anatomical-improved", "webxr", "testing", "testing2", "rigged-experimental"]);
 export type HandModel = z.infer<typeof HandModelSchema>;
@@ -105,12 +122,16 @@ export interface Settings {
   webMidiDeviceId?: string | null;
   /** MIDI wire channel 0..15; the UI displays 1..16. */
   webMidiChannel?: number;
+  /** Polyphonic acoustic microphone engine ("dsp" fast CQT+NNLS or "ai" streaming Basic Pitch). */
+  micEngine?: MicEngineSetting;
   /** Polyphonic acoustic microphone sensitivity preset. */
   micSensitivity?: MicSensitivitySetting;
   /** Acoustic piano A4 reference tuning in Hz (430..450, default 440). */
   micTuningA4Hz?: number;
-  /** Microphone latency compensation for Flow/Perform timing grading in ms (0..180, default 45). */
+  /** Legacy absolute latency compensation field (migrated into micLatencyOffsetMs when absent). */
   micLatencyCompensationMs?: number;
+  /** Fine latency trim relative to engine base (45ms DSP / 115ms AI), -40..+120 ms. */
+  micLatencyOffsetMs?: number;
 }
 export type AppSettings = Settings;
 
@@ -144,9 +165,11 @@ export const SettingsSchema = z.object({
   soundfontAssetId: z.string().nullable().default(BUILTIN_SOUNDFONT_ID),
   webMidiDeviceId: z.string().nullable().optional(),
   webMidiChannel: z.number().int().min(0).max(15).default(0),
+  micEngine: MicEngineSchema.default("dsp"),
   micSensitivity: MicSensitivitySchema.default("balanced"),
   micTuningA4Hz: z.number().min(MIN_MIC_TUNING_A4_HZ).max(MAX_MIC_TUNING_A4_HZ).default(DEFAULT_MIC_TUNING_A4_HZ),
   micLatencyCompensationMs: z.number().int().min(MIN_MIC_LATENCY_COMP_MS).max(MAX_MIC_LATENCY_COMP_MS).default(DEFAULT_MIC_LATENCY_COMP_MS),
+  micLatencyOffsetMs: z.number().int().min(MIN_MIC_LATENCY_OFFSET_MS).max(MAX_MIC_LATENCY_OFFSET_MS).default(DEFAULT_MIC_LATENCY_OFFSET_MS),
 });
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -174,9 +197,11 @@ export const DEFAULT_SETTINGS: Settings = {
   soundfontAssetId: BUILTIN_SOUNDFONT_ID,
   webMidiDeviceId: null,
   webMidiChannel: 0,
+  micEngine: "dsp",
   micSensitivity: "balanced",
   micTuningA4Hz: DEFAULT_MIC_TUNING_A4_HZ,
   micLatencyCompensationMs: DEFAULT_MIC_LATENCY_COMP_MS,
+  micLatencyOffsetMs: DEFAULT_MIC_LATENCY_OFFSET_MS,
 };
 
 export type SettingsListener = (settings: Settings) => void;
@@ -330,6 +355,7 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
     webMidiDeviceId,
     webMidiChannel: typeof raw.webMidiChannel === "number" && Number.isInteger(raw.webMidiChannel)
       ? Math.max(0, Math.min(15, raw.webMidiChannel)) : 0,
+    micEngine: raw.micEngine === "ai" || raw.micEngine === "dsp" ? raw.micEngine : "dsp",
     micSensitivity:
       raw.micSensitivity === "low" || raw.micSensitivity === "balanced" || raw.micSensitivity === "high"
         ? raw.micSensitivity
@@ -342,5 +368,14 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
       typeof raw.micLatencyCompensationMs === "number" && Number.isFinite(raw.micLatencyCompensationMs)
         ? Math.min(MAX_MIC_LATENCY_COMP_MS, Math.max(MIN_MIC_LATENCY_COMP_MS, Math.round(raw.micLatencyCompensationMs)))
         : DEFAULT_MIC_LATENCY_COMP_MS,
+    micLatencyOffsetMs:
+      typeof raw.micLatencyOffsetMs === "number" && Number.isFinite(raw.micLatencyOffsetMs)
+        ? Math.min(MAX_MIC_LATENCY_OFFSET_MS, Math.max(MIN_MIC_LATENCY_OFFSET_MS, Math.round(raw.micLatencyOffsetMs)))
+        : typeof raw.micLatencyCompensationMs === "number" && Number.isFinite(raw.micLatencyCompensationMs)
+          ? Math.min(
+              MAX_MIC_LATENCY_OFFSET_MS,
+              Math.max(MIN_MIC_LATENCY_OFFSET_MS, Math.round(raw.micLatencyCompensationMs - DEFAULT_MIC_LATENCY_DSP_MS)),
+            )
+          : DEFAULT_MIC_LATENCY_OFFSET_MS,
   };
 }

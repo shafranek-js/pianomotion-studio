@@ -15,12 +15,19 @@ import {
   MIC_CAPTURE_PROCESSOR_NAME,
   createMicCaptureWorkletBlobUrl,
 } from "./micCaptureWorklet";
+import {
+  StreamingBasicPitchEngine,
+  loadBasicPitchWeightsBytes,
+  type MicPolyphonicEngine,
+} from "./basicPitchEngine";
+import { parseBasicPitchWeights } from "./basicPitchWeights";
 import type {
   PolyphonicMicWorkerRequest,
   PolyphonicMicWorkerResponse,
 } from "./polyphonicMicWorker";
 
 export type {
+  MicPolyphonicEngine,
   MicSensitivityPreset,
   NoiseCalibrationResult,
   PolyphonicMicTelemetry,
@@ -65,17 +72,25 @@ export type MicDetectionMode = "polyphonic" | "monophonic";
 export interface MicrophonePitchInputOptions
   extends PitchDetectorOptions,
     MicPitchTrackerOptions {
-  /** Detection mode: "polyphonic" (default, 88-key CQT+NNLS) or legacy "monophonic" (YIN). */
+  /** Detection mode: "polyphonic" (default, 88-key) or legacy "monophonic" (YIN). */
   readonly mode?: MicDetectionMode;
+  /** Polyphonic backend: "dsp" (fast CQT+NNLS) or "ai" (lazy-loaded Basic Pitch CNN). */
+  readonly engine?: MicPolyphonicEngine;
   readonly sensitivity?: MicSensitivityPreset;
   readonly tuningA4Hz?: number;
   readonly fftSize?: number;
   readonly onStatusChange?: (status: MicInputStatus, errorMessage?: string) => void;
+  readonly onEngineChange?: (
+    engine: MicPolyphonicEngine,
+    loading: boolean,
+    fallbackReason?: string,
+  ) => void;
   readonly onPolyphonicTelemetry?: (telemetry: PolyphonicMicTelemetry) => void;
   readonly onCalibrationComplete?: (result: NoiseCalibrationResult) => void;
   readonly audioContextFactory?: () => AudioContext;
   readonly getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   readonly workerFactory?: () => Worker;
+  readonly loadBasicPitchWeights?: () => Promise<Uint8Array>;
   readonly requestAnimationFrame?: (callback: FrameRequestCallback) => number;
   readonly cancelAnimationFrame?: (handle: number) => void;
 }
@@ -366,6 +381,11 @@ export class MicrophonePitchInput {
   private readonly onNoteOn?: (pitch: number, velocity: number) => void;
   private readonly onNoteOff?: (pitch: number) => void;
   private readonly onStatusChange?: (status: MicInputStatus, errorMessage?: string) => void;
+  private readonly onEngineChange?: (
+    engine: MicPolyphonicEngine,
+    loading: boolean,
+    fallbackReason?: string,
+  ) => void;
   private readonly onPolyphonicTelemetry?: (telemetry: PolyphonicMicTelemetry) => void;
   private readonly onCalibrationComplete?: (result: NoiseCalibrationResult) => void;
   private readonly audioContextFactory?: () => AudioContext;
@@ -373,9 +393,13 @@ export class MicrophonePitchInput {
     constraints: MediaStreamConstraints,
   ) => Promise<MediaStream>;
   private readonly workerFactory?: () => Worker;
+  private readonly loadBasicPitchWeightsFn: () => Promise<Uint8Array>;
   private readonly raf: (callback: FrameRequestCallback) => number;
   private readonly cancelRaf: (handle: number) => void;
 
+  private requestedEngine: MicPolyphonicEngine;
+  private activeEngine: MicPolyphonicEngine = "dsp";
+  private engineSwitchToken = 0;
   private sensitivity: MicSensitivityPreset;
   private tuningA4Hz: number;
   private latestScoreContext: ScoreInformedContext | null = null;
@@ -395,14 +419,16 @@ export class MicrophonePitchInput {
   private timeDomainBuffer: Float32Array<ArrayBuffer> | null = null;
   private rafId: number | null = null;
 
-  // Polyphonic DSP engine (either in Web Worker or inline fallback)
+  // Polyphonic DSP/AI engines (either in Web Worker or inline fallback)
   private worker: Worker | null = null;
   private inlineAnalyzer: PolyphonicCqtAnalyzer | null = null;
   private inlineTracker: PolyphonicMicTracker | null = null;
+  private inlineAiEngine: StreamingBasicPitchEngine | null = null;
   private readonly activeWorkerPitches = new Set<number>();
 
   constructor(options: MicrophonePitchInputOptions = {}) {
     this.mode = options.mode ?? "polyphonic";
+    this.requestedEngine = options.engine ?? "dsp";
     this.sensitivity = options.sensitivity ?? "balanced";
     this.tuningA4Hz = options.tuningA4Hz ?? DEFAULT_TUNING_A4_HZ;
     this.minMidi = options.minMidi ?? PIANO_MIN_MIDI;
@@ -410,8 +436,11 @@ export class MicrophonePitchInput {
     this.onNoteOn = options.onNoteOn;
     this.onNoteOff = options.onNoteOff;
     this.onStatusChange = options.onStatusChange;
+    this.onEngineChange = options.onEngineChange;
     this.onPolyphonicTelemetry = options.onPolyphonicTelemetry;
     this.onCalibrationComplete = options.onCalibrationComplete;
+    this.loadBasicPitchWeightsFn =
+      options.loadBasicPitchWeights ?? (() => loadBasicPitchWeightsBytes());
     this.detectorOptions = {
       minFrequencyHz: options.minFrequencyHz,
       maxFrequencyHz: options.maxFrequencyHz,
@@ -451,6 +480,82 @@ export class MicrophonePitchInput {
     return this.status === "listening";
   }
 
+  getActiveEngine(): MicPolyphonicEngine {
+    return this.activeEngine;
+  }
+
+  /**
+   * Switch polyphonic detection backend live (`"dsp"` <-> `"ai"`) without
+   * restarting the microphone stream. Lazy-loads ~141 KiB Basic Pitch weights on first `"ai"` use.
+   */
+  async setEngine(engine: MicPolyphonicEngine): Promise<void> {
+    this.requestedEngine = engine;
+    const switchToken = ++this.engineSwitchToken;
+
+    if (this.status !== "listening" || this.mode !== "polyphonic") {
+      this.activeEngine = engine;
+      return;
+    }
+
+    if (engine === "dsp") {
+      this.activeEngine = "dsp";
+      if (this.worker) {
+        this.postToWorker({ type: "setEngine", engine: "dsp" });
+      } else {
+        this.inlineAiEngine?.reset();
+        this.inlineTracker?.reset();
+      }
+      this.onEngineChange?.("dsp", false);
+      return;
+    }
+
+    // Lazy-load Basic Pitch weights for AI backend
+    this.onEngineChange?.(this.activeEngine, true);
+    try {
+      const weightsBytes = await this.loadBasicPitchWeightsFn();
+      if (switchToken !== this.engineSwitchToken || this.status !== "listening") {
+        return;
+      }
+      const copy = new Uint8Array(weightsBytes.byteLength);
+      copy.set(weightsBytes);
+
+      if (this.worker) {
+        this.worker.postMessage(
+          {
+            type: "setEngine",
+            engine: "ai",
+            weightsBuffer: copy.buffer,
+          } satisfies PolyphonicMicWorkerRequest,
+          [copy.buffer],
+        );
+      } else {
+        const parsed = parseBasicPitchWeights(copy.buffer);
+        this.inlineTracker?.reset();
+        this.inlineAiEngine = new StreamingBasicPitchEngine({
+          weights: parsed,
+          sensitivity: this.sensitivity,
+          tuningA4Hz: this.tuningA4Hz,
+          minMidi: this.minMidi,
+          maxMidi: this.maxMidi,
+          onNoteOn: (pitch, velocity) => this.onNoteOn?.(pitch, velocity),
+          onNoteOff: (pitch) => this.onNoteOff?.(pitch),
+          onTelemetry: (telemetry) => this.onPolyphonicTelemetry?.(telemetry),
+          onCalibrationComplete: (result) => this.onCalibrationComplete?.(result),
+        });
+        if (this.latestScoreContext) {
+          this.inlineAiEngine.setScoreContext(this.latestScoreContext);
+        }
+        this.activeEngine = "ai";
+        this.onEngineChange?.("ai", false);
+      }
+    } catch (err) {
+      if (switchToken !== this.engineSwitchToken) return;
+      this.activeEngine = "dsp";
+      const reason = err instanceof Error ? err.message : String(err);
+      this.onEngineChange?.("dsp", false, reason);
+    }
+  }
+
   /**
    * Supply expected/sustained notes from the active score step for fail-closed
    * Score-Informed polyphonic recognition.
@@ -463,6 +568,7 @@ export class MicrophonePitchInput {
     }
     this.inlineAnalyzer?.setScoreContext(context);
     this.inlineTracker?.setScoreContext(context);
+    this.inlineAiEngine?.setScoreContext(context);
   }
 
   setCalibration(settings: {
@@ -485,15 +591,21 @@ export class MicrophonePitchInput {
     }
     if (settings.tuningA4Hz !== undefined) {
       this.inlineAnalyzer?.setTuningA4Hz(settings.tuningA4Hz);
+      this.inlineAiEngine?.setTuningA4Hz(settings.tuningA4Hz);
     }
     if (settings.sensitivity !== undefined) {
       this.inlineTracker?.setSensitivity(settings.sensitivity);
+      this.inlineAiEngine?.setSensitivity(settings.sensitivity);
     }
   }
 
   startNoiseCalibration(durationSec = 1.5): void {
     if (this.worker) {
       this.postToWorker({ type: "startNoiseCalibration", durationSec });
+      return;
+    }
+    if (this.activeEngine === "ai" && this.inlineAiEngine) {
+      this.inlineAiEngine.startNoiseCalibration(durationSec);
       return;
     }
     this.inlineTracker?.startNoiseCalibration(
@@ -508,6 +620,7 @@ export class MicrophonePitchInput {
       return;
     }
     this.inlineTracker?.notifyMetronomeClick();
+    this.inlineAiEngine?.notifyMetronomeClick();
   }
 
   async start(): Promise<boolean> {
@@ -701,8 +814,11 @@ export class MicrophonePitchInput {
     this.monoTracker.reset();
     this.inlineTracker?.reset();
     this.inlineAnalyzer?.reset();
+    this.inlineAiEngine?.reset();
     this.inlineTracker = null;
     this.inlineAnalyzer = null;
+    this.inlineAiEngine = null;
+    this.engineSwitchToken += 1;
 
     if (this.status !== "idle") {
       this.setStatus("idle");
@@ -768,13 +884,23 @@ export class MicrophonePitchInput {
         };
         this.postToWorker({
           type: "init",
+          engine: "dsp",
           sensitivity: this.sensitivity,
           tuningA4Hz: this.tuningA4Hz,
           minMidi: this.minMidi,
           maxMidi: this.maxMidi,
         });
+        this.activeEngine = "dsp";
         if (this.latestScoreContext) {
           this.postToWorker({ type: "scoreContext", context: this.latestScoreContext });
+        }
+        if (this.requestedEngine === "ai") {
+          // Immediately kick off lazy AI weight load right after DSP starts listening
+          queueMicrotask(() => {
+            if (token === this.sessionToken && this.requestedEngine === "ai") {
+              void this.setEngine("ai");
+            }
+          });
         }
 
         workletNode.port.onmessage = (
@@ -795,16 +921,28 @@ export class MicrophonePitchInput {
         };
       } else {
         this.initInlinePolyphonicEngine();
+        this.activeEngine = "dsp";
+        if (this.requestedEngine === "ai") {
+          queueMicrotask(() => {
+            if (token === this.sessionToken && this.requestedEngine === "ai") {
+              void this.setEngine("ai");
+            }
+          });
+        }
         workletNode.port.onmessage = (
           event: MessageEvent<{ type: string; samples?: Float32Array; sampleRate?: number }>,
         ) => {
-          if (this.status !== "listening" || !this.inlineAnalyzer || !this.inlineTracker) return;
+          if (this.status !== "listening") return;
           const data = event.data;
           if (data?.type === "audio" && data.samples && data.sampleRate) {
-            const tracker = this.inlineTracker;
-            this.inlineAnalyzer.processSamples(data.samples, data.sampleRate, (frame) => {
-              tracker.pushFrame(frame);
-            });
+            if (this.activeEngine === "ai" && this.inlineAiEngine) {
+              this.inlineAiEngine.processSamples(data.samples, data.sampleRate);
+            } else if (this.inlineAnalyzer && this.inlineTracker) {
+              const tracker = this.inlineTracker;
+              this.inlineAnalyzer.processSamples(data.samples, data.sampleRate, (frame) => {
+                tracker.pushFrame(frame);
+              });
+            }
           }
         };
       }
@@ -894,6 +1032,10 @@ export class MicrophonePitchInput {
         break;
       case "calibrationComplete":
         this.onCalibrationComplete?.(msg.result);
+        break;
+      case "engineChanged":
+        this.activeEngine = msg.engine;
+        this.onEngineChange?.(msg.engine, false, msg.fallbackReason);
         break;
     }
   }

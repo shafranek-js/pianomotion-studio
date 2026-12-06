@@ -1,3 +1,5 @@
+// @ts-expect-error Vitest runs this checked-in asset test in Node; Node types are excluded from app source compilation.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   INTERNAL_SAMPLE_RATE,
@@ -6,6 +8,8 @@ import {
   pianoInharmonicityB,
 } from "./polyphonicCqt";
 import { PolyphonicMicTracker } from "./polyphonicMicTracker";
+import { parseBasicPitchWeights } from "./basicPitchWeights";
+import { StreamingBasicPitchEngine } from "./basicPitchEngine";
 
 interface BenchNote {
   readonly midi: number;
@@ -332,5 +336,169 @@ describe("Polyphonic Microphone Offline Benchmark (Phase 1 Gate)", () => {
     const metrics = scoreOnsets(rhGroundTruth, rhDetected, 0.25);
 
     expect(metrics.recall).toBeGreaterThanOrEqual(0.9);
+  });
+});
+
+function runAiPipeline(
+  audio: Float32Array,
+  sampleRate: number,
+  options?: {
+    expectedSchedule?: readonly { startSec: number; endSec: number; pitches: readonly number[] }[];
+    sensitivity?: "low" | "balanced" | "high";
+  },
+): { onsets: DetectedOnset[]; avgFrameMs: number } {
+  const bytes = readFileSync(
+    new URL("../../../../assets/models/basic-pitch/basic-pitch-icassp2022.bin", import.meta.url),
+  );
+  const weights = parseBasicPitchWeights(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  );
+  const onsets: DetectedOnset[] = [];
+  const engine = new StreamingBasicPitchEngine({
+    weights,
+    sensitivity: options?.sensitivity ?? "balanced",
+    onNoteOn: (pitch, _vel, timeSec) => {
+      onsets.push({ pitch, timeSec });
+    },
+  });
+
+  const chunkSize = 1024;
+  let offset = 0;
+  while (offset < audio.length) {
+    const end = Math.min(audio.length, offset + chunkSize);
+    const chunkTimeSec = offset / sampleRate;
+    if (options?.expectedSchedule) {
+      const active = options.expectedSchedule.find(
+        (s) => chunkTimeSec >= s.startSec - 0.05 && chunkTimeSec <= s.endSec + 0.12,
+      );
+      engine.setScoreContext(active ? { expectedPitches: active.pitches } : null);
+    }
+    engine.processSamples(audio.subarray(offset, end), sampleRate);
+    offset = end;
+  }
+
+  return {
+    onsets,
+    avgFrameMs: engine.getAverageComputeMs(),
+  };
+}
+
+/** First-order high-pass filter simulating a cheap laptop mic rolling off bass below cutoffHz. */
+function applyHighPass(input: Float32Array, sampleRate: number, cutoffHz: number): Float32Array {
+  const out = new Float32Array(input.length);
+  const rc = 1 / (2 * Math.PI * cutoffHz);
+  const dt = 1 / sampleRate;
+  const alpha = rc / (rc + dt);
+  let prevIn = 0;
+  let prevOut = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    const x = input[i]!;
+    const y = alpha * (prevOut + x - prevIn);
+    out[i] = y;
+    prevIn = x;
+    prevOut = y;
+  }
+  return out;
+}
+
+describe("Polyphonic Microphone Phase 2B Benchmark (Zero-ORT Streaming Basic Pitch AI)", () => {
+  it("AI Gate 1: achieves F1 >= 0.90 on dense 5-6 note two-hand chords with reverb, noise, and +/-12c detuning", () => {
+    const progression: Array<{ time: number; pitches: number[] }> = [
+      { time: 0.15, pitches: [48, 55, 64, 67, 72] }, // 5-note C major
+      { time: 1.1, pitches: [45, 52, 60, 64, 69] }, // 5-note A minor
+      { time: 2.05, pitches: [41, 48, 57, 60, 65, 69] }, // 6-note F major
+      { time: 3.0, pitches: [43, 50, 59, 62, 67] }, // 5-note G major
+    ];
+    const gtNotes: BenchNote[] = [];
+    const expectedSchedule: Array<{ startSec: number; endSec: number; pitches: number[] }> = [];
+    for (let i = 0; i < progression.length; i += 1) {
+      const chord = progression[i]!;
+      expectedSchedule.push({ startSec: chord.time, endSec: chord.time + 0.78, pitches: chord.pitches });
+      for (let j = 0; j < chord.pitches.length; j += 1) {
+        gtNotes.push({
+          midi: chord.pitches[j]!,
+          startSec: chord.time,
+          durationSec: 0.72,
+          velocity: 0.78,
+          detuneCents: ((i + j) % 3 - 1) * 12,
+        });
+      }
+    }
+
+    const audio = renderRealisticPianoScene(gtNotes, 4.2, {
+      sampleRate: 44100,
+      noiseRms: 0.003,
+      reverbMix: 0.18,
+      seed: 101,
+    });
+
+    const result = runAiPipeline(audio, 44100, { expectedSchedule });
+    // Allow 350 ms onset tolerance because AI has 116 ms lookahead + 93 ms CQT center alignment
+    const metrics = scoreOnsets(gtNotes, result.onsets, 0.35);
+
+    expect(metrics.f1).toBeGreaterThanOrEqual(0.9);
+    expect(result.avgFrameMs).toBeLessThan(9);
+  });
+
+  it("AI Gate 2: stays accurate (F1 >= 0.85) on heavily detuned (+/-28 cents) laptop-mic bass-cut piano", () => {
+    const chords: Array<{ time: number; pitches: number[] }> = [
+      { time: 0.15, pitches: [48, 55, 64, 67] },
+      { time: 1.1, pitches: [50, 57, 62, 65] },
+      { time: 2.05, pitches: [43, 55, 59, 67] },
+    ];
+    const gtNotes: BenchNote[] = [];
+    const expectedSchedule: Array<{ startSec: number; endSec: number; pitches: number[] }> = [];
+    for (let i = 0; i < chords.length; i += 1) {
+      const chord = chords[i]!;
+      expectedSchedule.push({ startSec: chord.time, endSec: chord.time + 0.75, pitches: chord.pitches });
+      for (let j = 0; j < chord.pitches.length; j += 1) {
+        gtNotes.push({
+          midi: chord.pitches[j]!,
+          startSec: chord.time,
+          durationSec: 0.7,
+          velocity: 0.8,
+          detuneCents: j % 2 === 0 ? 28 : -28,
+        });
+      }
+    }
+
+    const rawAudio = renderRealisticPianoScene(gtNotes, 3.2, {
+      sampleRate: INTERNAL_SAMPLE_RATE,
+      noiseRms: 0.004,
+      reverbMix: 0.2,
+      seed: 202,
+    });
+    const laptopMicAudio = applyHighPass(rawAudio, INTERNAL_SAMPLE_RATE, 150);
+
+    const result = runAiPipeline(laptopMicAudio, INTERNAL_SAMPLE_RATE, { expectedSchedule });
+    const metrics = scoreOnsets(gtNotes, result.onsets, 0.35);
+
+    expect(metrics.f1).toBeGreaterThanOrEqual(0.85);
+  });
+
+  it("AI Gate 3: detects repeated right-hand melody notes over sustained left-hand chord", () => {
+    const gtNotes: BenchNote[] = [
+      { midi: 48, startSec: 0.15, durationSec: 2.5, velocity: 0.72 },
+      { midi: 55, startSec: 0.15, durationSec: 2.5, velocity: 0.68 },
+      { midi: 60, startSec: 0.15, durationSec: 0.36, velocity: 0.85 },
+      { midi: 60, startSec: 0.58, durationSec: 0.36, velocity: 0.85 },
+      { midi: 60, startSec: 1.01, durationSec: 0.36, velocity: 0.85 },
+      { midi: 64, startSec: 1.44, durationSec: 0.36, velocity: 0.85 },
+      { midi: 64, startSec: 1.87, durationSec: 0.36, velocity: 0.85 },
+      { midi: 67, startSec: 2.3, durationSec: 0.45, velocity: 0.85 },
+    ];
+    const audio = renderRealisticPianoScene(gtNotes, 3.1, {
+      sampleRate: INTERNAL_SAMPLE_RATE,
+      noiseRms: 0.0025,
+      reverbMix: 0.16,
+      seed: 303,
+    });
+
+    const result = runAiPipeline(audio, INTERNAL_SAMPLE_RATE);
+    const rhGroundTruth = gtNotes.slice(2);
+    const rhDetected = result.onsets.filter((o) => o.pitch >= 60);
+    const metrics = scoreOnsets(rhGroundTruth, rhDetected, 0.35);
+
+    expect(metrics.recall).toBeGreaterThanOrEqual(0.83);
   });
 });

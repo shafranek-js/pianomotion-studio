@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateOfflineManifest } from "./generate-offline-manifest.mjs";
 import { prepareBuiltinSoundfont } from "./prepare-builtin-soundfont.mjs";
+import { prepareBasicPitchModel } from "./prepare-basic-pitch-model.mjs";
 import { prepareBuiltinMelodies } from "./prepare-builtin-melodies.mjs";
 import { assertReleaseAssets } from "./release-assets.mjs";
 
@@ -94,6 +95,7 @@ async function buildInputFiles() {
     "tools/prepare-pyodide-runtime.mjs",
     "tools/prepare-builtin-melodies.mjs",
     "tools/prepare-builtin-soundfont.mjs",
+    "tools/prepare-basic-pitch-model.mjs",
     "tools/package-python-core.mjs",
     "tools/pyodide-runtime-manifest.json",
   ];
@@ -326,6 +328,7 @@ async function embedBuildIdInWorker(distRoot, buildId) {
 async function main() {
   await prepareBuiltinMelodies();
   await prepareBuiltinSoundfont();
+  await prepareBasicPitchModel();
   await assertReleaseAssets(publicRoot);
   const appBase = normalizeAppBase(process.env.APP_BASE ?? process.env.VITE_APP_BASE_PATH ?? process.env.VITE_BASE ?? "/");
   const buildId = await computeBuildId(appBase);

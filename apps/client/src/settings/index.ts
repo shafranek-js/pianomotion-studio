@@ -10,8 +10,10 @@ export {
   SoundTimbreSchema,
   RenderCapFpsSchema,
   SkinStyleSchema,
+  MicEngineSchema,
   normalizeUiScale,
   sanitizeSettings,
+  resolveEffectiveMicLatencyMs,
   type Settings,
   type AppSettings,
   type KeyStyle,
@@ -19,6 +21,7 @@ export {
   type SoundTimbre,
   type RenderCapFps,
   type SkinStyleSetting,
+  type MicEngineSetting,
   type SettingsListener,
 } from "./types.ts";
 

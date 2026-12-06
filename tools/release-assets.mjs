@@ -181,6 +181,19 @@ export async function assertReleaseAssets(publicRoot) {
     problems.push("missing or invalid soundfonts/musescore-general/manifest.json");
   }
 
+  const basicPitchDir = path.join("models", "basic-pitch");
+  try {
+    const manifest = await readJson(path.join(root, basicPitchDir, "manifest.json"));
+    if (!manifest.assetPath || !hex64(manifest.sha256) || !Number.isSafeInteger(manifest.byteLength) || manifest.byteLength <= 0) {
+      problems.push("basic-pitch manifest has an invalid asset descriptor");
+    } else {
+      await requireFile(path.join(basicPitchDir, manifest.assetPath), { sizeBytes: manifest.byteLength, sha256: manifest.sha256 });
+      if (manifest.licenseDocument) await requireFile(path.join(basicPitchDir, manifest.licenseDocument));
+    }
+  } catch {
+    problems.push("missing or invalid models/basic-pitch/manifest.json");
+  }
+
   if (problems.length > 0) {
     const shown = problems.slice(0, 20).map((entry) => `- ${entry}`).join("\n");
     const more = problems.length > 20 ? `\n- … ${problems.length - 20} more` : "";

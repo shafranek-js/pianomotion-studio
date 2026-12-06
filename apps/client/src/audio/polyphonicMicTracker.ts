@@ -14,6 +14,9 @@ export interface PolyphonicMicTelemetry {
   readonly activePitches: readonly number[];
   readonly isCalibrating: boolean;
   readonly calibrationProgress: number; // 0..1
+  readonly activeEngine?: "dsp" | "ai";
+  readonly avgComputeMs?: number;
+  readonly performanceDegraded?: boolean;
 }
 
 export interface NoiseCalibrationResult {

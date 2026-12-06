@@ -82,7 +82,13 @@ import {
   type SavedProject,
   type SessionSnapshot,
 } from "../storage";
-import type { AppSettings, CalculationEngine, SkinStyleSetting } from "../settings";
+import {
+  resolveEffectiveMicLatencyMs,
+  type AppSettings,
+  type CalculationEngine,
+  type MicEngineSetting,
+  type SkinStyleSetting,
+} from "../settings";
 import { normalizeStageAppearance, type StageAppearance } from "../settings/stageAppearance";
 import {
   getSettings,
@@ -657,10 +663,18 @@ export function PianoPlayer({
   const [micStatus, setMicStatus] = useState<MicInputStatus>("idle");
   const [micLevel, setMicLevel] = useState(0);
   const [micCalibrating, setMicCalibrating] = useState(false);
-  const micLatencyCompRef = useRef<number>(settings.micLatencyCompensationMs ?? 45);
+  const [micActiveEngine, setMicActiveEngine] = useState<MicEngineSetting>(settings.micEngine ?? "dsp");
+  const [micEngineLoading, setMicEngineLoading] = useState(false);
+  const [micPerfDegraded, setMicPerfDegraded] = useState(false);
+  const micLatencyCompRef = useRef<number>(
+    resolveEffectiveMicLatencyMs(settings.micEngine ?? "dsp", settings.micLatencyOffsetMs ?? 0),
+  );
   useLayoutEffect(() => {
-    micLatencyCompRef.current = settings.micLatencyCompensationMs ?? 45;
-  }, [settings.micLatencyCompensationMs]);
+    micLatencyCompRef.current = resolveEffectiveMicLatencyMs(
+      micActiveEngine,
+      settings.micLatencyOffsetMs ?? 0,
+    );
+  }, [micActiveEngine, settings.micLatencyOffsetMs]);
   const touchedStaffPrefsRef = useRef<Set<keyof StaffPreferenceFields>>(new Set());
 
   useEffect(() => {
@@ -802,6 +816,8 @@ export function PianoPlayer({
     setMicStatus("idle");
     setMicLevel(0);
     setMicCalibrating(false);
+    setMicEngineLoading(false);
+    setMicPerfDegraded(false);
   }, []);
 
   const handleCalibrateMicNoise = useCallback(() => {
@@ -809,6 +825,19 @@ export function PianoPlayer({
     setMicCalibrating(true);
     micInputRef.current.startNoiseCalibration(1.5);
   }, [micStatus]);
+
+  const handleToggleMicEngine = useCallback(() => {
+    const next: MicEngineSetting = micActiveEngine === "ai" ? "dsp" : "ai";
+    setMicPerfDegraded(false);
+    void updateSettingsPersisted({ micEngine: next }).catch((error) => {
+      console.warn("[mic] Failed to persist micEngine setting:", error);
+    });
+    if (micInputRef.current) {
+      void micInputRef.current.setEngine(next);
+    } else {
+      setMicActiveEngine(next);
+    }
+  }, [micActiveEngine]);
 
   const handleToggleMic = useCallback(() => {
     if (micInputRef.current && (micStatus === "listening" || micStatus === "requesting")) {
@@ -819,8 +848,10 @@ export function PianoPlayer({
       micInputRef.current.dispose();
       micInputRef.current = null;
     }
+    const desiredEngine: MicEngineSetting = settings.micEngine ?? "dsp";
     const mic = new MicrophonePitchInput({
       mode: "polyphonic",
+      engine: desiredEngine,
       sensitivity: settings.micSensitivity ?? "balanced",
       tuningA4Hz: settings.micTuningA4Hz ?? 440,
       onStatusChange: (status) => {
@@ -828,11 +859,24 @@ export function PianoPlayer({
         if (status !== "listening") {
           setMicLevel(0);
           setMicCalibrating(false);
+          setMicEngineLoading(false);
+          setMicPerfDegraded(false);
+        }
+      },
+      onEngineChange: (engine, loading) => {
+        setMicActiveEngine(engine);
+        setMicEngineLoading(loading);
+        if (engine === "dsp") {
+          setMicPerfDegraded(false);
         }
       },
       onPolyphonicTelemetry: (telemetry) => {
         setMicLevel(Math.min(1, telemetry.rms * 6.5));
         setMicCalibrating(telemetry.isCalibrating);
+        if (telemetry.activeEngine) {
+          setMicActiveEngine(telemetry.activeEngine);
+        }
+        setMicPerfDegraded(Boolean(telemetry.performanceDegraded));
       },
       onCalibrationComplete: () => {
         setMicCalibrating(false);
@@ -861,7 +905,23 @@ export function PianoPlayer({
     }
     micInputRef.current = mic;
     void mic.start();
-  }, [micStatus, playPracticeInput, settings.micSensitivity, settings.micTuningA4Hz, stopMicInput]);
+  }, [
+    micStatus,
+    playPracticeInput,
+    settings.micEngine,
+    settings.micSensitivity,
+    settings.micTuningA4Hz,
+    stopMicInput,
+  ]);
+
+  useEffect(() => {
+    const desiredEngine: MicEngineSetting = settings.micEngine ?? "dsp";
+    if (micInputRef.current) {
+      void micInputRef.current.setEngine(desiredEngine);
+    } else {
+      setMicActiveEngine(desiredEngine);
+    }
+  }, [settings.micEngine]);
 
   useEffect(() => {
     micInputRef.current?.setCalibration({
@@ -4266,6 +4326,10 @@ export function PianoPlayer({
       micLevel={micLevel}
       micCalibrating={micCalibrating}
       onCalibrateMicNoise={handleCalibrateMicNoise}
+      micEngine={micActiveEngine}
+      micEngineLoading={micEngineLoading}
+      micPerfDegraded={micPerfDegraded}
+      onToggleMicEngine={handleToggleMicEngine}
     />
     {isRealtimePractice && realtime.summary && (
       <PracticeSummaryCard

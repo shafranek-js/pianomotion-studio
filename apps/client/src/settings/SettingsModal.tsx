@@ -13,12 +13,14 @@ import {
   MIN_MIC_TUNING_A4_HZ,
   MAX_MIC_TUNING_A4_HZ,
   DEFAULT_MIC_TUNING_A4_HZ,
-  MIN_MIC_LATENCY_COMP_MS,
-  MAX_MIC_LATENCY_COMP_MS,
-  DEFAULT_MIC_LATENCY_COMP_MS,
+  MIN_MIC_LATENCY_OFFSET_MS,
+  MAX_MIC_LATENCY_OFFSET_MS,
+  DEFAULT_MIC_LATENCY_OFFSET_MS,
+  resolveEffectiveMicLatencyMs,
   type AppSettings,
   type CalculationEngine,
   type HandModel,
+  type MicEngineSetting,
   type MicSensitivitySetting,
   type SkinStyleSetting,
 } from "./types";
@@ -785,6 +787,30 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
                 </div>
 
                 <div>
+                  <label htmlFor="settings-mic-engine" style={{ display: "block", fontSize: "0.8rem", color: "var(--muted, #9fac9f)", marginBottom: "0.3rem" }}>
+                    {dict.settings.micEngine}:
+                  </label>
+                  <select
+                    id="settings-mic-engine"
+                    data-testid="settings-mic-engine"
+                    value={settings.micEngine ?? "dsp"}
+                    onChange={(e) => handleChange("micEngine", e.target.value as MicEngineSetting)}
+                    style={{
+                      width: "100%",
+                      background: "#19211d",
+                      color: "#edf2ed",
+                      border: "1px solid var(--border, #33423a)",
+                      borderRadius: "0.35rem",
+                      padding: "0.4rem 0.6rem",
+                      fontSize: "0.85rem",
+                    }}
+                  >
+                    <option value="dsp">{dict.settings.micEngineDsp}</option>
+                    <option value="ai">{dict.settings.micEngineAi}</option>
+                  </select>
+                </div>
+
+                <div>
                   <label htmlFor="settings-mic-sensitivity" style={{ display: "block", fontSize: "0.8rem", color: "var(--muted, #9fac9f)", marginBottom: "0.3rem" }}>
                     {dict.settings.micSensitivity}:
                   </label>
@@ -827,16 +853,24 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", color: "var(--muted, #9fac9f)", marginBottom: "0.3rem" }}>
                     <label htmlFor="settings-mic-latency">{dict.settings.micLatencyComp}:</label>
-                    <span style={{ color: "var(--mint, #a9d3bb)" }}>{settings.micLatencyCompensationMs ?? DEFAULT_MIC_LATENCY_COMP_MS} ms</span>
+                    <span style={{ color: "var(--mint, #a9d3bb)" }}>
+                      {(() => {
+                        const offset = settings.micLatencyOffsetMs ?? DEFAULT_MIC_LATENCY_OFFSET_MS;
+                        const effective = resolveEffectiveMicLatencyMs(settings.micEngine ?? "dsp", offset);
+                        return offset === 0
+                          ? `${effective} ms`
+                          : `${effective} ms (${offset > 0 ? `+${offset}` : offset} ms)`;
+                      })()}
+                    </span>
                   </div>
                   <input
                     id="settings-mic-latency"
                     type="range"
-                    min={MIN_MIC_LATENCY_COMP_MS}
-                    max={MAX_MIC_LATENCY_COMP_MS}
+                    min={MIN_MIC_LATENCY_OFFSET_MS}
+                    max={MAX_MIC_LATENCY_OFFSET_MS}
                     step={5}
-                    value={settings.micLatencyCompensationMs ?? DEFAULT_MIC_LATENCY_COMP_MS}
-                    onChange={(e) => handleChange("micLatencyCompensationMs", parseInt(e.target.value, 10))}
+                    value={settings.micLatencyOffsetMs ?? DEFAULT_MIC_LATENCY_OFFSET_MS}
+                    onChange={(e) => handleChange("micLatencyOffsetMs", parseInt(e.target.value, 10))}
                     style={{ width: "100%", accentColor: "var(--mint, #a9d3bb)" }}
                   />
                 </div>

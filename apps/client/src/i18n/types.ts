@@ -158,6 +158,9 @@ export interface SettingsTranslations {
   uiScaleHint: string;
   uiScaleReset: string;
   micPolyphonicTitle: string;
+  micEngine: string;
+  micEngineDsp: string;
+  micEngineAi: string;
   micSensitivity: string;
   micSensitivityLow: string;
   micSensitivityBalanced: string;
@@ -447,6 +450,11 @@ export interface PracticeTranslations {
   micCalibrate: string;
   micCalibrating: string;
   micCalibrateHint: string;
+  micEngineDspShort: string;
+  micEngineAiShort: string;
+  micEngineLoadingShort: string;
+  micEngineSwitchHint: string;
+  micPerfDegradedHint: string;
 }
 
 export interface InspectorTranslations {

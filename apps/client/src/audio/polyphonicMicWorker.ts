@@ -8,14 +8,26 @@ import {
   type NoiseCalibrationResult,
   type PolyphonicMicTelemetry,
 } from "./polyphonicMicTracker";
+import { parseBasicPitchWeights } from "./basicPitchWeights";
+import {
+  StreamingBasicPitchEngine,
+  type MicPolyphonicEngine,
+} from "./basicPitchEngine";
 
 export type PolyphonicMicWorkerRequest =
   | {
       readonly type: "init";
+      readonly engine?: MicPolyphonicEngine;
+      readonly weightsBuffer?: ArrayBuffer;
       readonly sensitivity?: MicSensitivityPreset;
       readonly tuningA4Hz?: number;
       readonly minMidi?: number;
       readonly maxMidi?: number;
+    }
+  | {
+      readonly type: "setEngine";
+      readonly engine: MicPolyphonicEngine;
+      readonly weightsBuffer?: ArrayBuffer;
     }
   | {
       readonly type: "audio";
@@ -61,32 +73,46 @@ export type PolyphonicMicWorkerResponse =
   | {
       readonly type: "calibrationComplete";
       readonly result: NoiseCalibrationResult;
+    }
+  | {
+      readonly type: "engineChanged";
+      readonly engine: MicPolyphonicEngine;
+      readonly fallbackReason?: string;
     };
 
-let analyzer: PolyphonicCqtAnalyzer | null = null;
-let tracker: PolyphonicMicTracker | null = null;
-let telemetryCounter = 0;
+let activeEngine: MicPolyphonicEngine = "dsp";
+let dspAnalyzer: PolyphonicCqtAnalyzer | null = null;
+let dspTracker: PolyphonicMicTracker | null = null;
+let aiEngine: StreamingBasicPitchEngine | null = null;
+
+let currentSensitivity: MicSensitivityPreset = "balanced";
+let currentTuningA4Hz = 440;
+let currentMinMidi: number | undefined;
+let currentMaxMidi: number | undefined;
+let currentScoreContext: ScoreInformedContext | null = null;
+let dspTelemetryCounter = 0;
 
 function postWorkerMessage(message: PolyphonicMicWorkerResponse): void {
   self.postMessage(message);
 }
 
-function ensureEngine(options?: {
-  sensitivity?: MicSensitivityPreset;
-  tuningA4Hz?: number;
-  minMidi?: number;
-  maxMidi?: number;
-}): { analyzer: PolyphonicCqtAnalyzer; tracker: PolyphonicMicTracker } {
-  if (!analyzer) {
-    analyzer = new PolyphonicCqtAnalyzer({
-      tuningA4Hz: options?.tuningA4Hz,
+function ensureDspEngine(): {
+  analyzer: PolyphonicCqtAnalyzer;
+  tracker: PolyphonicMicTracker;
+} {
+  if (!dspAnalyzer) {
+    dspAnalyzer = new PolyphonicCqtAnalyzer({
+      tuningA4Hz: currentTuningA4Hz,
     });
+    if (currentScoreContext) {
+      dspAnalyzer.setScoreContext(currentScoreContext);
+    }
   }
-  if (!tracker) {
-    tracker = new PolyphonicMicTracker({
-      sensitivity: options?.sensitivity,
-      minMidi: options?.minMidi,
-      maxMidi: options?.maxMidi,
+  if (!dspTracker) {
+    dspTracker = new PolyphonicMicTracker({
+      sensitivity: currentSensitivity,
+      minMidi: currentMinMidi,
+      maxMidi: currentMaxMidi,
       onNoteOn: (pitch, velocity, timeSeconds) => {
         postWorkerMessage({ type: "noteOn", pitch, velocity, timeSeconds });
       },
@@ -94,18 +120,84 @@ function ensureEngine(options?: {
         postWorkerMessage({ type: "noteOff", pitch, timeSeconds });
       },
       onTelemetry: (telemetry) => {
-        telemetryCounter += 1;
-        // Throttle UI level telemetry to ~15 Hz (every 3rd hop) unless calibrating
-        if (telemetry.isCalibrating || telemetryCounter % 3 === 0) {
-          postWorkerMessage({ type: "telemetry", telemetry });
+        dspTelemetryCounter += 1;
+        if (telemetry.isCalibrating || dspTelemetryCounter % 3 === 0) {
+          postWorkerMessage({
+            type: "telemetry",
+            telemetry: { ...telemetry, activeEngine: "dsp" },
+          });
         }
       },
       onCalibrationComplete: (result) => {
         postWorkerMessage({ type: "calibrationComplete", result });
       },
     });
+    if (currentScoreContext) {
+      dspTracker.setScoreContext(currentScoreContext);
+    }
   }
-  return { analyzer, tracker };
+  return { analyzer: dspAnalyzer, tracker: dspTracker };
+}
+
+function activateEngine(
+  requested: MicPolyphonicEngine,
+  weightsBuffer?: ArrayBuffer,
+): void {
+  // Release any held notes from previous engine cleanly before switching
+  dspTracker?.reset();
+  aiEngine?.reset();
+
+  if (requested === "ai") {
+    try {
+      if (!aiEngine) {
+        if (!weightsBuffer) {
+          throw new Error("Basic Pitch weights buffer is missing.");
+        }
+        const weights = parseBasicPitchWeights(weightsBuffer);
+        aiEngine = new StreamingBasicPitchEngine({
+          weights,
+          sensitivity: currentSensitivity,
+          tuningA4Hz: currentTuningA4Hz,
+          minMidi: currentMinMidi,
+          maxMidi: currentMaxMidi,
+          onNoteOn: (pitch, velocity, timeSeconds) => {
+            postWorkerMessage({ type: "noteOn", pitch, velocity, timeSeconds });
+          },
+          onNoteOff: (pitch, timeSeconds) => {
+            postWorkerMessage({ type: "noteOff", pitch, timeSeconds });
+          },
+          onTelemetry: (telemetry) => {
+            postWorkerMessage({ type: "telemetry", telemetry });
+          },
+          onCalibrationComplete: (result) => {
+            postWorkerMessage({ type: "calibrationComplete", result });
+          },
+        });
+      } else {
+        aiEngine.setSensitivity(currentSensitivity);
+        aiEngine.setTuningA4Hz(currentTuningA4Hz);
+      }
+      if (currentScoreContext) {
+        aiEngine.setScoreContext(currentScoreContext);
+      }
+      activeEngine = "ai";
+      postWorkerMessage({ type: "engineChanged", engine: "ai" });
+      return;
+    } catch (err) {
+      activeEngine = "dsp";
+      ensureDspEngine();
+      postWorkerMessage({
+        type: "engineChanged",
+        engine: "dsp",
+        fallbackReason: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+  }
+
+  activeEngine = "dsp";
+  ensureDspEngine();
+  postWorkerMessage({ type: "engineChanged", engine: "dsp" });
 }
 
 self.onmessage = (event: MessageEvent<PolyphonicMicWorkerRequest>) => {
@@ -114,77 +206,80 @@ self.onmessage = (event: MessageEvent<PolyphonicMicWorkerRequest>) => {
 
   switch (msg.type) {
     case "init": {
-      analyzer = new PolyphonicCqtAnalyzer({
-        tuningA4Hz: msg.tuningA4Hz,
-      });
-      tracker = new PolyphonicMicTracker({
-        sensitivity: msg.sensitivity,
-        minMidi: msg.minMidi,
-        maxMidi: msg.maxMidi,
-        onNoteOn: (pitch, velocity, timeSeconds) => {
-          postWorkerMessage({ type: "noteOn", pitch, velocity, timeSeconds });
-        },
-        onNoteOff: (pitch, timeSeconds) => {
-          postWorkerMessage({ type: "noteOff", pitch, timeSeconds });
-        },
-        onTelemetry: (telemetry) => {
-          telemetryCounter += 1;
-          if (telemetry.isCalibrating || telemetryCounter % 3 === 0) {
-            postWorkerMessage({ type: "telemetry", telemetry });
-          }
-        },
-        onCalibrationComplete: (result) => {
-          postWorkerMessage({ type: "calibrationComplete", result });
-        },
-      });
-      telemetryCounter = 0;
+      currentSensitivity = msg.sensitivity ?? "balanced";
+      currentTuningA4Hz = msg.tuningA4Hz ?? 440;
+      currentMinMidi = msg.minMidi;
+      currentMaxMidi = msg.maxMidi;
+      dspAnalyzer = null;
+      dspTracker = null;
+      aiEngine = null;
+      dspTelemetryCounter = 0;
+      activateEngine(msg.engine ?? "dsp", msg.weightsBuffer);
+      break;
+    }
+
+    case "setEngine": {
+      activateEngine(msg.engine, msg.weightsBuffer);
       break;
     }
 
     case "audio": {
-      const engine = ensureEngine();
-      engine.analyzer.processSamples(msg.samples, msg.sampleRate, (frame) => {
-        engine.tracker.pushFrame(frame);
-      });
+      if (activeEngine === "ai" && aiEngine) {
+        aiEngine.processSamples(msg.samples, msg.sampleRate);
+      } else {
+        const dsp = ensureDspEngine();
+        dsp.analyzer.processSamples(msg.samples, msg.sampleRate, (frame) => {
+          dsp.tracker.pushFrame(frame);
+        });
+      }
       break;
     }
 
     case "scoreContext": {
-      const engine = ensureEngine();
-      engine.analyzer.setScoreContext(msg.context);
-      engine.tracker.setScoreContext(msg.context);
+      currentScoreContext = msg.context;
+      dspAnalyzer?.setScoreContext(msg.context);
+      dspTracker?.setScoreContext(msg.context);
+      aiEngine?.setScoreContext(msg.context);
       break;
     }
 
     case "calibration": {
-      const engine = ensureEngine();
       if (msg.tuningA4Hz !== undefined) {
-        engine.analyzer.setTuningA4Hz(msg.tuningA4Hz);
+        currentTuningA4Hz = msg.tuningA4Hz;
+        dspAnalyzer?.setTuningA4Hz(msg.tuningA4Hz);
+        aiEngine?.setTuningA4Hz(msg.tuningA4Hz);
       }
       if (msg.sensitivity !== undefined) {
-        engine.tracker.setSensitivity(msg.sensitivity);
+        currentSensitivity = msg.sensitivity;
+        dspTracker?.setSensitivity(msg.sensitivity);
+        aiEngine?.setSensitivity(msg.sensitivity);
       }
       break;
     }
 
     case "startNoiseCalibration": {
-      const engine = ensureEngine();
-      engine.tracker.startNoiseCalibration(
-        msg.durationSec ?? 1.5,
-        engine.analyzer.getHopDurationMs(),
-      );
+      if (activeEngine === "ai" && aiEngine) {
+        aiEngine.startNoiseCalibration(msg.durationSec ?? 1.5);
+      } else {
+        const dsp = ensureDspEngine();
+        dsp.tracker.startNoiseCalibration(
+          msg.durationSec ?? 1.5,
+          dsp.analyzer.getHopDurationMs(),
+        );
+      }
       break;
     }
 
     case "notifyMetronomeClick": {
-      const engine = ensureEngine();
-      engine.tracker.notifyMetronomeClick();
+      dspTracker?.notifyMetronomeClick();
+      aiEngine?.notifyMetronomeClick();
       break;
     }
 
     case "reset": {
-      analyzer?.reset();
-      tracker?.reset();
+      dspAnalyzer?.reset();
+      dspTracker?.reset();
+      aiEngine?.reset();
       break;
     }
   }

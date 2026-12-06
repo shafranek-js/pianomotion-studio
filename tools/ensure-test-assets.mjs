@@ -59,6 +59,11 @@ const steps = [
     ready: soundfontPresent(),
     script: "tools/prepare-builtin-soundfont.mjs",
   },
+  {
+    name: "Basic Pitch model",
+    ready: existsSync(path.join(publicRoot, "models", "basic-pitch", "manifest.json")),
+    script: "tools/prepare-basic-pitch-model.mjs",
+  },
 ];
 
 let staged = 0;

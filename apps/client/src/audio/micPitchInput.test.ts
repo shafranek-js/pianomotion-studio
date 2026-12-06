@@ -354,6 +354,7 @@ describe("micPitchInput", () => {
           getUserMedia: vi.fn().mockResolvedValue(mockStream),
           audioContextFactory: () => mockContext,
           workerFactory: () => mockWorker,
+          loadBasicPitchWeights: vi.fn().mockResolvedValue(new Uint8Array(16)),
           onNoteOn: (pitch) => events.push(`on:${pitch}`),
           onNoteOff: (pitch) => events.push(`off:${pitch}`),
         });
@@ -363,6 +364,7 @@ describe("micPitchInput", () => {
         expect(mockGain.gain.value).toBe(0);
         expect(workerMessages[0]).toEqual({
           type: "init",
+          engine: "dsp",
           sensitivity: "high",
           tuningA4Hz: 442,
           minMidi: 21,
@@ -389,6 +391,14 @@ describe("micPitchInput", () => {
         workerHooks.onMessage?.({ data: { type: "noteOn", pitch: 48, velocity: 84, timeSeconds: 0.1 } } as MessageEvent);
         workerHooks.onMessage?.({ data: { type: "noteOn", pitch: 64, velocity: 90, timeSeconds: 0.1 } } as MessageEvent);
         expect(events).toEqual(["on:48", "on:64"]);
+
+        // Live-switch engine to AI -> loads weights lazily & posts setEngine with transferable weightsBuffer
+        await mic.setEngine("ai");
+        const setEngineMsg = workerMessages.find((m) => (m as { type: string }).type === "setEngine") as
+          | { type: string; engine: string; weightsBuffer?: ArrayBuffer }
+          | undefined;
+        expect(setEngineMsg?.engine).toBe("ai");
+        expect(setEngineMsg?.weightsBuffer?.byteLength).toBe(16);
 
         // stop() releases all active worker pitches so nothing sticks, terminates worker, stops worklet & tracks
         mic.stop();
