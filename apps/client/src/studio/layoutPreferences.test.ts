@@ -46,6 +46,7 @@ describe("studio layout preferences", () => {
       staffZoom: "auto",
       staffFingeringMode: "key",
       staffShowFallingNotesInSplit: false,
+      scaffoldingPreset: null,
     });
   });
 
@@ -147,6 +148,7 @@ describe("studio layout preferences", () => {
       staffZoom: "auto",
       staffFingeringMode: "key",
       staffShowFallingNotesInSplit: false,
+      scaffoldingPreset: null,
     });
   });
 

@@ -1,5 +1,8 @@
 export {
   DEFAULT_SETTINGS,
+  MIN_UI_SCALE,
+  MAX_UI_SCALE,
+  UI_SCALE_STEP,
   SETTINGS_STORAGE_KEY,
   SettingsSchema,
   KeyStyleSchema,
@@ -7,6 +10,7 @@ export {
   SoundTimbreSchema,
   RenderCapFpsSchema,
   SkinStyleSchema,
+  normalizeUiScale,
   sanitizeSettings,
   type Settings,
   type AppSettings,
@@ -20,6 +24,7 @@ export {
 
 export {
   SETTINGS_DB_KEY,
+  applyUiScaleToDocument,
   SettingsStore,
   settingsStore,
   initializeSettings,

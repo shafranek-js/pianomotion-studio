@@ -279,6 +279,124 @@
   align-self: stretch;
 }
 
+.fsrsCountPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(115, 212, 188, 0.4);
+  background: rgba(115, 212, 188, 0.14);
+  color: #73d4bc;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.fsrsList {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fsrsCard {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 9px;
+  border: 1px solid #303741;
+  border-radius: 7px;
+  background: #191d23;
+}
+
+.fsrsMeta {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fsrsBarSpan {
+  color: #e3e9ef;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.fsrsBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.fsrsAccuracyBadge,
+.fsrsDueBadge,
+.fsrsUpcomingBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.fsrsAccuracyBadge {
+  border: 1px solid #3a444f;
+  background: #20262d;
+  color: #c2cbd5;
+}
+
+.fsrsDueBadge {
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+}
+
+.fsrsUpcomingBadge {
+  border: 1px solid rgba(115, 212, 188, 0.35);
+  background: rgba(115, 212, 188, 0.1);
+  color: #73d4bc;
+}
+
+.fsrsActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fsrsPracticeButton {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid #356d61;
+  border-radius: 6px;
+  background: #1d4b43;
+  color: #e7fff8;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fsrsPracticeButton:hover:not(:disabled) {
+  border-color: #73d4bc;
+  background: #255d53;
+}
+
 @media (max-width: 420px) {
   .loopGrid {
     grid-template-columns: minmax(0, 1fr);

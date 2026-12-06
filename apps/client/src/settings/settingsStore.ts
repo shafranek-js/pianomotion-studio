@@ -1,6 +1,7 @@
 import {
   DEFAULT_SETTINGS,
   SETTINGS_STORAGE_KEY,
+  normalizeUiScale,
   sanitizeSettings,
   type Settings,
   type SettingsListener,
@@ -9,6 +10,22 @@ import { getDbSetting, saveDbSetting } from "../storage/projectDb.ts";
 import { normalizeStageAppearance } from "./stageAppearance";
 
 export const SETTINGS_DB_KEY = "app.settings";
+
+let lastAppliedUiScale: number | null = null;
+
+/** Applies the chrome-only UI scale CSS custom property and prompts stage resize when changed. */
+export function applyUiScaleToDocument(uiScale: number): void {
+  if (typeof document === "undefined") return;
+  const normalized = normalizeUiScale(uiScale);
+  document.documentElement.style.setProperty("--studio-ui-scale", String(normalized));
+  const changed = lastAppliedUiScale !== null && lastAppliedUiScale !== normalized;
+  lastAppliedUiScale = normalized;
+  if (changed && typeof window !== "undefined") {
+    const dispatch = () => window.dispatchEvent(new Event("resize"));
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(dispatch);
+    else dispatch();
+  }
+}
 
 let customStorage: Storage | null = null;
 
@@ -47,6 +64,7 @@ export class SettingsStore {
   constructor(storageKey = SETTINGS_STORAGE_KEY) {
     this.storageKey = storageKey;
     this.current = this.loadFromStorage();
+    applyUiScaleToDocument(this.current.uiScale);
   }
 
   /** Loads IndexedDB first and migrates the legacy localStorage value without deleting it. */
@@ -129,6 +147,7 @@ export class SettingsStore {
   }
 
   private notify(): void {
+    applyUiScaleToDocument(this.current.uiScale);
     const snapshot = this.getSettings();
     for (const listener of this.listeners) {
       try {

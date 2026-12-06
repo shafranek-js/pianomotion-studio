@@ -325,6 +325,7 @@ export class PianoScene3D {
   private readonly leftHandContactTargets: ImprovedHandContactTarget[] = [];
   private readonly rightHandContactTargets: ImprovedHandContactTarget[] = [];
   private readonly fallingNotes3D: FallingNotes3DView;
+  private readonly handsRoot = new THREE.Group();
   private readonly leftHand3D: Hand3DMeshGroup;
   private readonly rightHand3D: Hand3DMeshGroup;
   private poseTransformControls: TransformControls | null = null;
@@ -363,6 +364,7 @@ export class PianoScene3D {
   private showFingerLabels = false;
   private showFallingNotes = true;
   private fallingNotesOpacity = 1;
+  private showHands = true;
   private testingKeyContact = true;
   private currentTransportTime = 0;
   private leadInDurationSeconds = 2;
@@ -517,8 +519,11 @@ export class PianoScene3D {
       const initialRigModel = this.requestedHandModel === "anatomical" ? "anatomical" : "webxr";
       this.leftHand3D = new Hand3DMeshGroup("left", initialRigModel);
       this.rightHand3D = new Hand3DMeshGroup("right", initialRigModel);
-      this.scene.add(this.leftHand3D.group);
-      this.scene.add(this.rightHand3D.group);
+      this.handsRoot.name = "piano-hands-root";
+      this.handsRoot.add(this.leftHand3D.group);
+      this.handsRoot.add(this.rightHand3D.group);
+      this.syncHandsVisibility();
+      this.scene.add(this.handsRoot);
 
       this.setCameraPreset("concert");
       if (isDetailedHandModel(this.requestedHandModel) || this.requestedHandModel === RIGGED_EXPERIMENTAL_HAND_MODEL_ID) {
@@ -781,6 +786,10 @@ export class PianoScene3D {
       }
       this.fallingNotes3D.setBlocksDisplay(this.showFallingNotes, this.fallingNotesOpacity);
     }
+    if (settings.showHands !== undefined) {
+      this.showHands = settings.showHands;
+      this.syncHandsVisibility();
+    }
     if (settings.skinStyle !== undefined || settings.showHandShadow !== undefined) {
       this.skinSettings = normalizeSkinSettings({
         ...this.skinSettings,
@@ -1020,6 +1029,7 @@ export class PianoScene3D {
       this.poseEditActive = false;
       this.poseEditTimepoint = null;
       this.poseEditUndoStack.length = 0;
+      this.syncHandsVisibility();
       this.renderFrame();
       return;
     }
@@ -1040,6 +1050,7 @@ export class PianoScene3D {
     }
     this.poseEditActive = true;
     this.poseEditUndoStack.length = 0;
+    this.syncHandsVisibility();
     this.setPoseEditTarget(this.poseEditSide, this.poseEditBoneName);
     this.syncPoseMarkers();
     this.renderFrame();
@@ -1298,6 +1309,10 @@ export class PianoScene3D {
     for (const marker of this.poseMarkers.values()) marker.visible = false;
   }
 
+  private syncHandsVisibility(): void {
+    this.handsRoot.visible = this.showHands || this.poseEditActive;
+  }
+
   private applyHandModelSelection(): void {
     if (!isDetailedHandModel(this.requestedHandModel)) {
       this.leftHand3D.setHandModel(this.requestedHandModel);
@@ -1307,6 +1322,7 @@ export class PianoScene3D {
       } else {
         this.clearBundledLeadInPose();
       }
+      this.syncHandsVisibility();
       return;
     }
     this.clearBundledLeadInPose();
@@ -1318,6 +1334,7 @@ export class PianoScene3D {
       this.requestedHandModel,
       this.selectImprovedLod(this.rightHand3D),
     );
+    this.syncHandsVisibility();
   }
 
   private clearBundledLeadInPose(): void {
@@ -1760,6 +1777,7 @@ export class PianoScene3D {
         );
       }
     }
+    this.syncHandsVisibility();
     const finishedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     this.recordHandUpdate(Math.max(0, finishedAt - startedAt));
   }

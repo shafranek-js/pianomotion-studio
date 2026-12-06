@@ -4,6 +4,8 @@ import {
   Hand,
   ListMusic,
   Metronome,
+  Mic,
+  MicOff,
   Music,
   Pause,
   Play,
@@ -24,6 +26,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useI18n } from "../i18n";
+import type { MicInputStatus } from "../audio/micPitchInput";
 import type { PlayAlongHandMode, PlayAlongState, PlayAlongStep } from "../player/playAlongEngine";
 import type {
   MeasurePracticeStats,
@@ -103,6 +106,10 @@ export interface PlayAlongTransportProps {
   onStartWeakQueue?: () => void;
   onNextWeakRange?: () => void;
   onExitWeakQueue?: () => void;
+  // Wave 4 additions: Opt-In Monophonic Mic Input (Beta)
+  micStatus?: MicInputStatus;
+  onToggleMic?: () => void;
+  micMonoNotice?: boolean;
 }
 
 const PITCH_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
@@ -192,8 +199,11 @@ export function PlayAlongTransport({
   onStartWeakQueue,
   onNextWeakRange,
   onExitWeakQueue,
+  micStatus = "idle",
+  onToggleMic,
+  micMonoNotice = false,
 }: PlayAlongTransportProps) {
-  const { t } = useI18n();
+  const { dict, t } = useI18n();
   const isRealtimeMode = practiceMode === "flow" || practiceMode === "perform";
   const isRealtimeActive = realtimeState === "playing" || realtimeState === "count_in";
   const progressPercent = totalSteps > 0 ? Math.round(((currentStepIndex + 1) / totalSteps) * 100) : 0;
@@ -976,6 +986,47 @@ export function PlayAlongTransport({
             />
             Auto-play other hand
           </label>
+        )}
+
+        {/* Opt-In Monophonic Microphone Input (Beta) */}
+        {onToggleMic && (
+          <button
+            type="button"
+            className={`studio-transport-controls__toggle-btn studio-play-along-mic-btn ${
+              micStatus === "listening"
+                ? "is-listening is-active"
+                : micStatus === "requesting"
+                  ? "is-requesting"
+                  : micStatus === "denied" || micStatus === "error"
+                    ? "is-denied"
+                    : ""
+            } ${micMonoNotice ? "is-mono-notice" : ""}`}
+            aria-pressed={micStatus === "listening" || micStatus === "requesting"}
+            disabled={micStatus === "unsupported"}
+            onClick={onToggleMic}
+            title={micMonoNotice ? dict.practice.micInputMonoNotice : dict.practice.micInputHint}
+            data-testid="play-along-mic-toggle"
+            data-mic-status={micStatus}
+            data-mic-mono-notice={micMonoNotice ? "true" : undefined}
+          >
+            {micStatus === "listening" && (
+              <span className="studio-play-along-mic-btn__dot" aria-hidden="true" />
+            )}
+            {micStatus === "denied" || micStatus === "unsupported" || micStatus === "error" ? (
+              <MicOff size={13} aria-hidden="true" />
+            ) : (
+              <Mic size={13} aria-hidden="true" />
+            )}
+            <span>
+              {micStatus === "listening"
+                ? dict.practice.micInputListening
+                : micStatus === "denied"
+                  ? dict.practice.micInputDenied
+                  : micStatus === "unsupported"
+                    ? dict.practice.micInputUnsupported
+                    : dict.practice.micInputLabel}
+            </span>
+          </button>
         )}
 
         {/* MIDI Connection Indicator / Button */}

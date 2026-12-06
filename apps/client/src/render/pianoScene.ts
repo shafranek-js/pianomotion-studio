@@ -27,6 +27,7 @@ export interface PianoSceneDisplaySettings {
   showNoteNames?: boolean;
   showFallingNotes?: boolean;
   fallingNotesOpacity?: number;
+  showHands?: boolean;
   skinStyle?: SkinStyle;
   handModel?: HandModelId;
   testingHandMaterial?: "original" | "no-normal" | "no-albedo" | "clay";
@@ -240,6 +241,7 @@ export class PianoScene {
     showNoteNames: false,
     showFallingNotes: true,
     fallingNotesOpacity: 1,
+    showHands: true,
     skinStyle: "cartoon",
     showHandShadow: true,
     renderCapFps: 60,
@@ -700,9 +702,12 @@ export class PianoScene {
       this.fallingNotesView.setSelectionMarquee(null);
       this.pointerSelection = null;
     }
-    if (wasActive !== options.active && !this.displaySettings.showFallingNotes) {
-      this.fallingNotesView.visible = options.active;
-      this.resize();
+    if (wasActive !== options.active) {
+      this.handsView.visible = this.displaySettings.showHands || options.active;
+      if (!this.displaySettings.showFallingNotes) {
+        this.fallingNotesView.visible = options.active;
+        this.resize();
+      }
     }
     this.sync3DVisibility();
     this.update(this.currentTransportTime, this.lastActiveNotes);
@@ -1057,11 +1062,16 @@ export class PianoScene {
       typeof requestedOpacity === "number" && Number.isFinite(requestedOpacity)
         ? Math.min(1, Math.max(0, requestedOpacity))
         : this.displaySettings.fallingNotesOpacity;
+    const nextShowHands =
+      settings.showHands !== undefined
+        ? settings.showHands
+        : this.displaySettings.showHands;
     this.displaySettings = {
       ...this.displaySettings,
       ...settings,
       showFallingNotes: nextShowFallingNotes,
       fallingNotesOpacity: nextFallingNotesOpacity,
+      showHands: nextShowHands,
       stageAppearance: normalizeStageAppearance(settings.stageAppearance ?? this.displaySettings.stageAppearance),
       renderCapFps:
         requestedCap === 0 || requestedCap === 30 || requestedCap === 60 || requestedCap === 120
@@ -1078,6 +1088,7 @@ export class PianoScene {
     });
     this.fallingNotesView.visible = nextEffectiveShowFallingNotes;
     this.fallingNotesView.alpha = this.displaySettings.fallingNotesOpacity;
+    this.handsView.visible = this.displaySettings.showHands || this.fingeringEditor.active;
     this.handsView.setShowFingerLabels(this.displaySettings.showFingerLabels);
     const currentSkin = this.handsView.getSkinSettings();
     this.handsView.setSkinSettings({

@@ -1,4 +1,5 @@
 import { getDbSetting, saveDbSetting } from "../storage/index.ts";
+import { isScaffoldingPresetId } from "./scaffoldingPresets.ts";
 import type {
   InspectorTab,
   StaffFingeringMode,
@@ -24,6 +25,7 @@ export const DEFAULT_STUDIO_LAYOUT_PREFERENCES: StudioLayoutPreferences = {
   staffZoom: "auto",
   staffFingeringMode: "key",
   staffShowFallingNotesInSplit: false,
+  scaffoldingPreset: null,
 };
 
 const inspectorTabs: readonly InspectorTab[] = ["scene", "pianist", "audio", "diagnostics"];
@@ -77,6 +79,9 @@ export function sanitizeStudioLayoutPreferences(value: unknown): StudioLayoutPre
   const staffFingeringMode = staffFingeringModes.includes(value.staffFingeringMode as StaffFingeringMode)
     ? value.staffFingeringMode as StaffFingeringMode
     : DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffFingeringMode;
+  const scaffoldingPreset = isScaffoldingPresetId(value.scaffoldingPreset)
+    ? value.scaffoldingPreset
+    : DEFAULT_STUDIO_LAYOUT_PREFERENCES.scaffoldingPreset;
 
   return {
     activePanel,
@@ -92,6 +97,7 @@ export function sanitizeStudioLayoutPreferences(value: unknown): StudioLayoutPre
     staffZoom: sanitizeStaffZoom(value.staffZoom),
     staffFingeringMode,
     staffShowFallingNotesInSplit: value.staffShowFallingNotesInSplit === true,
+    scaffoldingPreset,
   };
 }
 

@@ -51,6 +51,12 @@ import {
   type StaffGradedNoteOverlayInput,
   type StaffMeasureHeatmapOverlayInput,
 } from "./staffPracticeOverlays";
+import {
+  renderGuideNotesOverlay,
+  renderIntervalArcsOverlay,
+  renderStudyMaskOverlay,
+  type StaffStudyMaskMode,
+} from "./studyMasks";
 import { TempoTimeline } from "./tempoTimeline";
 import styles from "./StaffRibbon.module.css";
 
@@ -101,6 +107,84 @@ export interface StaffRibbonProps {
   readonly gradedNotes?: ReadonlyMap<string, StaffGradedNoteOverlayInput> | null;
   readonly measureHeatmap?: readonly StaffMeasureHeatmapOverlayInput[] | null;
   readonly countInBeat?: number | null;
+  readonly studyMaskMode?: StaffStudyMaskMode;
+  readonly studyMaskActive?: boolean;
+  readonly showGuideNotes?: boolean;
+  readonly showIntervalArcs?: boolean;
+}
+
+const STUDY_MASK_TIME_EPSILON = 1e-4;
+const STUDY_MASK_FLASH_HIDE_THRESHOLD = 0.35;
+
+function findStudyMaskMeasureIndex(
+  measures: readonly EngravedMeasureBox[],
+  currentTimeSeconds: number,
+): number {
+  const maxIndex = measures.length - 1;
+  if (maxIndex <= 0 || !Number.isFinite(currentTimeSeconds)) {
+    return 0;
+  }
+
+  for (let i = 0; i < measures.length; i += 1) {
+    const m = measures[i]!;
+    if (
+      currentTimeSeconds >= m.startSeconds - STUDY_MASK_TIME_EPSILON &&
+      currentTimeSeconds < m.endSeconds - STUDY_MASK_TIME_EPSILON
+    ) {
+      return i;
+    }
+  }
+
+  for (let i = 0; i < measures.length; i += 1) {
+    const m = measures[i]!;
+    if (
+      currentTimeSeconds >= m.startSeconds - STUDY_MASK_TIME_EPSILON &&
+      currentTimeSeconds < m.endSeconds + STUDY_MASK_TIME_EPSILON
+    ) {
+      return i;
+    }
+  }
+
+  if (currentTimeSeconds < measures[0]!.startSeconds) {
+    return 0;
+  }
+  if (currentTimeSeconds >= measures[maxIndex]!.endSeconds) {
+    return maxIndex;
+  }
+
+  let fallback = 0;
+  for (let i = 0; i < measures.length; i += 1) {
+    if (measures[i]!.startSeconds <= currentTimeSeconds) {
+      fallback = i;
+    }
+  }
+  return Math.max(0, Math.min(maxIndex, fallback));
+}
+
+function computeStudyMaskKey(
+  measures: readonly EngravedMeasureBox[],
+  currentTimeSeconds: number,
+  mode: StaffStudyMaskMode,
+  active: boolean,
+): string {
+  if (mode === "off" || measures.length === 0) {
+    return `${mode}|${active ? 1 : 0}|-1|0`;
+  }
+  const activeIdx = findStudyMaskMeasureIndex(measures, currentTimeSeconds);
+  let flashHidden = false;
+  if (mode === "flash_measure") {
+    const activeMeasure = measures[activeIdx]!;
+    const measureDuration = Math.max(
+      0.05,
+      activeMeasure.endSeconds - activeMeasure.startSeconds,
+    );
+    const progress = Number.isFinite(currentTimeSeconds)
+      ? (currentTimeSeconds - activeMeasure.startSeconds) / measureDuration
+      : 0;
+    flashHidden =
+      active && progress >= STUDY_MASK_FLASH_HIDE_THRESHOLD && progress < 1.0;
+  }
+  return `${mode}|${active ? 1 : 0}|${activeIdx}|${flashHidden ? 1 : 0}`;
 }
 
 const SINGLE_LINE_SHEET_MAX_WIDTH = 1_000_000;
@@ -363,6 +447,10 @@ export function StaffRibbon({
   gradedNotes = null,
   measureHeatmap = null,
   countInBeat = null,
+  studyMaskMode = "off",
+  studyMaskActive = false,
+  showGuideNotes = false,
+  showIntervalArcs = false,
 }: StaffRibbonProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sheetStageRef = useRef<HTMLDivElement | null>(null);
@@ -388,6 +476,16 @@ export function StaffRibbon({
   const lastClickedMeasureRef = useRef<EngravedMeasureBox | null>(null);
   const practiceLoopRef = useRef<PracticeLoop | null>(practiceLoop);
   const wrongNoteEventRef = useRef<StaffWrongNoteEvent | null>(wrongNoteEvent);
+  const studyMaskModeRef = useRef<StaffStudyMaskMode>(studyMaskMode);
+  const studyMaskActiveRef = useRef<boolean>(studyMaskActive);
+  const lastStudyMaskKeyRef = useRef<string>("__init__");
+  const currentTimeRef = useRef<number>(currentTime);
+  const getLiveTimeRef = useRef<(() => number) | undefined>(getLiveTime);
+
+  useEffect(() => {
+    currentTimeRef.current = currentTime;
+    getLiveTimeRef.current = getLiveTime;
+  }, [currentTime, getLiveTime]);
 
   useEffect(() => {
     wrongNoteEventRef.current = wrongNoteEvent;
@@ -808,6 +906,7 @@ export function StaffRibbon({
         lastPlayheadXRef.current = null;
         lastPlayheadSystemRef.current = null;
         lastLiveHighlightKeyRef.current = "__dirty__";
+        lastStudyMaskKeyRef.current = "__dirty__";
 
         // 5. Render active A-B loop overlay if configured
         renderAbLoopOverlay(
@@ -901,6 +1000,43 @@ export function StaffRibbon({
     if (!container) return;
     renderMeasureHeatmapOverlay(container, measuresRef.current, measureHeatmap);
   }, [measureHeatmap, renderVersion]);
+
+  useEffect(() => {
+    const container = osmdHostRef.current;
+    if (!container) return;
+    renderGuideNotesOverlay(container, noteheadsRef.current, showGuideNotes);
+  }, [showGuideNotes, renderVersion]);
+
+  useEffect(() => {
+    const container = osmdHostRef.current;
+    if (!container) return;
+    renderIntervalArcsOverlay(container, noteheadsRef.current, showIntervalArcs);
+  }, [showIntervalArcs, renderVersion]);
+
+  useEffect(() => {
+    studyMaskModeRef.current = studyMaskMode;
+    studyMaskActiveRef.current = studyMaskActive;
+    lastStudyMaskKeyRef.current = "__dirty__";
+    const container = osmdHostRef.current;
+    if (!container) return;
+    const liveTime = Math.max(
+      0,
+      getLiveTimeRef.current ? getLiveTimeRef.current() : currentTimeRef.current,
+    );
+    const measures = measuresRef.current;
+    lastStudyMaskKeyRef.current = computeStudyMaskKey(
+      measures,
+      liveTime,
+      studyMaskMode,
+      studyMaskActive,
+    );
+    renderStudyMaskOverlay(container, {
+      measures,
+      currentTimeSeconds: liveTime,
+      maskMode: studyMaskMode,
+      isPlayingOrActive: studyMaskActive,
+    });
+  }, [studyMaskMode, studyMaskActive, renderVersion]);
 
   // Play Along live notehead highlight + ghost red wrong-note overlay
   useEffect(() => {
@@ -1148,6 +1284,30 @@ export function StaffRibbon({
               completed: [],
               ghost,
               theme: resolvedTheme,
+            });
+          }
+        }
+      }
+
+      // Study mask overlay (lookahead / flash_measure), deduplicated by measure and 0.35 flash threshold
+      const activeStudyMaskMode = studyMaskModeRef.current;
+      if (activeStudyMaskMode !== "off" && osmdHostRef.current) {
+        const measures = measuresRef.current;
+        if (measures.length > 0) {
+          const isMaskActive = studyMaskActiveRef.current;
+          const nextStudyMaskKey = computeStudyMaskKey(
+            measures,
+            liveTime,
+            activeStudyMaskMode,
+            isMaskActive,
+          );
+          if (nextStudyMaskKey !== lastStudyMaskKeyRef.current) {
+            lastStudyMaskKeyRef.current = nextStudyMaskKey;
+            renderStudyMaskOverlay(osmdHostRef.current, {
+              measures,
+              currentTimeSeconds: liveTime,
+              maskMode: activeStudyMaskMode,
+              isPlayingOrActive: isMaskActive,
             });
           }
         }

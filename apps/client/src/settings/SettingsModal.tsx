@@ -6,7 +6,15 @@ import {
   resetToDefaultsPersisted,
   subscribeSettings,
 } from "./settingsStore";
-import type { AppSettings, CalculationEngine, HandModel, SkinStyleSetting } from "./types";
+import {
+  MIN_UI_SCALE,
+  MAX_UI_SCALE,
+  UI_SCALE_STEP,
+  type AppSettings,
+  type CalculationEngine,
+  type HandModel,
+  type SkinStyleSetting,
+} from "./types";
 import { getStorageQuota, clearSessionSnapshot } from "../storage";
 import {
   listSoundFontAssets,
@@ -347,6 +355,57 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
                     );
                   })}
                 </select>
+              </div>
+
+              <div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", marginBottom: "0.3rem" }}>
+                  <label htmlFor="settings-ui-scale" style={{ fontSize: "0.8rem", color: "var(--muted, #9fac9f)" }}>
+                    {dict.settings.uiScale}: <strong style={{ color: "#edf2ed", fontVariantNumeric: "tabular-nums" }}>{Math.round(settings.uiScale * 100)}%</strong>
+                  </label>
+                  {Math.abs(settings.uiScale - 1) > 1e-4 && (
+                    <button
+                      type="button"
+                      data-testid="settings-ui-scale-reset"
+                      onClick={() => void handleChange("uiScale", 1.0)}
+                      style={{
+                        background: "rgba(115, 212, 188, 0.12)",
+                        color: "var(--mint, #73d4bc)",
+                        border: "1px solid rgba(115, 212, 188, 0.4)",
+                        borderRadius: "0.3rem",
+                        padding: "0.15rem 0.5rem",
+                        minHeight: "26px",
+                        minWidth: "auto",
+                        fontSize: "0.74rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {dict.settings.uiScaleReset}
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                  <span style={{ fontSize: "0.74rem", color: "var(--muted, #9fac9f)", fontVariantNumeric: "tabular-nums" }}>
+                    {Math.round(MIN_UI_SCALE * 100)}%
+                  </span>
+                  <input
+                    id="settings-ui-scale"
+                    data-testid="settings-ui-scale"
+                    type="range"
+                    min={MIN_UI_SCALE}
+                    max={MAX_UI_SCALE}
+                    step={UI_SCALE_STEP}
+                    value={settings.uiScale}
+                    onChange={(e) => void handleChange("uiScale", Number(e.target.value))}
+                    style={{ flex: "1 1 auto", accentColor: "var(--mint, #73d4bc)", cursor: "pointer" }}
+                  />
+                  <span style={{ fontSize: "0.74rem", color: "var(--muted, #9fac9f)", fontVariantNumeric: "tabular-nums" }}>
+                    {Math.round(MAX_UI_SCALE * 100)}%
+                  </span>
+                </div>
+                <div style={{ marginTop: "0.25rem", fontSize: "0.75rem", color: "var(--muted, #9fac9f)", lineHeight: 1.4 }}>
+                  {dict.settings.uiScaleHint}
+                </div>
               </div>
 
               <div>

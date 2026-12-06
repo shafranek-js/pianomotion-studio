@@ -154,6 +154,9 @@ export interface SettingsTranslations {
   languageDe: string;
   languageEs: string;
   languageIt: string;
+  uiScale: string;
+  uiScaleHint: string;
+  uiScaleReset: string;
   keyStyle: string;
   realisticKeys: string;
   equalKeys: string;
@@ -393,6 +396,46 @@ export interface PracticeTranslations {
   measureLabel: string;
   measureHeatmapBar: string;
   noWeakMeasures: string;
+  scaffoldingLabel: string;
+  scaffoldingGuided: string;
+  scaffoldingBridge: string;
+  scaffoldingSheet: string;
+  scaffoldingSightRead: string;
+  scaffoldingHintBadge: string;
+  scaffoldingHintAction: string;
+  studyMaskLabel: string;
+  studyMaskOff: string;
+  studyMaskLookahead: string;
+  studyMaskFlash: string;
+  studyGuideNotes: string;
+  studyIntervalArcs: string;
+  prePlayBriefButton: string;
+  prePlayBriefTitle: string;
+  prePlayBriefKey: string;
+  prePlayBriefRange: string;
+  prePlayBriefHarmony: string;
+  prePlayBriefWatchOut: string;
+  prePlayBriefNoAlerts: string;
+  prePlayBriefStart: string;
+  prePlayBriefPauseTimer: string;
+  prePlayBriefResumeTimer: string;
+  prePlayBriefResetTimer: string;
+  prePlayBriefRightHand: string;
+  prePlayBriefLeftHand: string;
+  prePlayBriefAccidentals: string;
+  prePlayBriefClose: string;
+  fsrsSectionTitle: string;
+  fsrsDueBadge: string;
+  fsrsUpcomingBadge: string;
+  fsrsEmpty: string;
+  fsrsPracticeCard: string;
+  fsrsRemoveCard: string;
+  micInputLabel: string;
+  micInputHint: string;
+  micInputListening: string;
+  micInputDenied: string;
+  micInputUnsupported: string;
+  micInputMonoNotice: string;
 }
 
 export interface InspectorTranslations {

@@ -45,15 +45,14 @@
 .toolbar {
   box-sizing: border-box;
   flex: 0 0 auto;
+  zoom: var(--studio-ui-scale, 1);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   min-height: 34px;
-  padding: 3px 10px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  padding: 4px 10px;
+  overflow: visible;
   font-size: 11.5px;
   line-height: 1;
 }
@@ -280,11 +279,16 @@
 .toolbarSelect {
   box-sizing: border-box;
   flex: 0 0 auto;
-  height: 24px;
+  width: auto;
+  min-width: 0;
+  max-width: 148px;
+  min-height: 0;
+  height: 26px;
   padding: 0 6px;
-  border-radius: 5px;
+  border-radius: 6px;
   font: inherit;
   font-weight: 600;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -408,22 +412,22 @@
   filter: invert(90%) hue-rotate(180deg) brightness(1.2);
 }
 
-.osmdDark :global(svg path[fill="none"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)),
-.osmdDarkVertical :global(svg path[fill="none"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *)) {
+.osmdDark :global(svg path[fill="none"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *):not(.pm-osmd-study-mask-overlay *):not(.pm-osmd-guide-overlay *):not(.pm-osmd-interval-overlay *)),
+.osmdDarkVertical :global(svg path[fill="none"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *):not(.pm-osmd-study-mask-overlay *):not(.pm-osmd-guide-overlay *):not(.pm-osmd-interval-overlay *)) {
   stroke: #9ca3af !important;
   stroke-width: 1px !important;
 }
 
-.osmdDark :global(svg rect[width="1"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *):not(.pm-osmd-heatmap-overlay *):not(.pm-osmd-grade-overlay *)),
-.osmdDarkVertical :global(svg rect[width="1"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *):not(.pm-osmd-heatmap-overlay *):not(.pm-osmd-grade-overlay *)) {
+.osmdDark :global(svg rect[width="1"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *):not(.pm-osmd-heatmap-overlay *):not(.pm-osmd-grade-overlay *):not(.pm-osmd-study-mask-overlay *):not(.pm-osmd-guide-overlay *):not(.pm-osmd-interval-overlay *)),
+.osmdDarkVertical :global(svg rect[width="1"]:not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *):not(.pm-osmd-heatmap-overlay *):not(.pm-osmd-grade-overlay *):not(.pm-osmd-study-mask-overlay *):not(.pm-osmd-guide-overlay *):not(.pm-osmd-interval-overlay *)) {
   fill: #9ca3af !important;
   width: 1px !important;
   stroke: none !important;
   stroke-width: 0px !important;
 }
 
-.osmdDark :global(svg rect:not([width="1"]):not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *):not(.pm-osmd-heatmap-overlay *):not(.pm-osmd-grade-overlay *)),
-.osmdDarkVertical :global(svg rect:not([width="1"]):not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *):not(.pm-osmd-heatmap-overlay *):not(.pm-osmd-grade-overlay *)) {
+.osmdDark :global(svg rect:not([width="1"]):not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *):not(.pm-osmd-heatmap-overlay *):not(.pm-osmd-grade-overlay *):not(.pm-osmd-study-mask-overlay *):not(.pm-osmd-guide-overlay *):not(.pm-osmd-interval-overlay *)),
+.osmdDarkVertical :global(svg rect:not([width="1"]):not(.vf-note *):not(.vf-stavenote *):not(.vf-stem *):not(.vf-notehead *):not(.vf-flag *):not(.pm-osmd-heatmap-overlay *):not(.pm-osmd-grade-overlay *):not(.pm-osmd-study-mask-overlay *):not(.pm-osmd-guide-overlay *):not(.pm-osmd-interval-overlay *)) {
   fill: #9ca3af !important;
   stroke: none !important;
   stroke-width: 0px !important;

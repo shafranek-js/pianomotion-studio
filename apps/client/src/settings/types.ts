@@ -4,6 +4,15 @@ import { M1KeyStyleSchema, type M1KeyStyle } from "@handthesia/contracts";
 import { normalizeStageAppearance, type StageAppearance } from "./stageAppearance";
 
 export const SETTINGS_STORAGE_KEY = "handthesia:settings";
+export const MIN_UI_SCALE = 0.75;
+export const MAX_UI_SCALE = 1.15;
+export const UI_SCALE_STEP = 0.05;
+
+export function normalizeUiScale(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 1.0;
+  const clamped = Math.min(MAX_UI_SCALE, Math.max(MIN_UI_SCALE, value));
+  return Math.round(Math.round(clamped / UI_SCALE_STEP) * UI_SCALE_STEP * 100) / 100;
+}
 
 export type AppLanguage = "en" | "cs" | "uk" | "de" | "es" | "it";
 export const AppLanguageSchema = z.enum(["en", "cs", "uk", "de", "es", "it"]);
@@ -55,6 +64,7 @@ export interface Settings {
   /** Visual environment preference; absent in settings saved by older versions. */
   stageAppearance?: StageAppearance;
   language: AppLanguage;
+  uiScale: number;
   keyStyle: "realistic" | "equal";
   calculationEngine: "python" | "typescript";
   playbackSpeed: number;
@@ -91,6 +101,7 @@ export type AppSettings = Settings;
 export const SettingsSchema = z.object({
   stageAppearance: z.unknown().transform(normalizeStageAppearance).default(() => normalizeStageAppearance(undefined)),
   language: AppLanguageSchema.default("en"),
+  uiScale: z.number().min(MIN_UI_SCALE).max(MAX_UI_SCALE).default(1.0),
   keyStyle: KeyStyleSchema.default("realistic"),
   calculationEngine: CalculationEngineSchema.default("typescript"),
   playbackSpeed: z.number().min(0.25).max(2.0).default(1.0),
@@ -122,6 +133,7 @@ export const SettingsSchema = z.object({
 export const DEFAULT_SETTINGS: Settings = {
   stageAppearance: normalizeStageAppearance(undefined),
   language: "en",
+  uiScale: 1.0,
   keyStyle: "realistic",
   calculationEngine: "typescript",
   playbackSpeed: 1.0,
@@ -160,6 +172,8 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
     raw.language && AppLanguageSchema.safeParse(raw.language).success
       ? (raw.language as AppLanguage)
       : DEFAULT_SETTINGS.language;
+
+  const uiScale = normalizeUiScale(raw.uiScale);
 
   const keyStyle: "realistic" | "equal" =
     raw.keyStyle === "equal" || raw.keyStyle === "realistic"
@@ -271,6 +285,7 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
   return {
     stageAppearance: normalizeStageAppearance(raw.stageAppearance),
     language,
+    uiScale,
     keyStyle,
     calculationEngine,
     playbackSpeed,

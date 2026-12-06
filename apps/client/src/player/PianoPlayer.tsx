@@ -113,7 +113,16 @@ import {
 import { StudioWorkspace } from "../studio/StudioWorkspace";
 import { ProjectPackageExportDialog } from "../studio/ProjectPackageExportDialog";
 import { StaffActions } from "../notation/StaffActions";
+import type { StaffStudyMaskMode } from "../notation/studyMasks";
+import { buildPrePlayBrief } from "../notation/prePlayBrief";
 import { useNoteAudition } from "../notation/useNoteAudition";
+import { PrePlayBriefModal } from "../studio/PrePlayBriefModal";
+import {
+  SCAFFOLDING_PRESETS,
+  SHEET_HAND_HINT_DELAY_MS,
+  resolveEffectiveShowHands,
+  type ScaffoldingPresetId,
+} from "../studio/scaffoldingPresets";
 import { useI18n } from "../i18n";
 import { runWorkerJob } from "./workerJob";
 import type { SaveResult, SaveSession } from "./saveResult";
@@ -121,11 +130,18 @@ import { MotionStreamController, type MotionStreamFlight } from "./motionStreamC
 import { motionPlaybackWindow, MOTION_REQUEST_SECONDS, MOTION_RETENTION_AHEAD_SECONDS } from "./motionPlaybackPolicy";
 import { VideoExportModal, type ExportSceneDataSource } from "../export";
 import { getSharedWebMidiInputManager, type WebMidiInputStatus } from "../midi";
+import { MicrophonePitchInput, type MicInputStatus } from "../audio/micPitchInput";
 import { PlayAlongEngine, type PlayAlongHandMode, type PlayAlongState, type PlayAlongStep } from "./playAlongEngine";
 import { PlayAlongTransport } from "../studio/PlayAlongTransport";
 import { PracticeSummaryCard } from "../studio/PracticeSummaryCard";
 import type { RealtimePracticeEngine } from "./realtimePracticeEngine";
 import type { PlayAlongPracticeMode, WeakMeasureRange } from "./practiceScoring";
+import {
+  loadFsrsCards,
+  recordMeasureHeatmapToFsrs,
+  removeFsrsCard,
+  type FsrsMeasureCard,
+} from "./fsrsReviewStore";
 import { useRealtimePractice } from "./useRealtimePractice";
 import { TempoTimeline } from "../notation/tempoTimeline";
 import { applyFingeringOverlayToMusicXml } from "../notation/musicXmlFingeringOverlay";
@@ -220,6 +236,7 @@ type StaffPreferenceFields = Pick<
   | "staffZoom"
   | "staffFingeringMode"
   | "staffShowFallingNotesInSplit"
+  | "scaffoldingPreset"
 >;
 
 declare global {
@@ -614,6 +631,19 @@ export function PianoPlayer({
   const [staffShowFallingNotesInSplit, setStaffShowFallingNotesInSplit] = useState<boolean>(
     DEFAULT_STUDIO_LAYOUT_PREFERENCES.staffShowFallingNotesInSplit,
   );
+  const [scaffoldingPreset, setScaffoldingPreset] = useState<ScaffoldingPresetId | null>(
+    DEFAULT_STUDIO_LAYOUT_PREFERENCES.scaffoldingPreset,
+  );
+  const [handHintActive, setHandHintActive] = useState(false);
+  const [studyMaskMode, setStudyMaskMode] = useState<StaffStudyMaskMode>("off");
+  const [showGuideNotes, setShowGuideNotes] = useState(false);
+  const [showIntervalArcs, setShowIntervalArcs] = useState(false);
+  const [isPrePlayBriefOpen, setIsPrePlayBriefOpen] = useState(false);
+  const [fsrsCards, setFsrsCards] = useState<FsrsMeasureCard[]>([]);
+  const lastRecordedSummaryAtRef = useRef<number | null>(null);
+  const micInputRef = useRef<MicrophonePitchInput | null>(null);
+  const [micStatus, setMicStatus] = useState<MicInputStatus>("idle");
+  const [micMonoNotice, setMicMonoNotice] = useState(false);
   const touchedStaffPrefsRef = useRef<Set<keyof StaffPreferenceFields>>(new Set());
 
   useEffect(() => {
@@ -629,6 +659,9 @@ export function PianoPlayer({
         if (!touched.has("staffFingeringMode")) setStaffFingeringMode(loaded.staffFingeringMode);
         if (!touched.has("staffShowFallingNotesInSplit")) {
           setStaffShowFallingNotesInSplit(loaded.staffShowFallingNotesInSplit);
+        }
+        if (!touched.has("scaffoldingPreset")) {
+          setScaffoldingPreset(loaded.scaffoldingPreset);
         }
       })
       .catch(() => {
@@ -664,10 +697,135 @@ export function PianoPlayer({
       touchedStaffPrefsRef.current.add("staffShowFallingNotesInSplit");
       setStaffShowFallingNotesInSplit(patch.staffShowFallingNotesInSplit);
     }
+    if (patch.scaffoldingPreset !== undefined) {
+      touchedStaffPrefsRef.current.add("scaffoldingPreset");
+      setScaffoldingPreset(patch.scaffoldingPreset);
+    }
     void patchStudioLayoutPreferences(patch).catch(() => {
       // Non-fatal persistence failure; keep local UI state responsive.
     });
   }, []);
+
+  const canToggleHandHint = scaffoldingPreset === "sheet" || scaffoldingPreset === "sight_read";
+  const effectiveShowHands = resolveEffectiveShowHands(scaffoldingPreset, handHintActive);
+  const effectiveShowHandsRef = useRef(effectiveShowHands);
+  useLayoutEffect(() => {
+    effectiveShowHandsRef.current = effectiveShowHands;
+  }, [effectiveShowHands]);
+
+  const handleScaffoldingPresetChange = useCallback((presetId: ScaffoldingPresetId) => {
+    const cfg = SCAFFOLDING_PRESETS[presetId];
+    setScaffoldingPreset(presetId);
+    setStaffShowNoteNames(cfg.showNoteNames);
+    setStaffKeyboardFocus(cfg.preferKeyboardFocus);
+    setHandHintActive(false);
+    updateStaffPreference({
+      scaffoldingPreset: presetId,
+      staffLayout: cfg.staffLayout,
+      staffShowFallingNotesInSplit: cfg.staffShowFallingNotesInSplit,
+      staffFingeringMode: cfg.staffFingeringMode,
+    });
+    if (!staffEnabled) {
+      setStaffEnabled(true);
+    }
+  }, [staffEnabled, updateStaffPreference]);
+
+  const playAlongStepIndex = playAlongStep?.index ?? null;
+  useEffect(() => {
+    if (
+      scaffoldingPreset !== "sheet" ||
+      viewMode !== "play_along" ||
+      practiceMode !== "wait" ||
+      playAlongState !== "waiting" ||
+      libraryOpen ||
+      playAlongStepIndex === null
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => setHandHintActive(true), SHEET_HAND_HINT_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [scaffoldingPreset, viewMode, practiceMode, playAlongState, playAlongStepIndex, libraryOpen]);
+
+  useEffect(() => {
+    if (!canToggleHandHint) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (libraryOpenRef.current || e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+      if (
+        e.target instanceof Element &&
+        e.target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')
+      ) {
+        return;
+      }
+      if (e.key === "h" || e.key === "H") {
+        e.preventDefault();
+        setHandHintActive((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [canToggleHandHint]);
+
+  useEffect(() => {
+    let live = true;
+    void loadFsrsCards(analysis.projectId)
+      .then((cards) => {
+        if (live) setFsrsCards(cards);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [analysis.projectId]);
+
+  const stopMicInput = useCallback(() => {
+    micInputRef.current?.dispose();
+    micInputRef.current = null;
+    setMicStatus("idle");
+    setMicMonoNotice(false);
+  }, []);
+
+  const handleToggleMic = useCallback(() => {
+    if (micInputRef.current && (micStatus === "listening" || micStatus === "requesting")) {
+      stopMicInput();
+      return;
+    }
+    if (micInputRef.current) {
+      micInputRef.current.dispose();
+      micInputRef.current = null;
+    }
+    if (playAlongHandMode !== "right") {
+      setPlayAlongHandMode("right");
+      setMicMonoNotice(true);
+    }
+    const mic = new MicrophonePitchInput({
+      onStatusChange: (status) => setMicStatus(status),
+      onNoteOn: (pitch, velocity) => {
+        if (libraryOpenRef.current || viewModeRef.current !== "play_along") return;
+        sceneRef.current?.setLivePhysicalPitch(pitch, true);
+        playPracticeInput(pitch, true, velocity);
+      },
+      onNoteOff: (pitch) => {
+        sceneRef.current?.setLivePhysicalPitch(pitch, false);
+        if (viewModeRef.current === "play_along") {
+          playPracticeInput(pitch, false);
+        }
+      },
+    });
+    micInputRef.current = mic;
+    void mic.start();
+  }, [micStatus, playAlongHandMode, playPracticeInput, stopMicInput]);
+
+  const canUseMic = viewMode === "play_along" && !libraryOpen;
+  useEffect(() => {
+    if (!canUseMic) return;
+    return () => {
+      micInputRef.current?.dispose();
+      micInputRef.current = null;
+    };
+  }, [canUseMic]);
+  const visibleMicStatus: MicInputStatus = canUseMic ? micStatus : "idle";
 
   const effectiveShowFallingNotes = !(
     staffEnabled &&
@@ -980,6 +1138,7 @@ export function PianoPlayer({
       showFingerLabels: next.showFingerLabels,
       showNoteNames: next.showNoteNames,
       showFallingNotes: effectiveShowFallingNotesRef.current,
+      showHands: effectiveShowHandsRef.current,
       skinStyle: next.skinStyle,
       showHandShadow: next.showHandShadow,
       renderCapFps: next.renderCapFps,
@@ -1185,6 +1344,7 @@ export function PianoPlayer({
           showFingerLabels: settings.showFingerLabels,
           showNoteNames: settings.showNoteNames,
           showFallingNotes: effectiveShowFallingNotesRef.current,
+          showHands: effectiveShowHandsRef.current,
           skinStyle: settings.skinStyle,
           showHandShadow: settings.showHandShadow,
           renderCapFps: settings.renderCapFps,
@@ -1218,6 +1378,7 @@ export function PianoPlayer({
           showFingerLabels: settings.showFingerLabels,
           showNoteNames: settings.showNoteNames,
           showFallingNotes: effectiveShowFallingNotesRef.current,
+          showHands: effectiveShowHandsRef.current,
           skinStyle: settings.skinStyle,
           showHandShadow: settings.showHandShadow,
           renderCapFps: settings.renderCapFps,
@@ -1383,6 +1544,7 @@ export function PianoPlayer({
       showFingerLabels: settings.showFingerLabels,
       showNoteNames: settings.showNoteNames,
       showFallingNotes: effectiveShowFallingNotesRef.current,
+      showHands: effectiveShowHandsRef.current,
       skinStyle: settings.skinStyle,
       showHandShadow: settings.showHandShadow,
       renderCapFps: settings.renderCapFps,
@@ -1401,6 +1563,10 @@ export function PianoPlayer({
   useEffect(() => {
     sceneRef.current?.setDisplaySettings({ showFallingNotes: effectiveShowFallingNotes });
   }, [effectiveShowFallingNotes, sceneRevision]);
+
+  useEffect(() => {
+    sceneRef.current?.setDisplaySettings({ showHands: effectiveShowHands });
+  }, [effectiveShowHands, sceneRevision]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -1789,6 +1955,7 @@ export function PianoPlayer({
         const nextStepIndex = step?.index ?? null;
         if (nextStepIndex !== lastNotifiedStepIndex || state === "completed" || state === "idle") {
           clearStaffWrongNote();
+          setHandHintActive(false);
         }
         lastNotifiedStepIndex = nextStepIndex;
         setPlayAlongStep(step);
@@ -3582,6 +3749,83 @@ export function PianoPlayer({
     ? { startSeconds: weakRange.startSeconds, endSeconds: weakRange.endSeconds, enabled: true }
     : practiceState.loop;
   const documentNotes = document?.notes;
+  const prePlayBrief = useMemo(
+    () =>
+      isPrePlayBriefOpen
+        ? buildPrePlayBrief({
+            notes: documentNotes ?? [],
+            measures: practiceMeasures,
+            harmony: pieceHarmony,
+            fingeringPlan: draftPlan,
+            bpm: pieceBpm,
+            beatsPerBar: pieceBeatsPerBar,
+            fifths: staffNotationModel.fifths,
+          })
+        : null,
+    [
+      isPrePlayBriefOpen,
+      documentNotes,
+      practiceMeasures,
+      pieceHarmony,
+      draftPlan,
+      pieceBpm,
+      pieceBeatsPerBar,
+      staffNotationModel.fifths,
+    ],
+  );
+  useEffect(() => {
+    if (!realtime.summary || lastRecordedSummaryAtRef.current === realtime.summary.completedAt) {
+      return;
+    }
+    lastRecordedSummaryAtRef.current = realtime.summary.completedAt;
+    let live = true;
+    void recordMeasureHeatmapToFsrs({
+      projectId: analysis.projectId,
+      projectName,
+      measureStats: realtime.heatmap,
+      nowMs: realtime.summary.completedAt,
+    })
+      .then(() => loadFsrsCards(analysis.projectId))
+      .then((cards) => {
+        if (live) setFsrsCards(cards);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [realtime.summary, realtime.heatmap, analysis.projectId, projectName]);
+  const handlePracticeFsrsCard = useCallback((card: FsrsMeasureCard) => {
+    const startSeconds = Math.max(0, Math.min(card.startSeconds, Math.max(0, practiceDuration - 0.1)));
+    const endSeconds = Math.min(practiceDuration, Math.max(card.endSeconds, startSeconds + 0.1));
+    const loop = PracticeLoopSchema.safeParse({
+      startSeconds,
+      endSeconds,
+      enabled: true,
+    });
+    if (!loop.success) return;
+    setWeakPractice(null);
+    commitPracticeLoop(loop.data);
+    if (viewMode !== "play_along") {
+      handleViewModeChange("play_along");
+    }
+    if (practiceModeRef.current === "wait") {
+      playAlongEngineRef.current?.seekToTime(loop.data.startSeconds);
+    } else {
+      realtimeSeekRef.current(loop.data.startSeconds);
+    }
+  }, [commitPracticeLoop, handleViewModeChange, practiceDuration, viewMode]);
+  const handleRemoveFsrsCard = useCallback((cardId: string) => {
+    void removeFsrsCard(cardId)
+      .then(() => loadFsrsCards(analysis.projectId))
+      .then(setFsrsCards)
+      .catch(() => undefined);
+  }, [analysis.projectId]);
+  const studyMaskActive = isPlaying || (
+    viewMode === "play_along" &&
+    (practiceMode === "wait"
+      ? (playAlongState === "waiting" || playAlongState === "held")
+      : realtime.state === "playing")
+  );
   const sparseStaffNotes = useMemo<SparseFingeringNote[]>(() => {
     const notes = documentNotes ?? [];
     if (notes.length === 0) return [];
@@ -3805,6 +4049,10 @@ export function PianoPlayer({
           selectedNoteId={isEditingStaff ? staffSelectedNoteId : null}
           manualFingerByNoteId={manualStaffFingerings}
           harmonyNotes={staffHarmony ? document?.notes : undefined}
+          studyMaskMode={studyMaskMode}
+          studyMaskActive={studyMaskActive}
+          showGuideNotes={showGuideNotes}
+          showIntervalArcs={showIntervalArcs}
           toolbarAddon={<StaffActions
             harmony={staffHarmony}
             onHarmonyChange={setStaffHarmony}
@@ -3821,6 +4069,18 @@ export function PianoPlayer({
             canRedo={editActions?.canRedo ?? false}
             onUndo={() => editorBridgeRef.current?.undo()}
             onRedo={() => editorBridgeRef.current?.redo()}
+            scaffoldingPreset={scaffoldingPreset}
+            onScaffoldingPresetChange={handleScaffoldingPresetChange}
+            canToggleHandHint={canToggleHandHint}
+            handHintActive={handHintActive}
+            onToggleHandHint={() => setHandHintActive((v) => !v)}
+            studyMaskMode={studyMaskMode}
+            onStudyMaskModeChange={setStudyMaskMode}
+            showGuideNotes={showGuideNotes}
+            onShowGuideNotesChange={setShowGuideNotes}
+            showIntervalArcs={showIntervalArcs}
+            onShowIntervalArcsChange={setShowIntervalArcs}
+            onOpenPrePlayBrief={() => setIsPrePlayBriefOpen(true)}
           />}
         />
       ) : undefined}
@@ -3927,6 +4187,9 @@ export function PianoPlayer({
       onToggleChords={() => setChordsEnabled((v) => !v)}
       staffEnabled={staffEnabled}
       onToggleStaff={() => setStaffEnabled((v) => !v)}
+      micStatus={visibleMicStatus}
+      onToggleMic={handleToggleMic}
+      micMonoNotice={micMonoNotice && playAlongHandMode === "right"}
     />
     {isRealtimePractice && realtime.summary && (
       <PracticeSummaryCard
@@ -4002,6 +4265,9 @@ export function PianoPlayer({
     onRenameBookmark={handleRenameBookmark}
     onDeleteBookmark={handleDeleteBookmark}
     onOpenPlayAlong={() => handleViewModeChange("play_along")}
+    fsrsCards={fsrsCards}
+    onPracticeFsrsCard={handlePracticeFsrsCard}
+    onRemoveFsrsCard={handleRemoveFsrsCard}
   />;
 
   const exportSceneDataSource = useMemo<ExportSceneDataSource | null>(() => {
@@ -4068,9 +4334,24 @@ export function PianoPlayer({
     workspace={workspace}
     transport={transport}
     headerAddon={<div ref={setAssignmentControlsHost} className="studio-fingering-assignment-host" />}
-    footerAddon={footerAddon ?? <StudioReleaseDetails description="v2.0.0: Realistic 3D Rigged hands with anatomical fingering, proximity V-fanning collision solver, smooth key travel, multi-format score import (MIDI, KAR, MusicXML, MuseScore, Guitar Pro), and practice tools." />}
+    footerAddon={footerAddon ?? <StudioReleaseDetails description="Realistic 3D Rigged hands with anatomical fingering, proximity V-fanning collision solver, smooth key travel, multi-format score import (MIDI, KAR, MusicXML, MuseScore, Guitar Pro), and practice tools." />}
     dialogs={<>
       {dialogs}
+      {isPrePlayBriefOpen && prePlayBrief && (
+        <PrePlayBriefModal
+          pieceTitle={projectName}
+          brief={prePlayBrief}
+          onJumpToMeasure={(measureNumber) => {
+            setIsPrePlayBriefOpen(false);
+            jumpToPracticeMeasure(measureNumber);
+          }}
+          onStartPractice={() => {
+            setIsPrePlayBriefOpen(false);
+            if (viewMode !== "play_along") handleViewModeChange("play_along");
+          }}
+          onClose={() => setIsPrePlayBriefOpen(false)}
+        />
+      )}
       {isPackageExportOpen && (
         <ProjectPackageExportDialog
           disabled={needsReplan || !rawMidiBytes}

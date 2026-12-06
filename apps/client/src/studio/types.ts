@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
 import type { Camera3DPreset } from "../render";
+import type { ScaffoldingPresetId } from "./scaffoldingPresets.ts";
+
+export type { ScaffoldingPresetId };
 
 export type StudioView = "performance" | "play_along" | "editor";
 
@@ -38,6 +41,7 @@ export interface StudioLayoutPreferences {
   staffZoom: StaffZoomSetting;
   staffFingeringMode: StaffFingeringMode;
   staffShowFallingNotesInSplit: boolean;
+  scaffoldingPreset: ScaffoldingPresetId | null;
 }
 
 export interface StudioWorkspaceLayout {

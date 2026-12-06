@@ -2,6 +2,7 @@ import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } 
 import { Bookmark, Check, Pencil, Play, RotateCcw, Trash2, X } from "lucide-react";
 import { PRACTICE_MIN_LOOP_SECONDS, type PracticeLoop, type PracticeState } from "@handthesia/contracts";
 import { useI18n } from "../i18n";
+import type { FsrsMeasureCard } from "../player/fsrsReviewStore";
 import styles from "./PracticePanel.module.css";
 
 export type PracticePanelBookmark = PracticeState["bookmarks"][number];
@@ -22,6 +23,9 @@ export interface PracticePanelProps {
   onRenameBookmark: (id: string, name: string) => void;
   onDeleteBookmark: (id: string) => void;
   onOpenPlayAlong?: () => void;
+  fsrsCards?: readonly FsrsMeasureCard[];
+  onPracticeFsrsCard?: (card: FsrsMeasureCard) => void;
+  onRemoveFsrsCard?: (cardId: string) => void;
 }
 
 interface LoopDraftState {
@@ -68,6 +72,9 @@ export function PracticePanel({
   onRenameBookmark,
   onDeleteBookmark,
   onOpenPlayAlong,
+  fsrsCards,
+  onPracticeFsrsCard,
+  onRemoveFsrsCard,
 }: PracticePanelProps) {
   const { dict, t } = useI18n();
   const practiceId = useId().replace(/:/g, "");
@@ -105,7 +112,26 @@ export function PracticePanel({
   const [editingBookmarkId, setEditingBookmarkId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [renameError, setRenameError] = useState(false);
+  const [panelMountNow] = useState(() => Date.now());
   const renameTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  const showFsrsSection = fsrsCards !== undefined || onPracticeFsrsCard !== undefined;
+  const totalFsrsCards = fsrsCards?.length ?? 0;
+  const sortedFsrsCards = useMemo(() => {
+    if (!fsrsCards || fsrsCards.length === 0) return [];
+    return [...fsrsCards]
+      .sort((left, right) => {
+        const leftDue = left.dueAt <= panelMountNow ? 0 : 1;
+        const rightDue = right.dueAt <= panelMountNow ? 0 : 1;
+        return (
+          leftDue - rightDue ||
+          left.dueAt - right.dueAt ||
+          left.lastAccuracyPercent - right.lastAccuracyPercent ||
+          left.startMeasure - right.startMeasure
+        );
+      })
+      .slice(0, 8);
+  }, [fsrsCards, panelMountNow]);
 
   const sortedBookmarks = useMemo(() => bookmarks
     .map((bookmark, index) => ({ bookmark, index }))
@@ -397,6 +423,82 @@ export function PracticePanel({
           </ul>
         )}
       </section>
+
+      {showFsrsSection && (
+        <section
+          className={styles.section}
+          aria-labelledby={`${practiceId}-fsrs-heading`}
+          data-testid="practice-fsrs-section"
+        >
+          <div className={styles.sectionHeading}>
+            <div>
+              <h3 id={`${practiceId}-fsrs-heading`}>{dict.practice.fsrsSectionTitle}</h3>
+            </div>
+            {totalFsrsCards > 0 && (
+              <span className={styles.fsrsCountPill}>{totalFsrsCards}</span>
+            )}
+          </div>
+          {sortedFsrsCards.length === 0 ? (
+            <p className={styles.emptyHint}>{dict.practice.fsrsEmpty}</p>
+          ) : (
+            <ul className={styles.fsrsList}>
+              {sortedFsrsCards.map((card) => {
+                const barSpanLabel =
+                  card.startMeasure === card.endMeasure
+                    ? t("practice.measureLabel", { bar: card.startMeasure })
+                    : `${t("practice.measureLabel", { bar: card.startMeasure })}–${card.endMeasure}`;
+                const isDue = card.dueAt <= panelMountNow;
+                const scheduleBadge = isDue
+                  ? dict.practice.fsrsDueBadge
+                  : t("practice.fsrsUpcomingBadge", {
+                      days: Math.max(1, Math.ceil((card.dueAt - panelMountNow) / 86_400_000)),
+                    });
+                return (
+                  <li className={styles.fsrsCard} key={card.cardId}>
+                    <div className={styles.fsrsMeta}>
+                      <span className={styles.fsrsBarSpan}>{barSpanLabel}</span>
+                      <div className={styles.fsrsBadges}>
+                        <span className={styles.fsrsAccuracyBadge}>
+                          {Math.round(card.lastAccuracyPercent)}%
+                        </span>
+                        <span
+                          className={
+                            isDue ? styles.fsrsDueBadge : styles.fsrsUpcomingBadge
+                          }
+                        >
+                          {scheduleBadge}
+                        </span>
+                      </div>
+                    </div>
+                    <div className={styles.fsrsActions}>
+                      <button
+                        type="button"
+                        className={styles.fsrsPracticeButton}
+                        data-testid={`fsrs-practice-${card.startMeasure}-${card.endMeasure}`}
+                        disabled={disabled}
+                        onClick={() => onPracticeFsrsCard?.(card)}
+                      >
+                        <Play size={13} aria-hidden="true" />
+                        <span>{dict.practice.fsrsPracticeCard}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.iconButton}
+                        disabled={disabled}
+                        aria-label={dict.practice.fsrsRemoveCard}
+                        title={dict.practice.fsrsRemoveCard}
+                        onClick={() => onRemoveFsrsCard?.(card.cardId)}
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
 
       {onOpenPlayAlong && (
         <button type="button" className={styles.playAlongButton} disabled={disabled} onClick={onOpenPlayAlong}>
