@@ -221,9 +221,15 @@ async function stageAndCommitBuild(manifest, expectedPaths) {
       if (actualHash !== file.sha256.toLowerCase()) {
         throw new Error(`Checksum mismatch for ${path}: expected ${file.sha256}, got ${actualHash}`);
       }
+      const stagedHeaders = new Headers(response.headers);
+      // `buffer` is already decoded from any HTTP transport compression, so strip
+      // stale transfer/content encoding headers and set the exact decoded byte length.
+      stagedHeaders.delete("content-encoding");
+      stagedHeaders.delete("transfer-encoding");
+      stagedHeaders.set("content-length", String(buffer.byteLength));
       const stagedResponse = new Response(buffer, {
         status: 200,
-        headers: response.headers,
+        headers: stagedHeaders,
       });
       await stageCache.put(fileUrl, stagedResponse.clone());
       if (path === "index.html") {
@@ -299,10 +305,17 @@ function isTrustedClient(source) {
   }
 }
 
+const REVOCATION_FETCH_TIMEOUT_MS = 2500;
+
 async function refreshRevocation() {
   if (revokedBuild) return true;
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), REVOCATION_FETCH_TIMEOUT_MS) : null;
   try {
-    const response = await fetch(resolveUrl(RELEASE_POLICY_PATH), { cache: "no-store" });
+    const response = await fetch(resolveUrl(RELEASE_POLICY_PATH), {
+      cache: "no-store",
+      ...(controller ? { signal: controller.signal } : {}),
+    });
     if (!response.ok) return false;
     const policy = await response.json();
     if (policy?.schemaVersion !== 1 || !Array.isArray(policy.revokedBuildIds) ||
@@ -318,8 +331,10 @@ async function refreshRevocation() {
     }
     return true;
   } catch {
-    // An offline or unreachable policy endpoint must not make an otherwise healthy build unusable.
+    // An offline, slow, or unreachable policy endpoint must not make an otherwise healthy build unusable.
     return false;
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
   }
 }
 
@@ -453,7 +468,7 @@ self.addEventListener("fetch", (event) => {
 
       try {
         const networkResponse = await fetch(request);
-        if (networkResponse?.status === 200) {
+        if (networkResponse && (networkResponse.ok || networkResponse.status === 304)) {
           return networkResponse;
         }
       } catch {
@@ -481,7 +496,7 @@ self.addEventListener("fetch", (event) => {
 
     try {
       const networkResponse = await fetch(request);
-      if (networkResponse?.status === 200) {
+      if (networkResponse && (networkResponse.ok || networkResponse.status === 304)) {
         return networkResponse;
       }
     } catch {

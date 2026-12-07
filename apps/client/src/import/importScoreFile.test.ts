@@ -13,6 +13,14 @@ import {
   importScoreFileToMidi,
   writeCanonicalMidiFile,
 } from "./index";
+import {
+  decodeXmlEntities,
+  MAX_ARCHIVE_ENTRIES,
+  MAX_XML_DEPTH,
+  parseXmlDocument,
+  unzipArchiveEntries,
+} from "./xmlDom";
+import { parseMscxToCanonicalScore } from "./msczImporter";
 
 function runEngineAnalysis(midiBytes: ArrayBuffer, requestId: string): M1AnalyzeMidiResult {
   return analyze_midi(new Uint8Array(midiBytes), {
@@ -501,6 +509,69 @@ describe("Multi-format Score Import Pipeline", () => {
         // Both Voice 0 (67) and Voice 1 (43) are preserved!
         expect(pitches).toEqual([43, 67]);
       }
+    }, 30_000);
+  });
+
+  describe("6. Security & DoS Hardening (ZIP bombs, XML depth/entities, MSCX dots)", () => {
+    it("aborts streaming ZIP decompression when actual bytes exceed maxBytes even with spoofed originalSize=0", () => {
+      const payload = new Uint8Array(256 * 1024); // 256 KiB of zeros (highly compressible)
+      const zipped = new Uint8Array(zipSync({ "score.xml": payload }, { level: 9 }));
+      const view = new DataView(zipped.buffer, zipped.byteOffset, zipped.byteLength);
+      // Spoof uncompressed size to 0 in local file header (offset 22) and central directory header (offset 24).
+      for (let i = 0; i <= zipped.byteLength - 4; i++) {
+        if (zipped[i] === 0x50 && zipped[i + 1] === 0x4b && zipped[i + 2] === 0x03 && zipped[i + 3] === 0x04) {
+          view.setUint32(i + 22, 0, true);
+        } else if (zipped[i] === 0x50 && zipped[i + 1] === 0x4b && zipped[i + 2] === 0x01 && zipped[i + 3] === 0x02) {
+          view.setUint32(i + 24, 0, true);
+        }
+      }
+
+      expect(() => unzipArchiveEntries(zipped, 64 * 1024)).toThrow(/exceeds maximum uncompressed size limit/i);
+    });
+
+    it("rejects ZIP archives exceeding the maximum entry count", () => {
+      const files: Record<string, Uint8Array> = {};
+      for (let i = 0; i <= MAX_ARCHIVE_ENTRIES; i++) {
+        files[`f${i}.txt`] = strToU8("x");
+      }
+      const zipped = zipSync(files, { level: 0 });
+      expect(() => unzipArchiveEntries(zipped)).toThrow(/exceeds maximum entry count limit/i);
+    });
+
+    it("handles out-of-range numeric XML entities without throwing RangeError", () => {
+      expect(decodeXmlEntities("&#9999999;&#x110000;&#65;")).toBe("&#9999999;&#x110000;A");
+      const doc = parseXmlDocument("<root>&#9999999;&#x110000;ok</root>");
+      expect(doc.text).toBe("&#9999999;&#x110000;ok");
+    });
+
+    it("rejects XML documents exceeding maximum nesting depth", () => {
+      const depth = MAX_XML_DEPTH + 10;
+      const xml = `${"<a>".repeat(depth)}x${"</a>".repeat(depth)}`;
+      expect(() => parseXmlDocument(xml)).toThrow(/exceeds maximum nesting depth/i);
+    });
+
+    it("clamps pathological <dots> values in .mscx without hanging", () => {
+      const mscx = `<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.00">
+  <Score>
+    <Part><Staff id="1"/></Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <Chord>
+            <durationType>quarter</durationType>
+            <dots>1000000000</dots>
+            <Note><pitch>60</pitch></Note>
+          </Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>`;
+      const parsed = parseMscxToCanonicalScore(mscx);
+      const allNotes = parsed.tracks.flatMap((t) => t.notes);
+      expect(allNotes.length).toBe(1);
+      expect(Number.isFinite(allNotes[0]!.durationTicks)).toBe(true);
     });
   });
 });

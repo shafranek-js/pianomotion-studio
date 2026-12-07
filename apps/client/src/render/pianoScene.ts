@@ -18,7 +18,7 @@ import { FallingNotesView } from "./fallingNotesView";
 import { HandsView } from "./handsView";
 import { KeyboardView, type KeyPressInfo } from "./keyboardView";
 import type { MotionBuffer } from "./motionBuffer";
-import { preloadAllPhotoAssets, type SkinStyle } from "./skins";
+import { type SkinStyle } from "./skins";
 import { normalizeStageAppearance, type StageAppearance } from "../settings/stageAppearance";
 
 export interface PianoSceneDisplaySettings {
@@ -342,8 +342,6 @@ export class PianoScene {
       if (!isCanvas) {
         options.target.appendChild(app.canvas);
       }
-
-      preloadAllPhotoAssets().catch(() => {});
 
       scene = new PianoScene(app, options);
       scene.setupResizeObserver();

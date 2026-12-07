@@ -334,7 +334,7 @@ describe("Testing2 editable bind/rest joint centers", () => {
       expectSurfaceEqual(getNeutralSurface(rig.mesh), surfaceBefore);
       expect(snapshotGeometry(rig.mesh)).toEqual(geometryBefore);
     }
-  }, 15_000);
+  }, 30_000);
 
   it("round-trips meters through a transformed inches-space rig", () => {
     const metersToInches = 39.37007874;

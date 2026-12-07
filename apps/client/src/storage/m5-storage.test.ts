@@ -607,6 +607,16 @@ describe("Milestone M5 Storage & Persistence", () => {
       expect(await getProfile(RIGGED_HAND_MEASURED_BASELINE_PROFILE_ID)).toBeNull();
       expect(mockLocalStorage.getItem(PROFILES_STORAGE_KEY)).toBe(JSON.stringify([legacyProfile, legacyRiggedCopy]));
       expect(mockLocalStorage.getItem(ACTIVE_PROFILE_STORAGE_KEY)).toBe(legacyRiggedCopy.profileId);
+
+      // Deleting a migrated profile must not resurrect it on reload even though localStorage is retained.
+      expect(await deleteProfileThroughStore(legacyProfile.profileId)).toBe(true);
+      closeProjectDb();
+      setProfileStorage(null);
+      await initializeProfiles();
+
+      expect(await getProfile(legacyProfile.profileId)).toBeNull();
+      expect(listProfiles().some((profile) => profile.profileId === legacyProfile.profileId)).toBe(false);
+      expect(mockLocalStorage.getItem(PROFILES_STORAGE_KEY)).toBe(JSON.stringify([legacyProfile, legacyRiggedCopy]));
     });
 
     it("migrates a measured-ID legacy collision under the original ID without aliasing or changing active selection", async () => {

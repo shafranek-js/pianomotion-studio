@@ -199,4 +199,43 @@ describe("publicMidiSearch", () => {
     const google = links.find((l) => l.id === "google-mxl")!;
     expect(decodeURIComponent(google.url)).toContain('filetype:mxl OR filetype:musicxml "piano"');
   });
+
+  it("rejects redirected responses pointing to an unapproved host", async () => {
+    const [sample] = getFeaturedPublicMelodies(1);
+    const redirectedResponse = {
+      ok: true,
+      status: 200,
+      url: "https://evil.example.com/score.mxl",
+      headers: new Headers(),
+      body: { cancel: async () => {} },
+      arrayBuffer: async () => new ArrayBuffer(0),
+    } as unknown as Response;
+
+    await expect(
+      downloadPublicMidiBytes(sample!, undefined, (async () => redirectedResponse) as unknown as typeof fetch),
+    ).rejects.toThrow(/redirect URL is not on an approved HTTPS host/i);
+  });
+
+  it("aborts streaming download immediately when payload exceeds 2 MB", async () => {
+    const [sample] = getFeaturedPublicMelodies(1);
+    let reads = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(600 * 1024); // 600 KiB per chunk
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fakeFetch = async () => new Response(stream, { status: 200 });
+
+    await expect(
+      downloadPublicMidiBytes(sample!, undefined, fakeFetch as unknown as typeof fetch),
+    ).rejects.toThrow(/larger than 2 MB/i);
+    expect(cancelled).toBe(true);
+    expect(reads).toBeLessThanOrEqual(5);
+  });
 });

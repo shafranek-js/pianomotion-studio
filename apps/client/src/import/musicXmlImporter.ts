@@ -100,7 +100,14 @@ export function extractMusicXmlText(input: ArrayBuffer | Uint8Array): string {
     return decodeXmlBytes(bytes);
   }
 
-  const entries = unzipArchiveEntries(bytes);
+  const entries = unzipArchiveEntries(bytes, undefined, {
+    filter(entryName) {
+      const norm = entryName.replace(/\\/g, "/").toLowerCase();
+      if (norm === "meta-inf/container.xml") return true;
+      if (norm.startsWith("meta-inf/") || norm.startsWith("__macosx/")) return false;
+      return norm.endsWith(".musicxml") || norm.endsWith(".xml");
+    },
+  });
   const entryNames = Object.keys(entries);
 
   // 1. Check META-INF/container.xml for rootfile full-path
@@ -108,23 +115,36 @@ export function extractMusicXmlText(input: ArrayBuffer | Uint8Array): string {
     (k) => k.replace(/\\/g, "/").toLowerCase() === "meta-inf/container.xml",
   );
   if (containerKey && entries[containerKey]) {
+    let fullPath: string | undefined;
     try {
       const containerXml = decodeXmlBytes(entries[containerKey]!);
       const containerRoot = parseXmlDocument(containerXml);
       const rootfile = containerRoot.findFirst("rootfile");
-      const fullPath = rootfile?.getAttribute("full-path")?.replace(/\\/g, "/");
-      if (fullPath) {
-        const matchedKey = entryNames.find(
-          (k) =>
-            k.replace(/\\/g, "/") === fullPath ||
-            k.replace(/\\/g, "/").toLowerCase() === fullPath.toLowerCase(),
-        );
-        if (matchedKey && entries[matchedKey]) {
-          return decodeXmlBytes(entries[matchedKey]!);
-        }
-      }
+      fullPath = rootfile?.getAttribute("full-path")?.replace(/\\/g, "/");
     } catch {
       // Fall through to heuristic search
+    }
+    if (fullPath) {
+      const matchedKey = entryNames.find(
+        (k) =>
+          k.replace(/\\/g, "/") === fullPath ||
+          k.replace(/\\/g, "/").toLowerCase() === fullPath!.toLowerCase(),
+      );
+      if (matchedKey && entries[matchedKey]) {
+        return decodeXmlBytes(entries[matchedKey]!);
+      }
+      // If container.xml points to a rootfile with a non-standard extension, extract only that entry.
+      const targetPath = fullPath;
+      const targeted = unzipArchiveEntries(bytes, undefined, {
+        filter(entryName) {
+          const norm = entryName.replace(/\\/g, "/");
+          return norm === targetPath || norm.toLowerCase() === targetPath.toLowerCase();
+        },
+      });
+      const targetedKey = Object.keys(targeted)[0];
+      if (targetedKey && targeted[targetedKey]) {
+        return decodeXmlBytes(targeted[targetedKey]!);
+      }
     }
   }
 

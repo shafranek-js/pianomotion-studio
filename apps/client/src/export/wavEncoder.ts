@@ -52,7 +52,8 @@ export function encodeAudioBufferToWav(buffer: AudioBufferLike): Uint8Array {
   let offset = 44;
   for (let i = 0; i < numFrames; i++) {
     for (let ch = 0; ch < numChannels; ch++) {
-      const sample = channelData[ch]![i] ?? 0;
+      const rawSample = channelData[ch]![i] ?? 0;
+      const sample = Number.isFinite(rawSample) ? rawSample : 0;
       // Clamp float32 [-1.0, 1.0] to signed 16-bit int [-32768, 32767]
       const clamped = Math.max(-1.0, Math.min(1.0, sample));
       const intSample = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);

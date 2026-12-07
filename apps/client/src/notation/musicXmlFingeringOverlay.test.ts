@@ -204,4 +204,16 @@ describe("applyFingeringOverlayToMusicXml", () => {
     expect(endingResult.ok).toBe(false);
     expect(endingResult.reason).toBe("repeats-not-linear");
   });
+
+  it("handles out-of-range numeric XML entities and excessive nesting depth safely", () => {
+    const timeline = TempoTimeline.fromTempoMap([], 120);
+    const entityXml = SAMPLE_PIANO_XML.replace("<part-name>Piano</part-name>", "<part-name>Piano &#9999999;</part-name>");
+    const entityResult = applyFingeringOverlayToMusicXml(entityXml, SAMPLE_NOTES, timeline, "all");
+    expect(entityResult.ok).toBe(true);
+
+    const deepXml = `${"<a>".repeat(300)}x${"</a>".repeat(300)}`;
+    const deepResult = applyFingeringOverlayToMusicXml(deepXml, SAMPLE_NOTES, timeline, "all");
+    expect(deepResult.ok).toBe(false);
+    expect(deepResult.reason).toBe("malformed-musicxml");
+  });
 });

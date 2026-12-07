@@ -78,7 +78,12 @@ export function normalizeAudioBuffer(buffer: AudioBufferLike): number {
   for (let ch = 0; ch < numChannels; ch++) {
     const data = buffer.getChannelData(ch);
     for (let i = 0; i < length; i++) {
-      const abs = Math.abs(data[i]!);
+      const sample = data[i]!;
+      if (!Number.isFinite(sample)) {
+        data[i] = 0;
+        continue;
+      }
+      const abs = Math.abs(sample);
       if (abs > peak) peak = abs;
     }
   }
@@ -324,6 +329,9 @@ export function synthesizeNotesToBuffer(
   for (const note of notesToRender) {
     const strikeAudioTime = note.strikeAudioTime;
     const damperAudioTime = note.damperAudioTime;
+    if (!Number.isFinite(strikeAudioTime) || !Number.isFinite(damperAudioTime)) {
+      continue;
+    }
     const noteDuration = Math.max(0, damperAudioTime - strikeAudioTime);
 
     if (strikeAudioTime >= durationSeconds || damperAudioTime <= 0) {
@@ -344,7 +352,7 @@ export function synthesizeNotesToBuffer(
     const leftGain = (1 - pan) * 0.5;
     const rightGain = (1 + pan) * 0.5;
 
-    const decayTime = Math.min(noteDuration * 1.5, 3.5);
+    const decayTime = Math.max(0.05, Math.min(noteDuration * 1.5, 3.5));
     const decayRate = 3.0 / decayTime;
 
     for (let s = startSample; s < endSample; s++) {

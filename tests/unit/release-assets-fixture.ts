@@ -76,6 +76,16 @@ export async function makeValidStagedTree(): Promise<{ root: string; writeManife
     licenseDocument: "LICENSE.txt",
   }));
 
+  const basicPitchBytes = "BPW1-weights";
+  await write("models/basic-pitch/basic-pitch-icassp2022.bin", basicPitchBytes);
+  await write("models/basic-pitch/LICENSE.md", "Apache-2.0");
+  await write("models/basic-pitch/manifest.json", JSON.stringify({
+    assetPath: "basic-pitch-icassp2022.bin",
+    byteLength: Buffer.byteLength(basicPitchBytes),
+    sha256: digest(basicPitchBytes),
+    licenseDocument: "LICENSE.md",
+  }));
+
   return {
     root,
     async writeManifest(relativePath, value) {

@@ -44,7 +44,13 @@ vi.mock("../audio/soundfont/soundfontSynth.ts", () => ({
   },
 }));
 
-import { renderOfflineAudio } from "./offlineAudioRenderer";
+import {
+  MemoryAudioBuffer,
+  normalizeAudioBuffer,
+  renderOfflineAudio,
+  synthesizeNotesToBuffer,
+} from "./offlineAudioRenderer";
+import { encodeAudioBufferToWav } from "./wavEncoder";
 import type { PerformancePlan, SongDocument } from "@handthesia/contracts";
 
 class FakeOfflineAudioContext {
@@ -236,5 +242,39 @@ describe("offline SoundFont sample preparation", () => {
 
     expect(FakeOfflineAudioContext.last?.startCount).toBe(0);
     expect(synthState.operations.at(-1)).toBe("dispose");
+  });
+
+  it("produces finite audio and WAV PCM for zero-duration notes and sanitizes non-finite samples", () => {
+    const zeroDurPlan: PerformancePlan = {
+      ...planWithNotes(),
+      events: [
+        { type: "press", timeSeconds: 0.2, noteId: "zero-len", pitch: 60, velocity: 100 },
+        { type: "release", timeSeconds: 0.2, noteId: "zero-len" },
+      ],
+    };
+    const rendered = synthesizeNotesToBuffer({} as SongDocument, zeroDurPlan, 0, 1, 1.0, 4000, 0.8);
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const samples = rendered.getChannelData(ch);
+      for (let i = 0; i < samples.length; i++) {
+        expect(Number.isFinite(samples[i]!)).toBe(true);
+      }
+    }
+
+    const dirty = new MemoryAudioBuffer(2, 4, 4000);
+    dirty.getChannelData(0).set([Number.NaN, 0.5, Number.POSITIVE_INFINITY, -0.5]);
+    dirty.getChannelData(1).set([Number.NEGATIVE_INFINITY, 0.25, Number.NaN, 0]);
+    const gain = normalizeAudioBuffer(dirty);
+    expect(Number.isFinite(gain)).toBe(true);
+    expect(dirty.getChannelData(0)[0]).toBe(0);
+    expect(dirty.getChannelData(0)[2]).toBe(0);
+    expect(dirty.getChannelData(1)[0]).toBe(0);
+    expect(dirty.getChannelData(1)[2]).toBe(0);
+
+    const directWavBuf = new MemoryAudioBuffer(1, 2, 4000);
+    directWavBuf.getChannelData(0).set([Number.NaN, 0.5]);
+    const wav = encodeAudioBufferToWav(directWavBuf);
+    const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+    expect(view.getInt16(44, true)).toBe(0);
+    expect(view.getInt16(46, true)).toBeGreaterThan(0);
   });
 });

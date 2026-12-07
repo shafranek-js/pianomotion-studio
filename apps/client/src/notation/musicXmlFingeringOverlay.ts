@@ -1,4 +1,4 @@
-import { decodeXmlEntities } from "../import/xmlDom";
+import { decodeXmlEntities, MAX_XML_DEPTH } from "../import/xmlDom";
 import {
   selectVisibleFingerings,
   type SparseFingeringNote,
@@ -72,9 +72,16 @@ class SpanXmlNode {
     if (this.children.length === 0) {
       return this.textParts.join("");
     }
-    const parts = [...this.textParts];
-    for (const child of this.children) {
-      parts.push(child.text);
+    const parts: string[] = [];
+    const stack: SpanXmlNode[] = [this];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      for (let i = 0; i < node.textParts.length; i++) {
+        parts.push(node.textParts[i]!);
+      }
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        stack.push(node.children[i]!);
+      }
     }
     return parts.join("");
   }
@@ -108,10 +115,18 @@ class SpanXmlNode {
   }
 
   findFirst(localName: string): SpanXmlNode | undefined {
-    for (const c of this.children) {
-      if (c.localName === localName || c.tagName === localName) return c;
-      const nested = c.findFirst(localName);
-      if (nested) return nested;
+    const stack: SpanXmlNode[] = [];
+    for (let i = this.children.length - 1; i >= 0; i--) {
+      stack.push(this.children[i]!);
+    }
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (node.localName === localName || node.tagName === localName) {
+        return node;
+      }
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        stack.push(node.children[i]!);
+      }
     }
     return undefined;
   }
@@ -264,6 +279,9 @@ function parseSpanXml(xmlText: string): SpanXmlNode | null {
     const node = new SpanXmlNode(tagName, attrs, lt, tagEnd, selfClosing);
     stack[stack.length - 1]!.children.push(node);
     if (!selfClosing) {
+      if (stack.length >= MAX_XML_DEPTH + 1) {
+        return null;
+      }
       stack.push(node);
     }
   }

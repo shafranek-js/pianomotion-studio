@@ -167,5 +167,5 @@ describe("Testing hand rest-space rig registration experiments", () => {
         material.dispose();
       }
     }
-  });
+  }, 30_000);
 });

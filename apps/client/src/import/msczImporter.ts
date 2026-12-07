@@ -77,7 +77,12 @@ export function extractMscxXmlText(input: ArrayBuffer | Uint8Array): string {
     return decodeXmlBytes(bytes);
   }
 
-  const entries = unzipArchiveEntries(bytes);
+  const entries = unzipArchiveEntries(bytes, undefined, {
+    filter(entryName) {
+      const norm = entryName.replace(/\\/g, "/").toLowerCase();
+      return !norm.startsWith("__macosx/") && norm.endsWith(".mscx");
+    },
+  });
   const entryNames = Object.keys(entries);
   const mscxKey = entryNames.find((name) =>
     name.replace(/\\/g, "/").toLowerCase().endsWith(".mscx"),
@@ -541,9 +546,10 @@ export function parseMscxToCanonicalScore(xmlText: string): CanonicalScore {
                 explicitFraction ??
                 1;
               if (Number.isFinite(dots) && dots > 0) {
+                const clampedDots = Math.min(dots, 8);
                 let dotFactor = 1;
                 let add = 0.5;
-                for (let d = 0; d < dots; d++) {
+                for (let d = 0; d < clampedDots; d++) {
                   dotFactor += add;
                   add *= 0.5;
                 }

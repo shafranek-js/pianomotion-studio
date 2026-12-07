@@ -737,8 +737,23 @@ export function StaffRibbon({
 
     osmdInstanceRef.current = osmd;
 
+    // Parse MusicXML into a DOM Document before passing to OSMD so osmd.load()
+    // never interprets short/unprefixed strings as URLs and issues network requests.
+    const rawXml = scorePayload.xml.startsWith("\uFEFF")
+      ? scorePayload.xml.slice(1)
+      : scorePayload.xml;
+    const parsedXmlDoc =
+      typeof DOMParser !== "undefined"
+        ? new DOMParser().parseFromString(rawXml, "application/xml")
+        : null;
+    if (!parsedXmlDoc || parsedXmlDoc.querySelector("parsererror")) {
+      return () => {
+        clearOsmdOverlays(container);
+      };
+    }
+
     void osmd
-      .load(scorePayload.xml)
+      .load(parsedXmlDoc)
       .then(() => {
         if (renderGenerationRef.current !== generation) return;
         // OSMD's load() internally calls clear(), which resets zoom back to 1.0,

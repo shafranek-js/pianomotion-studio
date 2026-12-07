@@ -16,6 +16,7 @@ import { RIGGED_HAND_MEASURED_BASELINE_PROFILE_ID } from "./riggedHandProfileCal
 export const PROFILES_STORAGE_KEY = "handthesia:profiles";
 export const ACTIVE_PROFILE_STORAGE_KEY = "handthesia:active_profile_id";
 export const ACTIVE_PROFILE_DB_KEY = "profiles.activeProfileId";
+export const LEGACY_PROFILES_MIGRATED_DB_KEY = "profiles.legacyMigratedV1";
 export const DEFAULT_ACTIVE_PROFILE_ID = RIGGED_HAND_MEASURED_BASELINE_PROFILE_ID;
 
 const canonicalProfileIds = new Set(getDefaultProfiles().map((profile) => profile.profileId));
@@ -192,7 +193,10 @@ export function initializeProfiles(): Promise<void> {
 
   initializationPromise = (async () => {
     seedDefaults();
-    const legacy = readLegacyProfiles();
+    const legacyMigrated = (await getDbSetting<unknown>(LEGACY_PROFILES_MIGRATED_DB_KEY)) === true;
+    const legacy = legacyMigrated
+      ? { profiles: [] as PianistProfile[], activeProfileId: null as string | null }
+      : readLegacyProfiles();
     const rawPersisted = await listCustomProfiles();
     const persistedValid = rawPersisted.flatMap((profile) => {
       const validated = PianistProfileSchema.safeParse(profile);
@@ -206,6 +210,7 @@ export function initializeProfiles(): Promise<void> {
       profile.profileId === RIGGED_HAND_MEASURED_BASELINE_PROFILE_ID,
     );
     let measuredCollision: PianistProfile | undefined;
+    let skippedPersistingLegacyCollision = false;
 
     if (persistedMeasured && measuredBuiltin && !profilesEqualExceptId(persistedMeasured, measuredBuiltin)) {
       measuredCollision = persistedMeasured;
@@ -216,6 +221,8 @@ export function initializeProfiles(): Promise<void> {
       if (!persistedMeasured) {
         await saveDbProfile(legacyMeasured);
         persistedValid.push(legacyMeasured);
+      } else {
+        skippedPersistingLegacyCollision = true;
       }
     }
 
@@ -252,6 +259,9 @@ export function initializeProfiles(): Promise<void> {
         ? legacy.activeProfileId
         : getFallbackActiveProfileId();
     if (activeId !== storedActive) await saveDbSetting(ACTIVE_PROFILE_DB_KEY, activeId);
+    if (!legacyMigrated && !skippedPersistingLegacyCollision) {
+      await saveDbSetting(LEGACY_PROFILES_MIGRATED_DB_KEY, true);
+    }
     activeProfileId = activeId;
     if (!profilesMap.has("default")) profilesMap.set("default", getDefaultProfile());
     initialized = true;

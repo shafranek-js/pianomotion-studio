@@ -506,6 +506,55 @@ export interface DownloadedPublicScore {
  * MusicXML buffers are converted to canonical Standard MIDI File bytes while preserving
  * the original `sourceMusicXml` document for authentic sheet rendering.
  */
+async function readBoundedResponseBuffer(
+  response: Response,
+  maxBytes: number,
+): Promise<ArrayBuffer> {
+  const contentLengthHeader = response.headers?.get?.("content-length");
+  if (contentLengthHeader) {
+    const declaredLength = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      await response.body?.cancel?.().catch(() => {});
+      throw new Error("The score file is larger than 2 MB.");
+    }
+  }
+
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > maxBytes) {
+      throw new Error("The score file is larger than 2 MB.");
+    }
+    return buffer;
+  }
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("The score file is larger than 2 MB.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined.buffer;
+}
+
 export async function downloadPublicScore(
   result: PublicMidiSearchResult,
   signal?: AbortSignal,
@@ -517,12 +566,14 @@ export async function downloadPublicScore(
   }
   const response = await fetchImpl(result.url, { signal });
   if (!response.ok) {
+    await response.body?.cancel?.().catch(() => {});
     throw new Error(`Failed to download score (${response.status}).`);
   }
-  const buffer = await response.arrayBuffer();
-  if (buffer.byteLength > MAX_MIDI_BYTES) {
-    throw new Error("The score file is larger than 2 MB.");
+  if (response.url && !isApprovedHttpsUrl(response.url, allowedHosts)) {
+    await response.body?.cancel?.().catch(() => {});
+    throw new Error("The score redirect URL is not on an approved HTTPS host.");
   }
+  const buffer = await readBoundedResponseBuffer(response, MAX_MIDI_BYTES);
 
   if (isMusicXmlResult(result)) {
     const { midiBytes, sourceMusicXml } = convertMusicXmlBytesToMidi(buffer);

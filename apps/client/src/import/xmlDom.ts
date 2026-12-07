@@ -1,6 +1,15 @@
-import { unzipSync } from "fflate";
+import { Unzip, UnzipInflate, UnzipPassThrough } from "fflate";
 
 export const MAX_UNCOMPRESSED_ARCHIVE_BYTES = 32 * 1024 * 1024; // 32 MiB
+export const MAX_ARCHIVE_ENTRIES = 256;
+export const MAX_XML_DEPTH = 256;
+
+export interface UnzipArchiveOptions {
+  /** Maximum number of ZIP directory entries allowed before rejecting the archive. */
+  maxEntries?: number;
+  /** Optional predicate to select which archive entries to decompress. */
+  filter?: (entryName: string) => boolean;
+}
 
 export interface XmlNode {
   readonly tagName: string;
@@ -37,9 +46,20 @@ class XmlElementNode implements XmlNode {
       this.cachedText = this.textParts.join("");
       return this.cachedText;
     }
-    const parts = [...this.textParts];
-    for (const child of this.children) {
-      parts.push(child.text);
+    const parts: string[] = [];
+    const stack: XmlElementNode[] = [this];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (node !== this && node.cachedText !== null) {
+        parts.push(node.cachedText);
+        continue;
+      }
+      for (let i = 0; i < node.textParts.length; i++) {
+        parts.push(node.textParts[i]!);
+      }
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        stack.push(node.children[i]!);
+      }
     }
     this.cachedText = parts.join("");
     return this.cachedText;
@@ -74,25 +94,37 @@ class XmlElementNode implements XmlNode {
   }
 
   findFirst(localName: string): XmlNode | undefined {
-    for (const c of this.children) {
-      if (c.localName === localName || c.tagName === localName) return c;
-      const nested = c.findFirst(localName);
-      if (nested) return nested;
+    const stack: XmlElementNode[] = [];
+    for (let i = this.children.length - 1; i >= 0; i--) {
+      stack.push(this.children[i]!);
+    }
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (node.localName === localName || node.tagName === localName) {
+        return node;
+      }
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        stack.push(node.children[i]!);
+      }
     }
     return undefined;
   }
 
   findAll(localName: string): XmlNode[] {
     const out: XmlNode[] = [];
-    const visit = (node: XmlElementNode) => {
-      for (const c of node.children) {
-        if (c.localName === localName || c.tagName === localName) {
-          out.push(c);
-        }
-        visit(c);
+    const stack: XmlElementNode[] = [];
+    for (let i = this.children.length - 1; i >= 0; i--) {
+      stack.push(this.children[i]!);
+    }
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (node.localName === localName || node.tagName === localName) {
+        out.push(node);
       }
-    };
-    visit(this);
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        stack.push(node.children[i]!);
+      }
+    }
     return out;
   }
 
@@ -121,11 +153,15 @@ export function decodeXmlEntities(raw: string): string {
         default: {
           if (entity.startsWith("#x") || entity.startsWith("#X")) {
             const code = Number.parseInt(entity.slice(2), 16);
-            return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+            return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+              ? String.fromCodePoint(code)
+              : match;
           }
           if (entity.startsWith("#")) {
             const code = Number.parseInt(entity.slice(1), 10);
-            return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+            return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+              ? String.fromCodePoint(code)
+              : match;
           }
           return match;
         }
@@ -331,6 +367,9 @@ export function parseXmlDocument(xmlText: string, options: ParseXmlDocumentOptio
     }
     stack[stack.length - 1]!.children.push(element);
     if (!selfClosing) {
+      if (stack.length >= MAX_XML_DEPTH + 1) {
+        throw new Error(`XML document exceeds maximum nesting depth (${MAX_XML_DEPTH}).`);
+      }
       stack.push(element);
     }
   }
@@ -371,34 +410,124 @@ export function decodeXmlBytes(bytes: Uint8Array): string {
 }
 
 /**
- * Unpacks a ZIP archive (.mxl, .mlx, .mscz) in memory while enforcing uncompressed size limits.
+ * Unpacks a ZIP archive (.mxl, .mlx, .mscz) in memory using streaming decompression
+ * while strictly enforcing entry count and actual decompressed byte limits per chunk
+ * (preventing ZIP bombs with spoofed header sizes).
  */
 export function unzipArchiveEntries(
   zipBytes: Uint8Array,
   maxBytes: number = MAX_UNCOMPRESSED_ARCHIVE_BYTES,
+  options: UnzipArchiveOptions = {},
 ): Record<string, Uint8Array> {
-  let totalUncompressed = 0;
-  const entries = unzipSync(zipBytes, {
-    filter(file) {
-      totalUncompressed += file.originalSize ?? 0;
-      if (totalUncompressed > maxBytes) {
-        throw new Error(
-          `Compressed score archive exceeds maximum uncompressed size limit (${Math.round(maxBytes / (1024 * 1024))} MiB).`,
-        );
+  const maxEntries = options.maxEntries ?? MAX_ARCHIVE_ENTRIES;
+  const filter = options.filter;
+  const entries: Record<string, Uint8Array> = {};
+  let entryCount = 0;
+  let actualTotal = 0;
+  let abortError: Error | null = null;
+
+  const sizeLimitError = () =>
+    new Error(
+      `Compressed score archive exceeds maximum uncompressed size limit (${Math.round(maxBytes / (1024 * 1024))} MiB).`,
+    );
+
+  const unzipper = new Unzip((file) => {
+    if (abortError) return;
+    entryCount += 1;
+    if (entryCount > maxEntries) {
+      abortError = new Error(
+        `Compressed score archive exceeds maximum entry count limit (${maxEntries}).`,
+      );
+      return;
+    }
+
+    if (file.name.endsWith("/")) {
+      return;
+    }
+
+    if (filter && !filter(file.name)) {
+      return;
+    }
+
+    if (typeof file.originalSize === "number" && file.originalSize > maxBytes) {
+      abortError = sizeLimitError();
+      return;
+    }
+
+    if (file.compression !== 0 && file.compression !== 8) {
+      abortError = new Error(
+        `Unsupported ZIP compression method (${file.compression}) for entry "${file.name}".`,
+      );
+      return;
+    }
+
+    const chunks: Uint8Array[] = [];
+    let fileBytes = 0;
+
+    file.ondata = (err, chunk, final) => {
+      if (abortError) return;
+      if (err) {
+        abortError = err instanceof Error ? err : new Error(String(err));
+        chunks.length = 0;
+        return;
       }
-      return true;
-    },
+      if (chunk && chunk.byteLength > 0) {
+        actualTotal += chunk.byteLength;
+        fileBytes += chunk.byteLength;
+        if (actualTotal > maxBytes) {
+          abortError = sizeLimitError();
+          chunks.length = 0;
+          file.terminate();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      if (final) {
+        if (chunks.length === 0) {
+          entries[file.name] = new Uint8Array(0);
+        } else if (chunks.length === 1) {
+          entries[file.name] = chunks[0]!;
+        } else {
+          const merged = new Uint8Array(fileBytes);
+          let offset = 0;
+          for (const part of chunks) {
+            merged.set(part, offset);
+            offset += part.byteLength;
+          }
+          entries[file.name] = merged;
+        }
+        chunks.length = 0;
+      }
+    };
+
+    try {
+      file.start();
+    } catch (err) {
+      abortError = err instanceof Error ? err : new Error(String(err));
+    }
   });
 
-  // Double-check actual decompressed byte lengths
-  let actualTotal = 0;
-  for (const data of Object.values(entries)) {
-    actualTotal += data.byteLength;
-    if (actualTotal > maxBytes) {
-      throw new Error(
-        `Compressed score archive exceeds maximum uncompressed size limit (${Math.round(maxBytes / (1024 * 1024))} MiB).`,
-      );
+  unzipper.register(UnzipPassThrough);
+  unzipper.register(UnzipInflate);
+
+  // Push in bounded slices so a single deflate stream cannot blow up memory before
+  // actualTotal triggers abortError.
+  const PUSH_CHUNK_BYTES = 16 * 1024;
+  for (let offset = 0; offset < zipBytes.byteLength; offset += PUSH_CHUNK_BYTES) {
+    const end = Math.min(zipBytes.byteLength, offset + PUSH_CHUNK_BYTES);
+    const isFinal = end >= zipBytes.byteLength;
+    unzipper.push(zipBytes.subarray(offset, end), isFinal);
+    if (abortError) {
+      throw abortError;
     }
   }
+  if (zipBytes.byteLength === 0) {
+    unzipper.push(zipBytes, true);
+  }
+
+  if (abortError) {
+    throw abortError;
+  }
+
   return entries;
 }
