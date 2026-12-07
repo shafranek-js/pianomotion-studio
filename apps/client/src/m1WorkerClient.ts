@@ -10,7 +10,6 @@ import {
   type M1SampleMotionRequest,
 } from "@handthesia/contracts";
 
-import { getSettings } from "./settings/settingsStore";
 import type { CalculationEngine } from "./settings/types";
 import { recordDiagnostic } from "./diagnostics/eventLog";
 
@@ -57,15 +56,11 @@ export function getM1AnalysisWorkerEngine(worker: Worker | undefined): Calculati
   return worker ? workerEngines.get(worker) : undefined;
 }
 
-/** Creates the module Worker for analysis: Python (Pyodide) or pure TypeScript. */
+/** Creates the module Worker for pure TypeScript analysis. */
 export function createM1AnalysisWorker(engine?: CalculationEngine): Worker {
-  const selectedEngine =
-    engine ??
-    (typeof window !== "undefined" ? getSettings()?.calculationEngine : undefined) ??
-    "typescript";
-  const worker = selectedEngine === "typescript"
-    ? new Worker(new URL("./workers/midi-analysis-ts.worker.ts", import.meta.url), { type: "module" })
-    : new Worker(new URL("./workers/midi-analysis.worker.ts", import.meta.url), { type: "module" });
+  void engine;
+  const selectedEngine: CalculationEngine = "typescript";
+  const worker = new Worker(new URL("./workers/midi-analysis-ts.worker.ts", import.meta.url), { type: "module" });
   workerEngines.set(worker, selectedEngine);
   const workerId = `calculation-${crypto.randomUUID()}`;
   workerDiagnostics.set(worker, { workerId, engine: selectedEngine, started: new Map(), stages: new Map() });

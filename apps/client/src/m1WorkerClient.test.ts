@@ -25,17 +25,17 @@ describe("calculation Worker ownership", () => {
     expect(events[2]!.details).not.toHaveProperty("poses");
     expect(events[3]).toMatchObject({ level: "error", details: { error: { code: "TEST_FAILURE" } } });
   });
-  it("keeps the runtime identity of each created Worker", () => {
+  it("always uses the native TypeScript Worker even if a legacy python preference is passed", () => {
     class WorkerProbe { constructor(public url: URL) {} }
     vi.stubGlobal("Worker", WorkerProbe);
-    const python = createM1AnalysisWorker("python");
+    const legacy = createM1AnalysisWorker("python");
     const native = createM1AnalysisWorker("typescript");
-    expect(getM1AnalysisWorkerEngine(python)).toBe("python");
+    expect(getM1AnalysisWorkerEngine(legacy)).toBe("typescript");
     expect(getM1AnalysisWorkerEngine(native)).toBe("typescript");
     expect((native as unknown as WorkerProbe).url.pathname).toContain("midi-analysis-ts.worker.ts");
-    expect((python as unknown as WorkerProbe).url.pathname).toContain("midi-analysis.worker.ts");
+    expect((legacy as unknown as WorkerProbe).url.pathname).toContain("midi-analysis-ts.worker.ts");
   });
-  it("pins export to the snapshot engine rather than a later preference", () => {
+  it("pins export to the native TypeScript Worker", () => {
     const urls: string[] = [];
     class WorkerProbe {
       constructor(url: URL) { urls.push(url.pathname); }
@@ -43,10 +43,10 @@ describe("calculation Worker ownership", () => {
     }
     vi.stubGlobal("Worker", WorkerProbe);
     const native = new VideoExportAnalysisWorker("typescript");
-    const python = new VideoExportAnalysisWorker("python");
+    const legacy = new VideoExportAnalysisWorker("python");
     expect(urls[0]).toContain("midi-analysis-ts.worker.ts");
-    expect(urls[1]).toContain("midi-analysis.worker.ts");
+    expect(urls[1]).toContain("midi-analysis-ts.worker.ts");
     native.dispose();
-    python.dispose();
+    legacy.dispose();
   });
 });

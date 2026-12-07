@@ -18,7 +18,6 @@ import {
   DEFAULT_MIC_LATENCY_OFFSET_MS,
   resolveEffectiveMicLatencyMs,
   type AppSettings,
-  type CalculationEngine,
   type HandModel,
   type MicEngineSetting,
   type MicSensitivitySetting,
@@ -905,33 +904,6 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
                 />
                 {dict.settings.showFps}
               </label>
-
-              <div>
-                <label htmlFor="settings-calculation-engine" style={{ display: "block", fontSize: "0.8rem", color: "var(--muted, #9fac9f)", marginBottom: "0.3rem" }}>
-                  {dict.settings.calculationEngine}:
-                </label>
-                <select
-                  id="settings-calculation-engine"
-                  value={settings.calculationEngine}
-                  onChange={(e) => handleChange("calculationEngine", e.target.value as CalculationEngine)}
-                  style={{
-                    background: "#19211d",
-                    color: "#edf2ed",
-                    border: "1px solid var(--border, #33423a)",
-                    borderRadius: "0.35rem",
-                    padding: "0.4rem 0.6rem",
-                    fontSize: "0.85rem",
-                  }}
-                >
-                  <option value="typescript">{dict.settings.tsEngine}</option>
-                  <option value="python">{dict.settings.pythonEngine}</option>
-                </select>
-                <p style={{ margin: "0.35rem 0 0", color: "var(--muted, #9fac9f)", fontSize: "0.74rem" }}>
-                  {settings.calculationEngine === "python"
-                    ? "Runs the Python calculation engine inside WebAssembly (Pyodide 314.0.7)."
-                    : "Runs the native TypeScript port directly in a browser Worker without loading Pyodide."}
-                </p>
-              </div>
 
               <div>
                 <label htmlFor="settings-frame-cap" style={{ display: "block", fontSize: "0.8rem", color: "var(--muted, #9fac9f)", marginBottom: "0.3rem" }}>

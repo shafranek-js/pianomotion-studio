@@ -68,9 +68,16 @@ describe("DEP-1 release dist verifier", () => {
 
     await dist.removeFromManifest(`releases/${buildId}/python-core/handthesia_core/hands.py`);
     await expect(verifyReleaseDist(dist.root)).rejects.toThrow(/absent from the offline manifest: handthesia_core\/hands\.py/);
+  });
 
-    await dist.removeFromManifest(`releases/${buildId}/pyodide/pyodide.mjs`);
-    await expect(verifyReleaseDist(dist.root)).rejects.toThrow(/absent from the offline manifest: pyodide\/pyodide\.mjs/);
+  it("rejects CSP policies that still permit 'unsafe-eval'", async () => {
+    const dist = await makeValidReleaseDist();
+    roots.push(dist.root);
+    const indexPath = path.join(dist.root, "index.html");
+    const index = await readFile(indexPath, "utf8");
+    await writeFile(indexPath, index.replace("script-src 'self'", "script-src 'self' 'unsafe-eval'"));
+
+    await expect(verifyReleaseDist(dist.root)).rejects.toThrow(/must not allow 'unsafe-eval'/);
   });
 
   it("rejects a CSP without the required framing/form directives", async () => {

@@ -97,7 +97,6 @@ async function buildInputFiles() {
     "tools/prepare-builtin-soundfont.mjs",
     "tools/prepare-basic-pitch-model.mjs",
     "tools/package-python-core.mjs",
-    "tools/pyodide-runtime-manifest.json",
   ];
   for (const relative of explicitInputs) {
     const fullPath = path.join(webRoot, relative);
@@ -223,7 +222,7 @@ async function copyReleaseAssets(releaseRoot) {
   await mkdir(releaseRoot, { recursive: true });
   const entries = await readdir(publicRoot, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name === "sw.js" || entry.name === "offline-manifest.json" || entry.name === "_headers") {
+    if (entry.name === "sw.js" || entry.name === "offline-manifest.json" || entry.name === "_headers" || entry.name === "pyodide") {
       continue;
     }
     await cp(path.join(publicRoot, entry.name), path.join(releaseRoot, entry.name), {

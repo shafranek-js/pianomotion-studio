@@ -42,9 +42,8 @@ const packagedCoreFresh =
 
 const steps = [
   {
-    name: "Pyodide runtime and fixtures",
+    name: "M1 fixtures and core manifest",
     ready:
-      existsSync(path.join(publicRoot, "pyodide", "asset-manifest.json")) &&
       existsSync(path.join(publicRoot, "m1-fixtures", "manifest.json")) &&
       packagedCoreFresh,
     script: "tools/prepare-pyodide-runtime.mjs",

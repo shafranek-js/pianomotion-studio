@@ -4,8 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   PINNED_CORE_MODULES,
-  PINNED_PYODIDE_FILES,
-  PINNED_PYODIDE_VERSION,
+  PINNED_RUNTIME_PREFIX,
 } from "./release-inventory.mjs";
 
 const indexPath = "index.html";
@@ -60,8 +59,8 @@ export async function verifyReleaseDist(distRoot) {
   if (typeof manifest.engineVersion !== "string" || !/^[0-9a-f]{64}$/i.test(manifest.engineVersion)) {
     problems.push("offline-manifest.json engineVersion must be 64 hex characters");
   }
-  if (manifest.runtimeVersion !== PINNED_PYODIDE_VERSION) {
-    problems.push(`offline-manifest.json runtimeVersion must be ${PINNED_PYODIDE_VERSION}`);
+  if (typeof manifest.runtimeVersion !== "string" || !manifest.runtimeVersion.startsWith(PINNED_RUNTIME_PREFIX)) {
+    problems.push(`offline-manifest.json runtimeVersion must start with ${PINNED_RUNTIME_PREFIX}`);
   }
 
   for (const file of manifest.files) {
@@ -121,47 +120,20 @@ export async function verifyReleaseDist(distRoot) {
 
   const requiredReleaseEntries = [
     `${releasePrefix}manifest.webmanifest`,
-    `${releasePrefix}pyodide/asset-manifest.json`,
-    `${releasePrefix}pyodide/pyodide.asm.wasm`,
     `${releasePrefix}python-core/source_manifest.json`,
     `${releasePrefix}python-core/handthesia_core/api.py`,
   ];
   for (const required of requiredReleaseEntries) {
     if (!seen.has(required)) problems.push(`required release entry missing: ${required}`);
   }
+  if (releasePaths.some((entry) => entry.startsWith(`${releasePrefix}pyodide/`))) {
+    problems.push(`unexpected pyodide runtime files packaged under ${releasePrefix}pyodide/`);
+  }
   if (!releasePaths.some((entry) => entry.startsWith(`${releasePrefix}assets/`))) {
     problems.push(`required release assets missing under ${releasePrefix}assets/`);
   }
   if (!releasePaths.some((entry) => entry.startsWith(`${releasePrefix}soundfonts/`) && entry.endsWith(".sf3"))) {
     problems.push(`required soundfont missing under ${releasePrefix}soundfonts/`);
-  }
-
-  try {
-    const runtimeManifest = JSON.parse(await readText(path.join(root, "releases", buildId, "pyodide", "asset-manifest.json")));
-    if (runtimeManifest.runtime?.version !== manifest.runtimeVersion) {
-      problems.push("packaged pyodide runtime version does not match the offline manifest");
-    }
-    const packagedFiles = Array.isArray(runtimeManifest.files) ? runtimeManifest.files : [];
-    for (const required of PINNED_PYODIDE_FILES) {
-      if (!packagedFiles.some((file) => file?.path === required)) problems.push(`packaged pyodide manifest is missing ${required}`);
-    }
-    for (const file of packagedFiles) {
-      if (typeof file?.path !== "string") {
-        problems.push("packaged pyodide manifest has an entry without a path");
-        continue;
-      }
-      const offlinePath = `${releasePrefix}${file.path}`;
-      const offlineEntry = entriesByPath.get(offlinePath);
-      if (!offlineEntry) {
-        problems.push(`packaged pyodide file is absent from the offline manifest: ${file.path}`);
-        continue;
-      }
-      if (offlineEntry.sizeBytes !== file.sizeBytes || offlineEntry.sha256 !== file.sha256) {
-        problems.push(`packaged/offline size or hash mismatch: ${file.path}`);
-      }
-    }
-  } catch {
-    problems.push("missing or invalid packaged pyodide/asset-manifest.json");
   }
 
   try {
@@ -211,6 +183,9 @@ export async function verifyReleaseDist(distRoot) {
       if (!new RegExp(`\\b${directive}\\b`).test(cspContent)) {
         problems.push(`index.html CSP is missing ${directive}`);
       }
+    }
+    if (cspContent.includes("'unsafe-eval'")) {
+      problems.push("index.html CSP must not allow 'unsafe-eval' after Pyodide removal");
     }
   }
   if (!index.includes(releasePrefix)) {

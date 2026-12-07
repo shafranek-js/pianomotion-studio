@@ -2,16 +2,9 @@ import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import {
-  PINNED_ABI_VERSION,
   PINNED_CORE_MODULES,
-  PINNED_PLATFORM,
-  PINNED_PYODIDE_FILES,
-  PINNED_PYODIDE_VERSION,
-  PINNED_PYTHON_VERSION,
-  PINNED_PYTHON_WHEELS,
 } from "./release-inventory.mjs";
 
-const REQUIRED_PYODIDE_FILES = PINNED_PYODIDE_FILES;
 const REQUIRED_CORE_FILES = PINNED_CORE_MODULES;
 
 async function readJson(filePath) {
@@ -67,52 +60,6 @@ export async function assertReleaseAssets(publicRoot) {
       problems.push(`missing: ${relativePath}`);
     }
   };
-
-  const pyodideManifestPath = path.join(root, "pyodide", "asset-manifest.json");
-  try {
-    const manifest = await readJson(pyodideManifestPath);
-    const runtime = manifest.runtime;
-    if (!runtime || runtime.package !== "pyodide" ||
-        runtime.version !== PINNED_PYODIDE_VERSION ||
-        runtime.pythonVersion !== PINNED_PYTHON_VERSION ||
-        runtime.abiVersion !== PINNED_ABI_VERSION ||
-        runtime.platform !== PINNED_PLATFORM) {
-      problems.push("pyodide runtime metadata does not match the pinned version/ABI/platform");
-    }
-    if (!Array.isArray(manifest.purePythonWheels)) {
-      problems.push("pyodide/asset-manifest.json has no purePythonWheels");
-    } else {
-      const wheels = new Set(manifest.purePythonWheels.map((wheel) => wheel?.file));
-      for (const required of PINNED_PYTHON_WHEELS) {
-        if (!wheels.has(required)) problems.push(`pyodide purePythonWheels is missing ${required}`);
-      }
-    }
-    if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
-      problems.push("pyodide/asset-manifest.json has no files");
-    } else {
-      const entries = new Map(manifest.files.map((file) => [file?.path, file]));
-      for (const required of REQUIRED_PYODIDE_FILES) {
-        if (!entries.has(required)) problems.push(`pyodide manifest is missing ${required}`);
-      }
-      for (const file of manifest.files) {
-        if (typeof file?.path !== "string") {
-          problems.push("pyodide manifest contains an entry without a path");
-          continue;
-        }
-        if (!Number.isSafeInteger(file.sizeBytes) || file.sizeBytes <= 0) {
-          problems.push(`pyodide manifest has invalid sizeBytes for ${file.path}`);
-          continue;
-        }
-        if (!hex64(file.sha256)) {
-          problems.push(`pyodide manifest has invalid sha256 for ${file.path}`);
-          continue;
-        }
-        await requireFile(file.path, { sizeBytes: file.sizeBytes, sha256: file.sha256 });
-      }
-    }
-  } catch {
-    problems.push("missing or invalid pyodide/asset-manifest.json");
-  }
 
   const pythonManifestPath = path.join(root, "python-core", "source_manifest.json");
   try {

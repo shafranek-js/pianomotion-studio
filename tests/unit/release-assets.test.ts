@@ -6,20 +6,16 @@ import { describe, expect, it, vi } from "vitest";
 import { assertReleaseAssets } from "../../tools/release-assets.mjs";
 import { makeValidStagedTree } from "./release-assets-fixture";
 
-// The prepared-tree check hashes the real 60+ MiB runtime/SoundFont assets.
+// The prepared-tree check hashes the real 40+ MiB SoundFont/model assets.
 vi.setConfig({ testTimeout: 30_000 });
 
 const publicRoot = fileURLToPath(new URL("../../apps/client/public/", import.meta.url));
 
 async function emptyManifestRoot(): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), "pianomotion-release-assets-"));
-  for (const dir of ["pyodide", "python-core", "builtin-melodies", "m1-fixtures", "soundfonts/musescore-general"]) {
+  for (const dir of ["python-core", "builtin-melodies", "m1-fixtures", "soundfonts/musescore-general"]) {
     await mkdir(path.join(root, dir), { recursive: true });
   }
-  await writeFile(path.join(root, "pyodide/asset-manifest.json"), JSON.stringify({
-    runtime: { package: "pyodide", version: "test" },
-    files: [],
-  }));
   await writeFile(path.join(root, "python-core/source_manifest.json"), JSON.stringify({
     engineVersion: "a".repeat(64),
     files: {},
@@ -44,7 +40,7 @@ describe("DEP-6 standalone release asset validation", () => {
     const emptyRoot = await mkdtemp(path.join(tmpdir(), "pianomotion-release-assets-"));
     try {
       await expect(assertReleaseAssets(emptyRoot)).rejects.toThrow(/prepare:m1:assets/);
-      await expect(assertReleaseAssets(emptyRoot)).rejects.toThrow(/pyodide\/asset-manifest\.json/);
+      await expect(assertReleaseAssets(emptyRoot)).rejects.toThrow(/python-core\/source_manifest\.json/);
     } finally {
       await rm(emptyRoot, { recursive: true, force: true });
     }
@@ -53,7 +49,6 @@ describe("DEP-6 standalone release asset validation", () => {
   it("rejects empty manifests and a zero-length soundfont", async () => {
     const root = await emptyManifestRoot();
     try {
-      await expect(assertReleaseAssets(root)).rejects.toThrow(/has no files/);
       await expect(assertReleaseAssets(root)).rejects.toThrow(/files map is empty/);
       await expect(assertReleaseAssets(root)).rejects.toThrow(/no entries/);
       await expect(assertReleaseAssets(root)).rejects.toThrow(/no fixtureSources/);
@@ -77,16 +72,10 @@ describe("DEP-6 standalone release asset validation", () => {
     }
   });
 
-  it("rejects an unpinned runtime version, empty wheels and a reduced core inventory", async () => {
+  it("rejects a reduced core inventory", async () => {
     const tree = await makeValidStagedTree();
     try {
       await expect(assertReleaseAssets(tree.root)).resolves.toBeUndefined();
-
-      const pyodide = JSON.parse(await readFile(path.join(tree.root, "pyodide/asset-manifest.json"), "utf8"));
-      pyodide.runtime.version = "0.0.0-not-the-pin";
-      pyodide.purePythonWheels = [];
-      await tree.writeManifest("pyodide/asset-manifest.json", pyodide);
-      await expect(assertReleaseAssets(tree.root)).rejects.toThrow(/pinned version|purePythonWheels/);
 
       const core = JSON.parse(await readFile(path.join(tree.root, "python-core/source_manifest.json"), "utf8"));
       core.files = Object.fromEntries(Object.entries(core.files).slice(0, 7));
@@ -97,17 +86,11 @@ describe("DEP-6 standalone release asset validation", () => {
     }
   });
 
-  it("rejects a runtime record without size/hash and a corrupted file", async () => {
+  it("rejects a corrupted core file hash", async () => {
     const tree = await makeValidStagedTree();
     try {
-      const pyodide = JSON.parse(await readFile(path.join(tree.root, "pyodide/asset-manifest.json"), "utf8"));
-      pyodide.files = pyodide.files.map((file: { path: string }) =>
-        file.path === "pyodide/pyodide.mjs" ? { path: file.path } : file
-      );
-      await tree.writeManifest("pyodide/asset-manifest.json", pyodide);
-      await writeFile(path.join(tree.root, "pyodide/pyodide.mjs"), "corrupted");
-
-      await expect(assertReleaseAssets(tree.root)).rejects.toThrow(/invalid sizeBytes|invalid sha256/);
+      await writeFile(path.join(tree.root, "python-core/handthesia_core/api.py"), "corrupted");
+      await expect(assertReleaseAssets(tree.root)).rejects.toThrow(/hash mismatch: python-core/);
     } finally {
       await rm(tree.root, { recursive: true, force: true });
     }

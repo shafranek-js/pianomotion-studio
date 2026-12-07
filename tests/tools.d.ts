@@ -29,13 +29,8 @@ declare module "*release-assets.mjs" {
 }
 
 declare module "*release-inventory.mjs" {
-  export const PINNED_ABI_VERSION: string;
+  export const PINNED_RUNTIME_PREFIX: string;
   export const PINNED_CORE_MODULES: readonly string[];
-  export const PINNED_PLATFORM: string;
-  export const PINNED_PYODIDE_FILES: readonly string[];
-  export const PINNED_PYODIDE_VERSION: string;
-  export const PINNED_PYTHON_VERSION: string;
-  export const PINNED_PYTHON_WHEELS: readonly string[];
 }
 
 declare module "*verify-release-dist.mjs" {

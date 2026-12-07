@@ -64,12 +64,12 @@ export async function generateOfflineManifest({ distRoot, buildId }) {
     // Keep the manifest usable when optional Python assets are absent in a focused build.
   }
 
-  let runtimeVersion = "unknown";
+  let runtimeVersion = "typescript-unknown";
   try {
-    const pinsPath = path.join(webRoot, "tools", "pyodide-runtime-manifest.json");
-    const pins = JSON.parse(await readFile(pinsPath, "utf8"));
-    if (typeof pins.runtime?.version === "string") {
-      runtimeVersion = pins.runtime.version;
+    const enginePkgPath = path.join(webRoot, "packages", "engine-ts", "package.json");
+    const enginePkg = JSON.parse(await readFile(enginePkgPath, "utf8"));
+    if (typeof enginePkg.version === "string" && enginePkg.version.length > 0) {
+      runtimeVersion = `typescript-${enginePkg.version}`;
     }
   } catch {
     // Metadata is informational; each packaged asset is still checksum verified.

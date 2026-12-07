@@ -2,15 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  PINNED_ABI_VERSION,
-  PINNED_CORE_MODULES,
-  PINNED_PLATFORM,
-  PINNED_PYODIDE_FILES,
-  PINNED_PYODIDE_VERSION,
-  PINNED_PYTHON_VERSION,
-  PINNED_PYTHON_WHEELS,
-} from "../../tools/release-inventory.mjs";
+import { PINNED_CORE_MODULES } from "../../tools/release-inventory.mjs";
 
 function digest(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -24,24 +16,6 @@ export async function makeValidStagedTree(): Promise<{ root: string; writeManife
     await writeFile(absolute, content);
     return { sizeBytes: Buffer.byteLength(content), sha256: digest(content) };
   };
-
-  const pyodideFiles: Array<{ path: string; sizeBytes: number; sha256: string }> = [];
-  for (const relative of PINNED_PYODIDE_FILES) {
-    const content = `pyodide:${relative}`;
-    await write(relative, content);
-    pyodideFiles.push({ path: relative, sizeBytes: Buffer.byteLength(content), sha256: digest(content) });
-  }
-  await write("pyodide/asset-manifest.json", JSON.stringify({
-    runtime: {
-      package: "pyodide",
-      version: PINNED_PYODIDE_VERSION,
-      pythonVersion: PINNED_PYTHON_VERSION,
-      abiVersion: PINNED_ABI_VERSION,
-      platform: PINNED_PLATFORM,
-    },
-    files: pyodideFiles,
-    purePythonWheels: PINNED_PYTHON_WHEELS.map((file) => ({ file })),
-  }));
 
   const coreFiles: Record<string, string> = {};
   for (const relative of PINNED_CORE_MODULES) {

@@ -222,20 +222,6 @@ export function StudioInspector(props: StudioInspectorProps) {
           <span>{profile.profileId} · {dict.inspector.revision} {profile.revision}</span>
         </div>
       </div>
-      {props.onCalculationEngineChange && (
-        <label className={styles.field} htmlFor="studio-pianist-calculation-engine">
-          <span>{dict.inspector.calculationEngine}</span>
-          <select
-            id="studio-pianist-calculation-engine"
-            value={settings.calculationEngine}
-            disabled={busy}
-            onChange={(event) => props.onCalculationEngineChange?.(event.currentTarget.value as CalculationEngine)}
-          >
-            <option value="typescript">{dict.inspector.typescriptNativeDefault}</option>
-            <option value="python">{dict.inspector.pythonPyodide}</option>
-          </select>
-        </label>
-      )}
       <p className={styles.hint}>{dict.inspector.pianistHint}</p>
       <button className={styles.primaryButton} type="button" onClick={props.onOpenPianist}>{dict.inspector.editPianist}</button>
     </section>
@@ -341,20 +327,6 @@ export function StudioInspector(props: StudioInspectorProps) {
   return (
     <section className={styles.content} aria-label={dict.inspector.diagnosticsTitle}>
       <h2 className={styles.heading}>{dict.inspector.diagnosticsTitle}</h2>
-      {props.onCalculationEngineChange && (
-        <label className={styles.field} htmlFor="studio-calculation-engine">
-          <span>{dict.inspector.calculationEngine}</span>
-          <select
-            id="studio-calculation-engine"
-            value={settings.calculationEngine}
-            disabled={busy}
-            onChange={(event) => props.onCalculationEngineChange?.(event.currentTarget.value as CalculationEngine)}
-          >
-            <option value="typescript">{dict.inspector.typescriptNativeDefault}</option>
-            <option value="python">{dict.inspector.pythonPyodide}</option>
-          </select>
-        </label>
-      )}
       <dl className={styles.metrics}>
         <div>
           <dt>{dict.inspector.source}</dt>

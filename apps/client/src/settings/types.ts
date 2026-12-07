@@ -227,10 +227,8 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
       ? raw.keyStyle
       : DEFAULT_SETTINGS.keyStyle;
 
-  const calculationEngine: "python" | "typescript" =
-    raw.calculationEngine === "typescript" || raw.calculationEngine === "python"
-      ? raw.calculationEngine
-      : DEFAULT_SETTINGS.calculationEngine;
+  // Browser runtime uses the native TypeScript engine exclusively; migrate any legacy "python" setting.
+  const calculationEngine: "python" | "typescript" = "typescript";
 
   const playbackSpeed =
     typeof raw.playbackSpeed === "number" && Number.isFinite(raw.playbackSpeed)
