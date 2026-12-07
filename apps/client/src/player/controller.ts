@@ -6,6 +6,7 @@ import {
   validateM1ReplanDocumentResultForRequest,
   type M1AnalyzeMidiRequest,
   type M1AnalyzeMidiResult,
+  type M1FingeringImportMode,
   type M1ReplanDocumentRequest,
   type M1ReplanDocumentResult,
   type ProjectSourceContext,
@@ -29,6 +30,7 @@ export interface AnalyzeSourceOptions {
   profile?: SavedProject["profile"];
   signal: AbortSignal;
   onProgress?: (message: string, progress?: number) => void;
+  fingeringImportMode?: M1FingeringImportMode;
   allowInvalidResult?: boolean;
   onAnalysisResult?: (result: M1AnalyzeMidiResult) => void;
   worker?: Worker;
@@ -46,6 +48,7 @@ export async function analyzeSourceCandidate(options: AnalyzeSourceOptions): Pro
     options: {
       fixtureId: options.sourceContext.fixtureId,
       keyStyle: options.sourceContext.keyStyle,
+      ...(options.fingeringImportMode ? { fingeringImportMode: options.fingeringImportMode } : {}),
       // The engine returns a bounded runtime initial window; canonical
       // rawBaseline and motionPlan samples remain sparse diagnostics.
       sampleDense: true,

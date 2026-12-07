@@ -45,8 +45,10 @@ import {
   SETTINGS_DB_KEY,
   SettingsStore,
   initializeSettings,
+  sanitizeSettings,
   setSettingsStorage,
 } from "../settings/index.ts";
+import { DEFAULT_MIC_LATENCY_AI_MS } from "../settings/types.ts";
 import {
   ACTIVE_PROFILE_DB_KEY,
   ACTIVE_PROFILE_STORAGE_KEY,
@@ -1550,6 +1552,24 @@ describe("Milestone M5 Storage & Persistence", () => {
 
       await expect(store.updateSettingsPersisted({ masterVolume: 0.23 })).rejects.toBeInstanceOf(StorageQuotaExceededError);
       expect(store.getSettings()).toEqual(before);
+    });
+
+    it("syncs localStorage after IndexedDB persistence and migrates AI mic latency without double compensation", async () => {
+      const migratedAi = sanitizeSettings({
+        micEngine: "ai",
+        micLatencyCompensationMs: DEFAULT_MIC_LATENCY_AI_MS,
+      });
+      expect(migratedAi.micLatencyOffsetMs).toBe(0);
+
+      const store = new SettingsStore();
+      await store.initialize();
+      await store.updateSettingsPersisted({ uiScale: 1.15 });
+
+      const cached = JSON.parse(mockLocalStorage.getItem(SETTINGS_STORAGE_KEY)!);
+      expect(cached.uiScale).toBe(1.15);
+
+      const reloaded = new SettingsStore();
+      expect(reloaded.getSettings().uiScale).toBe(1.15);
     });
   });
 });

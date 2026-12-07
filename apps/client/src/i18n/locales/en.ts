@@ -299,6 +299,10 @@ export const en: TranslationDictionary = {
     updateDescription: "A newer version of the studio is ready. Click to save and reload.",
     reloadNow: "Reload now",
     dismiss: "Dismiss",
+    fingeringImportTitle: "Embedded fingering found",
+    fingeringImportDescription: "“{name}” already includes fingering for {count} of {total} notes. Keep the file’s fingering or recalculate it automatically?",
+    useFileFingering: "Use file fingering",
+    recalculateFingering: "Recalculate automatically",
   },
   stageAppearance: {
     title: "3D environment",

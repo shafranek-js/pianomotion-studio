@@ -349,6 +349,7 @@ export class PianoScene3D {
   private readonly pointerNdc = new THREE.Vector2();
   private readonly noteTimeIndex = new NoteTimeIndex();
   private readonly cameraTarget = new THREE.Vector3();
+  private envMapRenderTarget: THREE.WebGLRenderTarget | null = null;
   private envMapTexture: THREE.Texture | null = null;
 
   private notes: Note[] = [];
@@ -460,7 +461,8 @@ export class PianoScene3D {
         const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
         const roomEnv = new RoomEnvironment();
         try {
-          this.envMapTexture = pmremGenerator.fromScene(roomEnv, 0.04).texture;
+          this.envMapRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+          this.envMapTexture = this.envMapRenderTarget.texture;
           this.scene.environment = this.envMapTexture;
           this.scene.environmentIntensity = 0.22;
         } finally {
@@ -491,8 +493,10 @@ export class PianoScene3D {
       if (!this.fixedViewport) {
         const controls = new OrbitControls(this.camera, this.canvas);
         this.controls = controls;
-        controls.enableDamping = true;
-        controls.dampingFactor = 0.08;
+        // Disable damping because renderFrame() is event-driven rather than calling controls.update()
+        // every animation frame; with damping enabled, residual spherical/pan deltas from prior drags
+        // replay on subsequent mouse-wheel zooms and visibly rotate the scene while zooming.
+        controls.enableDamping = false;
         controls.maxPolarAngle = Math.PI * 0.48;
         controls.minDistance = 8;
         controls.maxDistance = 180;
@@ -550,7 +554,17 @@ export class PianoScene3D {
     this.fallingNotes3D?.dispose();
     this.leftHand3D?.dispose();
     this.rightHand3D?.dispose();
-    this.envMapTexture?.dispose();
+    this.scene.environment = null;
+    if (typeof this.envMapRenderTarget?.dispose === "function") {
+      this.envMapRenderTarget.dispose();
+    } else {
+      this.envMapTexture?.dispose();
+    }
+    this.envMapRenderTarget = null;
+    this.envMapTexture = null;
+    if (this.ownsCanvas && typeof this.renderer.forceContextLoss === "function") {
+      this.renderer.forceContextLoss();
+    }
     this.renderer.dispose();
     if (this.ownsCanvas) this.renderer.domElement.remove();
   }
@@ -1843,6 +1857,11 @@ export class PianoScene3D {
         if (this.controls) this.controls.enabled = false;
         this.isPlayingKeyWithPointer = true;
         this.activePointerPitches.set(e.pointerId, pitch);
+        try {
+          this.canvas.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Synthetic or non-capturable pointers are still handled by release listeners.
+        }
         this.onPianoKeyDown?.(pitch);
         this.update(this.currentTransportTime, this.lastActiveNotes);
       }
@@ -1864,6 +1883,13 @@ export class PianoScene3D {
     };
 
     const releasePointer = (e: PointerEvent) => {
+      try {
+        if (this.canvas.hasPointerCapture?.(e.pointerId)) {
+          this.canvas.releasePointerCapture?.(e.pointerId);
+        }
+      } catch {
+        // Ignore if capture was already released.
+      }
       if (this.activePointerPitches.has(e.pointerId)) {
         const prevPitch = this.activePointerPitches.get(e.pointerId)!;
         this.activePointerPitches.delete(e.pointerId);
@@ -1876,18 +1902,35 @@ export class PianoScene3D {
       }
     };
 
+    const releaseAllPointers = () => {
+      if (this.activePointerPitches.size === 0 && !this.isPlayingKeyWithPointer) return;
+      const pitches = Array.from(this.activePointerPitches.values());
+      this.activePointerPitches.clear();
+      this.isPlayingKeyWithPointer = false;
+      if (this.controls) this.controls.enabled = true;
+      for (const pitch of pitches) {
+        this.onPianoKeyUp?.(pitch);
+      }
+      if (pitches.length > 0) {
+        this.update(this.currentTransportTime, this.lastActiveNotes);
+      }
+    };
+
     const listeners: Array<[string, EventListener]> = [
       ["pointerdown", pointerDown as EventListener],
       ["pointermove", pointerMove as EventListener],
       ["pointerup", releasePointer as EventListener],
       ["pointercancel", releasePointer as EventListener],
+      ["lostpointercapture", releasePointer as EventListener],
     ];
     this.pointerListenerCleanup = () => {
       this.canvas.removeEventListener("pointerdown", poseMarkerPointerDown, true);
       for (const [type, listener] of listeners) this.canvas.removeEventListener(type, listener);
+      if (typeof window !== "undefined") window.removeEventListener("blur", releaseAllPointers);
       this.pointerListenerCleanup = null;
     };
     for (const [type, listener] of listeners) this.canvas.addEventListener(type, listener);
+    if (typeof window !== "undefined") window.addEventListener("blur", releaseAllPointers);
   }
 
   private renderFrame(): void {
@@ -1914,7 +1957,17 @@ export class PianoScene3D {
     this.fallingNotes3D.dispose();
     this.leftHand3D.dispose();
     this.rightHand3D.dispose();
-    this.envMapTexture?.dispose();
+    this.scene.environment = null;
+    if (typeof this.envMapRenderTarget?.dispose === "function") {
+      this.envMapRenderTarget.dispose();
+    } else {
+      this.envMapTexture?.dispose();
+    }
+    this.envMapRenderTarget = null;
+    this.envMapTexture = null;
+    if (this.ownsCanvas && typeof this.renderer.forceContextLoss === "function") {
+      this.renderer.forceContextLoss();
+    }
     this.renderer.dispose();
     if (this.ownsCanvas) this.canvas.remove();
   }

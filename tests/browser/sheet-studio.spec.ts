@@ -370,6 +370,7 @@ test("importing an original .musicxml preserves native engraving with sourceKind
     mimeType: "application/vnd.recordare.musicxml+xml",
     buffer: Buffer.from(TWO_MEASURE_PIANO_MUSICXML, "utf8"),
   });
+  await page.getByRole("button", { name: "Use file fingering", exact: true }).click();
 
   await expectStudioCanvas(page);
   await settledStudio(page, 0);
@@ -498,6 +499,7 @@ async function openOriginalStaff(page: Page) {
     mimeType: "application/vnd.recordare.musicxml+xml",
     buffer: Buffer.from(TWO_MEASURE_PIANO_MUSICXML),
   });
+  await page.getByRole("button", { name: "Use file fingering", exact: true }).click();
   const initial = await settledStudio(page, 0);
   await page.getByRole("button", { name: "Staff", exact: true }).click();
   await waitForOsmdSvg(page);

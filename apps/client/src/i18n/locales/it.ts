@@ -299,6 +299,10 @@ export const it: TranslationDictionary = {
     updateDescription: "È disponibile una versione più recente dello studio. Fai clic per salvare e ricaricare.",
     reloadNow: "Ricarica ora",
     dismiss: "Ignora",
+    fingeringImportTitle: "Diteggiatura incorporata trovata",
+    fingeringImportDescription: "“{name}” contiene già la diteggiatura per {count} di {total} note. Vuoi usare la diteggiatura del file o ricalcolarla automaticamente?",
+    useFileFingering: "Usa diteggiatura del file",
+    recalculateFingering: "Ricalcola automaticamente",
   },
   stageAppearance: {
     title: "Ambiente 3D",

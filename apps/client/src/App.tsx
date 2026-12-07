@@ -1,4 +1,4 @@
-import { inferProjectFixtureId, type M1AnalyzeMidiResult, type M1KeyStyle, type ProjectSourceContext, type PianistProfile } from "@handthesia/contracts";
+import { inferProjectFixtureId, type M1AnalyzeMidiResult, type M1FingeringImportMode, type M1KeyStyle, type ProjectSourceContext, type PianistProfile } from "@handthesia/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { PianoPlayer } from "./player";
 import { debugGlobalsEnabled } from "./debugGlobals";
@@ -28,7 +28,7 @@ import {
   type SavedProject,
   type SessionSnapshot,
 } from "./storage";
-import { importScoreFileToMidi } from "./import";
+import { importScoreFileToMidi, inspectEmbeddedFingering } from "./import";
 import { getSettings } from "./settings";
 import { ProjectDeletionRegistry } from "./storage/projectDeletionRegistry";
 import { skipWaiting, releaseAssetUrl, getCurrentServiceWorkerRegistration } from "./pwa";
@@ -42,6 +42,7 @@ import { SessionOperationLifecycle, type SessionOperation } from "./sessionOpera
 import { MusicalLoading } from "./studio/MusicalLoading";
 import { phaseFromWorkerProgress, measuredProgress, type LoadingExperienceState, type LoadingPhase } from "./studio/loadingExperience";
 import type { PlaybackBlocker } from "./player/playbackReadiness";
+import { clearProjectFsrsCards } from "./player/fsrsReviewStore";
 
 type FixtureEntry = { fixturePath: string; fixtureSha256: string; scenarios?: string[] };
 type FixtureManifest = { fixtureSources: Record<string, FixtureEntry> };
@@ -118,6 +119,16 @@ export default function App() {
     | null
   >(null);
   const [legacyKeyStyle, setLegacyKeyStyle] = useState<M1KeyStyle | null>(null);
+  const [pendingFingeringImport, setPendingFingeringImport] = useState<{
+    description: string;
+    projectName: string;
+    midiBytes: ArrayBuffer;
+    sourceContext: ProjectSourceContext;
+    sourceMusicXml?: string;
+    libraryMelodyId?: string;
+    fingerMarkerCount: number;
+    totalNoteCount: number;
+  } | null>(null);
   const [developerFixtureId, setDeveloperFixtureId] = useState(DEMO_FIXTURE_ID);
   const [viewMode, setViewMode] = useState<StudioView>("performance");
   const [manifestError, setManifestError] = useState("");
@@ -167,6 +178,7 @@ export default function App() {
 
   const handleDeleteProject = useCallback((projectId: string) => {
     deletionRegistryRef.current.markDeleted(projectId);
+    void clearProjectFsrsCards(projectId).catch(() => undefined);
     void autosaveService.clearProjectRecovery(projectId).then(() => {
       if (activeRef.current?.result.projectId === projectId) {
         setStatus({
@@ -527,37 +539,89 @@ export default function App() {
     }
   }, [commitCandidate, reportLoading, beginOpenOperation, finishOpenOperation]);
 
-  const openMidiFile = useCallback(async (file: File) => {
-    await runCandidate(file.name, async (signal, progress, runtimeEngineVersion) => {
-      const imported = await importScoreFileToMidi(file, file.name, {
-        onProgress: (msg) => progress(msg),
-      });
-      const midiBytes = imported.midiBytes;
-      if (signal.aborted) throw new DOMException("Open canceled", "AbortError");
-      const sourceContext: ProjectSourceContext = { fixtureId: "imported-midi", keyStyle: getSettings().keyStyle };
-      const {result, analysisWorker} = await prepareSourceCandidate({
-        midiBytes,
+  const analyzeAndOpenImportedScore = useCallback(async (
+    pending: {
+      description: string;
+      projectName: string;
+      midiBytes: ArrayBuffer;
+      sourceContext: ProjectSourceContext;
+      sourceMusicXml?: string;
+      libraryMelodyId?: string;
+    },
+    fingeringImportMode: M1FingeringImportMode,
+  ) => {
+    await runCandidate(pending.description, async (signal, progress, runtimeEngineVersion) => {
+      const { result, analysisWorker } = await prepareSourceCandidate({
+        midiBytes: pending.midiBytes,
         projectId: crypto.randomUUID(),
         revision: 0,
         engineVersion: runtimeEngineVersion,
-        sourceContext,
+        sourceContext: pending.sourceContext,
+        fingeringImportMode,
         signal,
         onProgress: progress,
       });
       return {
         result,
-        rawMidiBytes: midiBytes,
-        sourceContext,
+        rawMidiBytes: pending.midiBytes,
+        ...(pending.sourceMusicXml ? { sourceMusicXml: pending.sourceMusicXml } : {}),
+        ...(pending.libraryMelodyId ? { libraryMelodyId: pending.libraryMelodyId } : {}),
+        sourceContext: pending.sourceContext,
         session: null,
-        projectName: imported.title || file.name,
+        projectName: pending.projectName,
         unsaved: true,
         analysisWorker,
-        sourceMusicXml: imported.sourceMusicXml,
       };
     });
   }, [runCandidate]);
 
+  const continueFingeringImport = useCallback(async (mode: M1FingeringImportMode) => {
+    const pending = pendingFingeringImport;
+    if (!pending) return;
+    setPendingFingeringImport(null);
+    if (pending.libraryMelodyId) setLibraryTransitionPending(true);
+    await analyzeAndOpenImportedScore(pending, mode);
+  }, [pendingFingeringImport, analyzeAndOpenImportedScore]);
+
+  const openMidiFile = useCallback(async (file: File) => {
+    setPendingFingeringImport(null);
+    let imported: Awaited<ReturnType<typeof importScoreFileToMidi>>;
+    try {
+      imported = await importScoreFileToMidi(file, file.name);
+    } catch (error) {
+      const message = errorMessage(error);
+      setDebugError(message);
+      setStatus({ kind: "error", message: `${file.name} was not opened: ${message}` });
+      return;
+    }
+    const midiBytes = imported.midiBytes;
+    const sourceContext: ProjectSourceContext = { fixtureId: "imported-midi", keyStyle: getSettings().keyStyle };
+    const projectName = imported.title || file.name;
+    const embedded = inspectEmbeddedFingering(midiBytes);
+    if (embedded.fingerMarkerCount > 0) {
+      setLibraryTransitionPending(false);
+      setPendingFingeringImport({
+        description: file.name,
+        projectName,
+        midiBytes,
+        sourceContext,
+        ...(imported.sourceMusicXml ? { sourceMusicXml: imported.sourceMusicXml } : {}),
+        fingerMarkerCount: embedded.fingerMarkerCount,
+        totalNoteCount: Math.max(embedded.fingerMarkerCount, embedded.totalNoteCount),
+      });
+      return;
+    }
+    await analyzeAndOpenImportedScore({
+      description: file.name,
+      projectName,
+      midiBytes,
+      sourceContext,
+      ...(imported.sourceMusicXml ? { sourceMusicXml: imported.sourceMusicXml } : {}),
+    }, "auto");
+  }, [analyzeAndOpenImportedScore]);
+
   const openBuiltinMelody = useCallback(async (entry: BuiltinMelodyEntry) => {
+    setPendingFingeringImport(null);
     setLibraryTransitionPending(true);
     setBuiltinMelodiesOpen(false);
     await runCandidate(entry.title, async (signal, progress, runtimeEngineVersion) => {
@@ -580,29 +644,36 @@ export default function App() {
     midiBytes: ArrayBuffer,
     sourceMusicXml?: string,
   ) => {
-    setLibraryTransitionPending(true);
+    setPendingFingeringImport(null);
     setBuiltinMelodiesOpen(false);
-    await runCandidate(entry.title, async (signal, progress, runtimeEngineVersion) => {
-      const sourceContext: ProjectSourceContext = {
-        fixtureId: `local-${entry.id}`, keyStyle: getSettings().keyStyle,
-      };
-      const { result, analysisWorker } = await prepareSourceCandidate({
-        midiBytes, projectId: crypto.randomUUID(), revision: 0, engineVersion: runtimeEngineVersion,
-        sourceContext, signal, onProgress: progress,
-      });
-      return {
-        result,
-        rawMidiBytes: midiBytes,
-        ...(sourceMusicXml ? { sourceMusicXml } : {}),
-        sourceContext,
-        session: null,
+    const sourceContext: ProjectSourceContext = {
+      fixtureId: `local-${entry.id}`, keyStyle: getSettings().keyStyle,
+    };
+    const embedded = inspectEmbeddedFingering(midiBytes);
+    if (embedded.fingerMarkerCount > 0) {
+      setLibraryTransitionPending(false);
+      setPendingFingeringImport({
+        description: entry.title,
         projectName: entry.title,
-        unsaved: true,
-        analysisWorker,
+        midiBytes,
+        sourceContext,
+        ...(sourceMusicXml ? { sourceMusicXml } : {}),
         libraryMelodyId: entry.id,
-      };
-    });
-  }, [runCandidate]);
+        fingerMarkerCount: embedded.fingerMarkerCount,
+        totalNoteCount: Math.max(embedded.fingerMarkerCount, embedded.totalNoteCount),
+      });
+      return;
+    }
+    setLibraryTransitionPending(true);
+    await analyzeAndOpenImportedScore({
+      description: entry.title,
+      projectName: entry.title,
+      midiBytes,
+      sourceContext,
+      ...(sourceMusicXml ? { sourceMusicXml } : {}),
+      libraryMelodyId: entry.id,
+    }, "auto");
+  }, [analyzeAndOpenImportedScore]);
 
   const openFixture = useCallback(async (fixtureId: string) => {
     const operation = beginOpenOperation();
@@ -635,6 +706,7 @@ export default function App() {
   }, [engineVersion, fixtureManifest, runCandidate, beginOpenOperation, finishOpenOperation]);
 
   const cancelCandidate = useCallback(() => {
+    setPendingFingeringImport(null);
     setLibraryTransitionPending(false);
     operationLifecycleRef.current.cancel();
     preparedRef.current?.analysisWorker.terminate();
@@ -839,6 +911,21 @@ export default function App() {
   const dialogs = <>
     <BuiltinMelodiesDialog open={builtinMelodiesOpen} onClose={() => setBuiltinMelodiesOpen(false)}
       onChoose={openBuiltinMelody} onChooseLocal={openLocalMelody} busy={busy || !engineVersion} />
+    {pendingFingeringImport && <StudioDialog
+      title={dict.dialogs.fingeringImportTitle} titleId="fingering-import-title"
+      description={t("dialogs.fingeringImportDescription", {
+        name: pendingFingeringImport.projectName,
+        count: pendingFingeringImport.fingerMarkerCount,
+        total: pendingFingeringImport.totalNoteCount,
+      })}
+      onClose={() => { setPendingFingeringImport(null); setLibraryTransitionPending(false); }}
+    >
+        <div className="studio-confirm-actions">
+          <button type="button" onClick={() => void continueFingeringImport("preserve")}>{dict.dialogs.useFileFingering}</button>
+          <button type="button" onClick={() => void continueFingeringImport("recalculate")}>{dict.dialogs.recalculateFingering}</button>
+          <button type="button" onClick={() => { setPendingFingeringImport(null); setLibraryTransitionPending(false); }}>{dict.common.cancel}</button>
+        </div>
+    </StudioDialog>}
     {confirmReplace && pendingCandidate && <StudioDialog
       title={dict.dialogs.unsavedTitle} titleId="replace-project-title"
       description={t("dialogs.unsavedDescription", { name: pendingCandidate.projectName })}

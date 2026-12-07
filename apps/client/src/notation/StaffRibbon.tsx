@@ -599,9 +599,11 @@ export function StaffRibbon({
     return Math.max(model.durationSeconds, lastSpan?.endSeconds ?? 0);
   }, [model.durationSeconds, scorePayload.measureSpans]);
 
+  const hasContent = model.measures.length > 0 || Boolean(scorePayload.xml);
+
   // Debounced ResizeObserver (150ms) for multi-system responsive engraving in split/sheet modes
   useEffect(() => {
-    if (isRibbon) return;
+    if (isRibbon || !hasContent) return;
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
 
@@ -632,7 +634,7 @@ export function StaffRibbon({
         window.clearTimeout(timerId);
       }
     };
-  }, [isRibbon]);
+  }, [isRibbon, hasContent]);
 
   const effectiveZoom = useMemo(() => {
     if (typeof zoom === "number" && Number.isFinite(zoom)) {
@@ -650,6 +652,7 @@ export function StaffRibbon({
 
   // Track manual user scroll so look-ahead auto-scroll yields smoothly
   useEffect(() => {
+    if (!hasContent) return;
     const el = scrollRef.current;
     if (!el) return;
     const markUserScroll = () => {
@@ -661,16 +664,17 @@ export function StaffRibbon({
       el.removeEventListener("wheel", markUserScroll);
       el.removeEventListener("touchmove", markUserScroll);
     };
-  }, []);
+  }, [hasContent]);
 
   // Mount & render OpenSheetMusicDisplay across ribbon / split / sheet layouts
   useEffect(() => {
     const generation = ++renderGenerationRef.current;
-    // Drop stale hit targets as soon as a new score render begins.
+    // Drop stale hit targets and shift-click measure anchor as soon as a new score render begins.
     anchorsRef.current = [];
     systemBoundsRef.current = new Map();
     measuresRef.current = [];
     noteheadsRef.current = [];
+    lastClickedMeasureRef.current = null;
     const container = osmdHostRef.current;
     if (!container || !scorePayload.xml) {
       osmdInstanceRef.current?.clear();
@@ -755,7 +759,7 @@ export function StaffRibbon({
     void osmd
       .load(parsedXmlDoc)
       .then(() => {
-        if (renderGenerationRef.current !== generation) return;
+        if (renderGenerationRef.current !== generation || !container.isConnected) return;
         // OSMD's load() internally calls clear(), which resets zoom back to 1.0,
         // so Zoom must be applied after load() resolves and right before render().
         osmd.Zoom = effectiveZoom;
@@ -949,6 +953,7 @@ export function StaffRibbon({
       });
 
     return () => {
+      renderGenerationRef.current += 1;
       clearOsmdOverlays(container);
     };
   }, [
@@ -1569,7 +1574,7 @@ export function StaffRibbon({
     [practiceLoop, resolvedTheme],
   );
 
-  if (model.measures.length === 0 && !scorePayload.xml) return null;
+  if (!hasContent) return null;
 
   const hasLoop = Boolean(
     practiceLoop &&

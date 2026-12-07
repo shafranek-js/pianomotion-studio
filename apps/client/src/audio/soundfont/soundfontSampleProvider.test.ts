@@ -229,4 +229,23 @@ describe("shared lazy SoundFont sample provider", () => {
     await expect(preparing).rejects.toMatchObject({ name: "AbortError" });
     expect(provider.getStats()).toMatchObject({ preparingBytes: 0, preparingSamples: 0, cachedSamples: 0 });
   });
+
+  it("rejects without hanging when signal is aborted after listener registration but before pending promise settles", async () => {
+    const provider = new SoundFontSampleProvider(4096, 4096);
+    const sf = soundFont([{ start: 0, end: 16 }], new Int16Array(16));
+    let abortedFlag = false;
+    const fakeSignal = {
+      get aborted() {
+        return abortedFlag;
+      },
+      addEventListener: () => {
+        // Simulate abort flipping true without invoking the listener before pending.promise.then runs.
+        abortedFlag = true;
+      },
+      removeEventListener: () => {},
+    } as unknown as AbortSignal;
+
+    await expect(provider.prepareSamples(sf, [0], context(), fakeSignal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(provider.getStats().pinnedBytes).toBe(0);
+  });
 });

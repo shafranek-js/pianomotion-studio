@@ -809,7 +809,15 @@ export function PianoPlayer({
   useEffect(() => {
     if (!canToggleHandHint) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (libraryOpenRef.current || e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey) {
+      if (
+        libraryOpenRef.current ||
+        viewModeRef.current === "play_along" ||
+        e.defaultPrevented ||
+        e.repeat ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey
+      ) {
         return;
       }
       if (
@@ -997,11 +1005,16 @@ export function PianoPlayer({
   const [staffWrongNote, setStaffWrongNote] = useState<StaffWrongNoteEvent | null>(null);
   const wrongNoteSeqRef = useRef(0);
   const wrongNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wrongPitchTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
   const clearStaffWrongNote = useCallback(() => {
     if (wrongNoteTimerRef.current !== null) {
       clearTimeout(wrongNoteTimerRef.current);
       wrongNoteTimerRef.current = null;
     }
+    for (const timer of wrongPitchTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    wrongPitchTimersRef.current.clear();
     setStaffWrongNote(null);
   }, []);
   useEffect(() => () => {
@@ -1009,6 +1022,10 @@ export function PianoPlayer({
       clearTimeout(wrongNoteTimerRef.current);
       wrongNoteTimerRef.current = null;
     }
+    for (const timer of wrongPitchTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    wrongPitchTimersRef.current.clear();
   }, []);
 
   const baseDocument = useMemo(
@@ -2374,11 +2391,27 @@ export function PianoPlayer({
       if (e.defaultPrevented || isUiControl(e.target)) return;
     };
 
+    const releaseAllHeldKeys = () => {
+      if (heldKeys.size === 0) return;
+      const keys = Array.from(heldKeys);
+      heldKeys.clear();
+      for (const key of keys) {
+        const pitch = keyToPitch[key];
+        if (pitch !== undefined) {
+          sceneRef.current?.setLivePhysicalPitch(pitch, false);
+          playPracticeInput(pitch, false);
+        }
+      }
+    };
+
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", releaseAllHeldKeys);
     return () => {
+      releaseAllHeldKeys();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", releaseAllHeldKeys);
     };
   }, [viewMode, playPracticeInput]);
 
@@ -3832,7 +3865,9 @@ export function PianoPlayer({
         catch { /* The output can disconnect during practice. */ }
       },
       onWrongNote: (pitch) => {
-        clearStaffWrongNote();
+        if (wrongNoteTimerRef.current !== null) {
+          clearTimeout(wrongNoteTimerRef.current);
+        }
         wrongPitchesRef.current.add(pitch);
         setStaffWrongNote({ pitch, id: ++wrongNoteSeqRef.current });
         sceneRef.current?.setPlayAlongState(
@@ -3841,15 +3876,22 @@ export function PianoPlayer({
         );
         wrongNoteTimerRef.current = setTimeout(() => {
           wrongNoteTimerRef.current = null;
-          wrongPitchesRef.current.delete(pitch);
           setStaffWrongNote(null);
+        }, 650);
+        const prevPitchTimer = wrongPitchTimersRef.current.get(pitch);
+        if (prevPitchTimer !== undefined) {
+          clearTimeout(prevPitchTimer);
+        }
+        wrongPitchTimersRef.current.set(pitch, setTimeout(() => {
+          wrongPitchTimersRef.current.delete(pitch);
+          wrongPitchesRef.current.delete(pitch);
           if (realtimeEngineRef.current) {
             sceneRef.current?.setPlayAlongState(
               realtimeTargetsRef.current,
               wrongPitchesRef.current.size > 0 ? new Set(wrongPitchesRef.current) : null,
             );
           }
-        }, 650);
+        }, 650));
       },
     },
   });

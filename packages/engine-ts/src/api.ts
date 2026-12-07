@@ -390,6 +390,10 @@ export function analyze_midi(data: any = null, options: any = null): any {
   if (((!pyIn(key_style, ['realistic', 'equal'])))) {
     throw ValueError('keyStyle must be realistic or equal');
   }
+  const fingering_import_mode = pyGet(options, 'fingeringImportMode', 'auto');
+  if (((!pyIn(fingering_import_mode, ['auto', 'preserve', 'recalculate'])))) {
+    throw ValueError('fingeringImportMode must be auto, preserve, or recalculate');
+  }
   rect_values = pyGet(options, 'keyboardRect', [0, 0, 1400, 150]);
   if ((bool((!bool(Array.isArray(rect_values)))) ? ((!bool(Array.isArray(rect_values)))) : ((pyNotEq((rect_values).length, 4))))) {
     throw ValueError('keyboardRect must be [x,y,w,h]');
@@ -445,7 +449,7 @@ export function analyze_midi(data: any = null, options: any = null): any {
     }
   }
   fingering.reset_context(profile_context);
-  song = midi_loader.load_midi(source_bytes, { fixture_id: fixture_id, source_event_map: source_event_map, pianist_context: profile_context, decoded: [decoded, [...cleanup]] });
+  song = midi_loader.load_midi(source_bytes, { fixture_id: fixture_id, source_event_map: source_event_map, pianist_context: profile_context, decoded: [decoded, [...cleanup]], fingering_import_mode: fingering_import_mode });
   if (song.markerParseError) source_parse_errors.push(song.markerParseError);
   _report_progress(0.15, `Loaded ${(song.notes).length} notes; planning fingering...`);
   [desktop_notes, unmapped_source_ids, entry_by_object] = _map_desktop_notes(source_notes, song.notes, fixture_id);
@@ -916,6 +920,10 @@ export function sample_motion_window(data: any = null, document: any = null, fin
   if (((!pyIn(key_style, ['realistic', 'equal'])))) {
     throw ValueError('keyStyle must be realistic or equal');
   }
+  const fingering_import_mode = pyGet(options, 'fingeringImportMode', 'auto');
+  if (((!pyIn(fingering_import_mode, ['auto', 'preserve', 'recalculate'])))) {
+    throw ValueError('fingeringImportMode must be auto, preserve, or recalculate');
+  }
   rect_values = pyGet(options, 'keyboardRect', [0, 0, 1400, 150]);
   if ((bool((!bool(Array.isArray(rect_values)))) ? ((!bool(Array.isArray(rect_values)))) : ((pyNotEq((rect_values).length, 4))))) {
     throw ValueError('keyboardRect must be [x,y,w,h]');
@@ -946,7 +954,7 @@ export function sample_motion_window(data: any = null, document: any = null, fin
       }
     }
     fingering.reset_context(profile_context);
-    song = midi_loader.load_midi(source_bytes, { fixture_id: fixture_id, source_event_map: source_event_map, pianist_context: profile_context, decoded: [decoded, [...cleanup]] });
+    song = midi_loader.load_midi(source_bytes, { fixture_id: fixture_id, source_event_map: source_event_map, pianist_context: profile_context, decoded: [decoded, [...cleanup]], fingering_import_mode: fingering_import_mode });
     [desktop_notes, unmapped_source_ids, entry_by_object] = _map_desktop_notes(source_notes, song.notes, fixture_id);
     note_id_by_object = Object.fromEntries(Array.from(pyIter(pyItems(entry_by_object))).map(([identity, entry]: any) => [identity, entry['noteId']]));
     planning_song = song;

@@ -1448,6 +1448,7 @@ export function load_midi(
     source_event_map?: Map<string, SourceEventLocator> | Record<string, SourceEventLocator> | null;
     pianist_context?: Pianist | null;
     decoded?: [PrettyMIDI, string[]] | null;
+    fingering_import_mode?: "auto" | "preserve" | "recalculate";
   },
 ): MidiSong {
   const include_drums = options?.include_drums ?? false;
@@ -1456,6 +1457,7 @@ export function load_midi(
   const fixture_id = options?.fixture_id ?? "Untitled";
   const source_event_map = options?.source_event_map ?? null;
   const pianist_context = options?.pianist_context ?? null;
+  const fingering_import_mode = options?.fingering_import_mode ?? "auto";
 
   const [pm, initialReport] = options?.decoded ?? read_midi(path);
   const report = [...initialReport];
@@ -1490,22 +1492,24 @@ export function load_midi(
   let marks = new Map<string, [string | null, number | "g"] | [string, null]>();
   const markerDiagnostics: Array<{ phase: string; type: string; message: string }> = [];
   let markerParseError: { phase: string; type: string; message: string } | null = null;
-  try {
-    for (const [key, hf] of read_markers(path, markerDiagnostics)) {
-      const [tStr, pStr] = key.split(":");
-      const t = parseFloat(tStr!);
-      const p = parseInt(pStr!, 10);
-      marks.set(`${rounded(pm.tick_to_time(t), 4)}:${p}`, hf);
+  if (fingering_import_mode !== "recalculate") {
+    try {
+      for (const [key, hf] of read_markers(path, markerDiagnostics)) {
+        const [tStr, pStr] = key.split(":");
+        const t = parseFloat(tStr!);
+        const p = parseInt(pStr!, 10);
+        marks.set(`${rounded(pm.tick_to_time(t), 4)}:${p}`, hf);
+      }
+    } catch (error) {
+      markerParseError = {
+        phase: "fingering markers",
+        type: error instanceof Error ? error.name : "Error",
+        message: error instanceof Error ? error.message : String(error),
+      };
+      marks = new Map();
     }
-  } catch (error) {
-    markerParseError = {
-      phase: "fingering markers",
-      type: error instanceof Error ? error.name : "Error",
-      message: error instanceof Error ? error.message : String(error),
-    };
-    marks = new Map();
+    markerParseError ??= markerDiagnostics[0] ?? null;
   }
-  markerParseError ??= markerDiagnostics[0] ?? null;
 
   let rawNotes: Note[] = [];
   const tracks: TrackInfo[] = [];
@@ -1557,7 +1561,7 @@ export function load_midi(
   report.push(...rNotes);
   rawNotes = sanitizedNotes;
 
-  if (marked.size > 0 && tracks.length === 2 && rawNotes.every((n) => !n.gliss)) {
+  if (fingering_import_mode !== "preserve" && marked.size > 0 && tracks.length === 2 && rawNotes.every((n) => !n.gliss)) {
     const hasMarkedInterHandCrowding = rawNotes.some(
       (ln) =>
         ln.hand === LEFT &&

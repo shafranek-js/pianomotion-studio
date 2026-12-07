@@ -264,8 +264,9 @@ export class SoundFontSampleProvider {
       signal.addEventListener("abort", onAbort, { once: true });
       pending!.promise.then((entry) => {
         if (!active || signal.aborted) {
+          const wasActive = active;
           releasePendingPin();
-          if (active) reject(abortError());
+          if (wasActive) reject(abortError());
           return;
         }
         active = false;

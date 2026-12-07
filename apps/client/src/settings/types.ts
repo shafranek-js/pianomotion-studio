@@ -329,6 +329,11 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
       ? raw.webMidiDeviceId.trim()
       : null;
 
+  const micEngine: MicEngineSetting =
+    raw.micEngine === "ai" || raw.micEngine === "dsp" ? raw.micEngine : "dsp";
+  const migrationBaseLatencyMs =
+    micEngine === "ai" ? DEFAULT_MIC_LATENCY_AI_MS : DEFAULT_MIC_LATENCY_DSP_MS;
+
   return {
     stageAppearance: normalizeStageAppearance(raw.stageAppearance),
     language,
@@ -355,7 +360,7 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
     webMidiDeviceId,
     webMidiChannel: typeof raw.webMidiChannel === "number" && Number.isInteger(raw.webMidiChannel)
       ? Math.max(0, Math.min(15, raw.webMidiChannel)) : 0,
-    micEngine: raw.micEngine === "ai" || raw.micEngine === "dsp" ? raw.micEngine : "dsp",
+    micEngine,
     micSensitivity:
       raw.micSensitivity === "low" || raw.micSensitivity === "balanced" || raw.micSensitivity === "high"
         ? raw.micSensitivity
@@ -374,7 +379,7 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
         : typeof raw.micLatencyCompensationMs === "number" && Number.isFinite(raw.micLatencyCompensationMs)
           ? Math.min(
               MAX_MIC_LATENCY_OFFSET_MS,
-              Math.max(MIN_MIC_LATENCY_OFFSET_MS, Math.round(raw.micLatencyCompensationMs - DEFAULT_MIC_LATENCY_DSP_MS)),
+              Math.max(MIN_MIC_LATENCY_OFFSET_MS, Math.round(raw.micLatencyCompensationMs - migrationBaseLatencyMs)),
             )
           : DEFAULT_MIC_LATENCY_OFFSET_MS,
   };

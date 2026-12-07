@@ -888,4 +888,33 @@ describe("Transport integration with SyncedAudioSource", () => {
     expect(errors).toHaveLength(1);
     transport.dispose();
   });
+
+  it("disconnects and drops a late-resolving stretchNode if dispose() runs during attach()", async () => {
+    let resolveStretch!: (node: ReturnType<typeof createMockStretchNode>["node"]) => void;
+    const stretch = createMockStretchNode();
+    const syncedAudio = new SyncedAudioSource(
+      0,
+      1,
+      () => new Promise((resolve) => { resolveStretch = resolve; }),
+    );
+    const attaching = syncedAudio.attach(
+      {
+        buffer: sampleBuffer,
+        durationSeconds: 5,
+        sampleRate: 44100,
+        numberOfChannels: 2,
+        peaks: new Float32Array(1),
+      },
+      mockContext as unknown as AudioContext,
+      mockContext.destination,
+    );
+
+    syncedAudio.dispose();
+    resolveStretch(stretch.node);
+    await attaching;
+
+    expect(stretch.node.disconnect).toHaveBeenCalled();
+    expect(stretch.node.dropBuffers).toHaveBeenCalled();
+    expect(stretch.node.connect).not.toHaveBeenCalled();
+  });
 });

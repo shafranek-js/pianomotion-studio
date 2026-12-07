@@ -189,12 +189,12 @@ export class Transport {
         if (this.loopRange) {
           const now = this.audioContext.currentTime;
           this.anchorLoopScheduler(time, now, this.currentLoopIteration(now), false);
-          this.tickScheduler();
+          this.ensureSchedulerRunning();
         } else {
           // Panic removed the old output's lookahead queue. Requeue events
           // after the restored playhead on the newly adopted pair.
           this.updateNextEventIndex(time);
-          this.tickScheduler();
+          this.ensureSchedulerRunning();
         }
       } else {
         this.pause();
@@ -684,7 +684,7 @@ export class Transport {
       }
       this.restorePlaybackStateAt(targetTime);
       this.syncedAudio?.seek(targetTime, this.speed);
-      this.tickScheduler();
+      this.ensureSchedulerRunning();
     } else {
       this.output.panic();
       this.accompanimentSampler.allNotesOff();
@@ -1553,6 +1553,14 @@ export class Transport {
     }
   }
 
+  private ensureSchedulerRunning(): void {
+    if (this.schedulerTimer === null) {
+      this.startScheduler();
+    } else {
+      this.tickScheduler();
+    }
+  }
+
   private handlePlaybackError(error: Error): void {
     recordDiagnostic("transport.error", { error, output: this.output.id, timeSeconds: this.getCurrentTime() }, "error");
     this.playRequestGeneration += 1;
@@ -1563,6 +1571,8 @@ export class Transport {
       this.stopScheduler();
       this.output.panic();
       this.accompanimentSampler.allNotesOff();
+      this.syncedAudio?.pause();
+      this.loopAliases.clear();
       this.emitState();
       this.emitTime();
     }

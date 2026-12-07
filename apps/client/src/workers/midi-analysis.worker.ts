@@ -428,13 +428,21 @@ json.dumps(__sm_result, separators=(",", ":"), allow_nan=False)
       responseJson = String(await runtime.pyodide.runPythonAsync(`
 import json
 import handthesia_core.api
+import handthesia_core.midi_loader
 from handthesia_core.api import analyze_midi
 
 handthesia_core.api.set_progress_callback(__m1_progress_cb)
 
 with open(__m1_input_path, "rb") as __m1_input_file:
     __m1_midi_bytes = __m1_input_file.read()
-__m1_analysis_result = analyze_midi(__m1_midi_bytes, json.loads(__m1_request_options_json))
+__m1_opts = json.loads(__m1_request_options_json)
+__m1_orig_read_markers = handthesia_core.midi_loader.read_markers
+if __m1_opts.get("fingeringImportMode") == "recalculate":
+    handthesia_core.midi_loader.read_markers = lambda *_a, **_kw: {}
+try:
+    __m1_analysis_result = analyze_midi(__m1_midi_bytes, __m1_opts)
+finally:
+    handthesia_core.midi_loader.read_markers = __m1_orig_read_markers
 json.dumps(__m1_analysis_result, separators=(",", ":"), allow_nan=False)
 `));
     } finally {

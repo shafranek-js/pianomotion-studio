@@ -299,6 +299,10 @@ export const de: TranslationDictionary = {
     updateDescription: "Eine neuere Version des Studios ist verfügbar. Klicken Sie, um zu speichern und neu zu laden.",
     reloadNow: "Jetzt neu laden",
     dismiss: "Schließen",
+    fingeringImportTitle: "Eingebetteter Fingersatz gefunden",
+    fingeringImportDescription: "„{name}“ enthält bereits Fingersätze für {count} von {total} Noten. Den Fingersatz aus der Datei verwenden oder automatisch neu berechnen?",
+    useFileFingering: "Fingersatz aus Datei verwenden",
+    recalculateFingering: "Automatisch neu berechnen",
   },
   stageAppearance: {
     title: "3D-Umgebung",

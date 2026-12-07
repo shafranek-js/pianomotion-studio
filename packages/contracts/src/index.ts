@@ -947,11 +947,14 @@ export type M1ProtocolIdentity = z.infer<typeof M1ProtocolIdentitySchema>;
 
 export const M1KeyStyleSchema = z.enum(["realistic", "equal"]);
 export type M1KeyStyle = z.infer<typeof M1KeyStyleSchema>;
+export const M1FingeringImportModeSchema = z.enum(["auto", "preserve", "recalculate"]);
+export type M1FingeringImportMode = z.infer<typeof M1FingeringImportModeSchema>;
 export const M1KeyboardRectSchema = z.tuple([finite, finite, finite.positive(), finite.positive()]);
 export type M1KeyboardRect = z.infer<typeof M1KeyboardRectSchema>;
 export const M1AnalysisOptionsSchema = object({
   fixtureId: id.optional(),
   keyStyle: M1KeyStyleSchema.optional(),
+  fingeringImportMode: M1FingeringImportModeSchema.optional(),
   // [x, y, width, height], matching pygame.Rect and the immutable M0 baseline.
   keyboardRect: M1KeyboardRectSchema.optional(),
   sampleDense: z.boolean().optional(),

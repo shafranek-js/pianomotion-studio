@@ -299,6 +299,10 @@ export const cs: TranslationDictionary = {
     updateDescription: "Je k dispozici nová verze studia. Kliknutím aplikaci uložíte a znovu načtete.",
     reloadNow: "Znovu načíst",
     dismiss: "Zavřít",
+    fingeringImportTitle: "Nalezen uložený prstoklad",
+    fingeringImportDescription: "Soubor „{name}“ již obsahuje prstoklad pro {count} z {total} not. Chcete použít prstoklad ze souboru, nebo jej automaticky přepočítat?",
+    useFileFingering: "Použít prstoklad ze souboru",
+    recalculateFingering: "Přepočítat automaticky",
   },
   stageAppearance: {
     title: "3D prostředí",

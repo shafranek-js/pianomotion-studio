@@ -1409,5 +1409,55 @@ describe("SoundFont 2 Parser & Synthesizer (W042, W043)", () => {
     synth.dispose();
     resetSharedSoundFontSampleProviderForTests();
   });
+
+  it("preserves pedal events scheduled in (currentTime, cutoffTime] when cancelling future events", () => {
+    const context = {
+      currentTime: 0,
+      destination: {},
+      createGain: vi.fn().mockReturnValue({
+        gain: { setValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      }),
+      createBuffer: vi.fn().mockReturnValue({
+        duration: 1,
+        sampleRate: 44_100,
+        getChannelData: vi.fn().mockReturnValue(new Float32Array(44_100)),
+      }),
+      createBufferSource: vi.fn().mockReturnValue({
+        buffer: null,
+        loop: false,
+        loopStart: 0,
+        loopEnd: 0,
+        playbackRate: { setValueAtTime: vi.fn() },
+        start: vi.fn(),
+        stop: vi.fn(),
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        onended: null,
+      }),
+    };
+    const sf: Sf2SoundFont = {
+      header: { name: "PedalCutoff", versionMajor: 2, versionMinor: 4 },
+      presets: [{
+        name: "Default",
+        presetNumber: 0,
+        bankNumber: 0,
+        zones: [{ keyRange: [60, 60], velRange: [1, 127], sampleIndex: 0 }],
+      }],
+      samples: [{ name: "C4", start: 0, end: 44_100, loopStart: 0, loopEnd: 0, sampleRate: 44_100, originalPitch: 60, pitchCorrection: 0, sampleType: 1 }],
+      rawSampleData: new Int16Array(44_100),
+    };
+    const synth = new SoundFontSynth({ audioContext: context as unknown as AudioContext });
+    synth.loadSoundFont(sf);
+
+    // Sustain pressed at t = 0.05 (after currentTime=0, before cutoff=0.1), released at t = 0.2 (after cutoff).
+    synth.pedalChange(64, 127, 0.05);
+    synth.pedalChange(64, 0, 0.2);
+
+    synth.cancelScheduledFutureEvents(0.1);
+    expect(synth.getPedalState().sustain).toBe(true);
+    synth.dispose();
+  });
 });
 

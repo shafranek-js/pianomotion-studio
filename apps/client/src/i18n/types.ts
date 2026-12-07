@@ -312,6 +312,10 @@ export interface DialogsTranslations {
   updateDescription: string;
   reloadNow: string;
   dismiss: string;
+  fingeringImportTitle: string;
+  fingeringImportDescription: string;
+  useFileFingering: string;
+  recalculateFingering: string;
 }
 
 export interface StageAppearanceTranslations {

@@ -500,7 +500,7 @@ export class MicrophonePitchInput {
     if (engine === "dsp") {
       this.activeEngine = "dsp";
       if (this.worker) {
-        this.postToWorker({ type: "setEngine", engine: "dsp" });
+        this.postToWorker({ type: "setEngine", engine: "dsp", switchToken });
       } else {
         this.inlineAiEngine?.reset();
         this.inlineTracker?.reset();
@@ -524,6 +524,7 @@ export class MicrophonePitchInput {
           {
             type: "setEngine",
             engine: "ai",
+            switchToken,
             weightsBuffer: copy.buffer,
           } satisfies PolyphonicMicWorkerRequest,
           [copy.buffer],
@@ -722,6 +723,13 @@ export class MicrophonePitchInput {
   }
 
   stop(): void {
+    this.cleanupResources();
+    if (this.status !== "idle") {
+      this.setStatus("idle");
+    }
+  }
+
+  private cleanupResources(): void {
     this.sessionToken += 1;
 
     if (this.rafId !== null) {
@@ -783,6 +791,8 @@ export class MicrophonePitchInput {
     if (this.worker) {
       try {
         this.worker.onmessage = null;
+        this.worker.onerror = null;
+        this.worker.onmessageerror = null;
         this.worker.terminate();
       } catch {
         // Ignore worker termination errors.
@@ -819,10 +829,6 @@ export class MicrophonePitchInput {
     this.inlineAnalyzer = null;
     this.inlineAiEngine = null;
     this.engineSwitchToken += 1;
-
-    if (this.status !== "idle") {
-      this.setStatus("idle");
-    }
   }
 
   dispose(): void {
@@ -856,98 +862,156 @@ export class MicrophonePitchInput {
         return false;
       }
 
-      const chunkSize = context.sampleRate >= 40000 ? 1024 : 512;
-      const workletNode = new AudioWorkletNode(context, MIC_CAPTURE_PROCESSOR_NAME, {
-        numberOfInputs: 1,
-        numberOfOutputs: 1,
-        channelCount: 1,
-        processorOptions: { chunkSize },
-      });
-
-      // Keep the audio graph actively pulling without leaking microphone audio to speakers
-      const silentGain = context.createGain();
-      silentGain.gain.value = 0;
-      sourceNode.connect(workletNode);
-      workletNode.connect(silentGain);
-      silentGain.connect(context.destination);
-
-      this.workletBlobUrl = blobUrl;
-      this.workletNode = workletNode;
-      this.silentGainNode = silentGain;
-
-      // Prefer Web Worker for off-main-thread CQT + NNLS; fall back to inline analyzer if Worker fails
-      const worker = this.tryCreateWorker();
-      if (worker) {
-        this.worker = worker;
-        worker.onmessage = (event: MessageEvent<PolyphonicMicWorkerResponse>) => {
-          this.handleWorkerResponse(event.data);
-        };
-        this.postToWorker({
-          type: "init",
-          engine: "dsp",
-          sensitivity: this.sensitivity,
-          tuningA4Hz: this.tuningA4Hz,
-          minMidi: this.minMidi,
-          maxMidi: this.maxMidi,
+      let workletNode: AudioWorkletNode | null = null;
+      let silentGain: GainNode | null = null;
+      let createdWorker: Worker | null = null;
+      try {
+        const chunkSize = context.sampleRate >= 40000 ? 1024 : 512;
+        workletNode = new AudioWorkletNode(context, MIC_CAPTURE_PROCESSOR_NAME, {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          channelCount: 1,
+          processorOptions: { chunkSize },
         });
-        this.activeEngine = "dsp";
-        if (this.latestScoreContext) {
-          this.postToWorker({ type: "scoreContext", context: this.latestScoreContext });
-        }
-        if (this.requestedEngine === "ai") {
-          // Immediately kick off lazy AI weight load right after DSP starts listening
-          queueMicrotask(() => {
-            if (token === this.sessionToken && this.requestedEngine === "ai") {
-              void this.setEngine("ai");
-            }
-          });
-        }
 
-        workletNode.port.onmessage = (
-          event: MessageEvent<{ type: string; samples?: Float32Array; sampleRate?: number }>,
-        ) => {
-          if (this.status !== "listening" || !this.worker) return;
-          const data = event.data;
-          if (data?.type === "audio" && data.samples && data.sampleRate) {
-            this.worker.postMessage(
-              {
-                type: "audio",
-                samples: data.samples,
-                sampleRate: data.sampleRate,
-              } satisfies PolyphonicMicWorkerRequest,
-              [data.samples.buffer],
+        // Keep the audio graph actively pulling without leaking microphone audio to speakers
+        silentGain = context.createGain();
+        silentGain.gain.value = 0;
+        sourceNode.connect(workletNode);
+        workletNode.connect(silentGain);
+        silentGain.connect(context.destination);
+
+        this.workletBlobUrl = blobUrl;
+        this.workletNode = workletNode;
+        this.silentGainNode = silentGain;
+
+        // Prefer Web Worker for off-main-thread CQT + NNLS; fall back to inline analyzer if Worker fails
+        const worker = this.tryCreateWorker();
+        if (worker) {
+          createdWorker = worker;
+          this.worker = worker;
+          const initToken = this.engineSwitchToken;
+          const handleWorkerFatalError = (message: string) => {
+            if (this.worker !== worker || token !== this.sessionToken) return;
+            this.cleanupResources();
+            this.setStatus("error", message);
+          };
+          worker.onmessage = (event: MessageEvent<PolyphonicMicWorkerResponse>) => {
+            if (this.worker !== worker) return;
+            this.handleWorkerResponse(event.data);
+          };
+          worker.onerror = (event: ErrorEvent) => {
+            handleWorkerFatalError(
+              event?.message ? `Microphone worker error: ${event.message}` : "Microphone audio worker crashed.",
             );
-          }
-        };
-      } else {
-        this.initInlinePolyphonicEngine();
-        this.activeEngine = "dsp";
-        if (this.requestedEngine === "ai") {
-          queueMicrotask(() => {
-            if (token === this.sessionToken && this.requestedEngine === "ai") {
-              void this.setEngine("ai");
-            }
+          };
+          worker.onmessageerror = () => {
+            handleWorkerFatalError("Microphone audio worker received an unreadable message.");
+          };
+          this.postToWorker({
+            type: "init",
+            engine: "dsp",
+            switchToken: initToken,
+            sensitivity: this.sensitivity,
+            tuningA4Hz: this.tuningA4Hz,
+            minMidi: this.minMidi,
+            maxMidi: this.maxMidi,
           });
-        }
-        workletNode.port.onmessage = (
-          event: MessageEvent<{ type: string; samples?: Float32Array; sampleRate?: number }>,
-        ) => {
-          if (this.status !== "listening") return;
-          const data = event.data;
-          if (data?.type === "audio" && data.samples && data.sampleRate) {
-            if (this.activeEngine === "ai" && this.inlineAiEngine) {
-              this.inlineAiEngine.processSamples(data.samples, data.sampleRate);
-            } else if (this.inlineAnalyzer && this.inlineTracker) {
-              const tracker = this.inlineTracker;
-              this.inlineAnalyzer.processSamples(data.samples, data.sampleRate, (frame) => {
-                tracker.pushFrame(frame);
-              });
-            }
+          this.activeEngine = "dsp";
+          if (this.latestScoreContext) {
+            this.postToWorker({ type: "scoreContext", context: this.latestScoreContext });
           }
-        };
-      }
+          if (this.requestedEngine === "ai") {
+            // Immediately kick off lazy AI weight load right after DSP starts listening
+            queueMicrotask(() => {
+              if (token === this.sessionToken && this.requestedEngine === "ai") {
+                void this.setEngine("ai");
+              }
+            });
+          }
 
-      return true;
+          workletNode.port.onmessage = (
+            event: MessageEvent<{ type: string; samples?: Float32Array; sampleRate?: number }>,
+          ) => {
+            if (this.status !== "listening" || !this.worker) return;
+            const data = event.data;
+            if (data?.type === "audio" && data.samples && data.sampleRate) {
+              this.worker.postMessage(
+                {
+                  type: "audio",
+                  samples: data.samples,
+                  sampleRate: data.sampleRate,
+                } satisfies PolyphonicMicWorkerRequest,
+                [data.samples.buffer],
+              );
+            }
+          };
+        } else {
+          this.initInlinePolyphonicEngine();
+          this.activeEngine = "dsp";
+          if (this.requestedEngine === "ai") {
+            queueMicrotask(() => {
+              if (token === this.sessionToken && this.requestedEngine === "ai") {
+                void this.setEngine("ai");
+              }
+            });
+          }
+          workletNode.port.onmessage = (
+            event: MessageEvent<{ type: string; samples?: Float32Array; sampleRate?: number }>,
+          ) => {
+            if (this.status !== "listening") return;
+            const data = event.data;
+            if (data?.type === "audio" && data.samples && data.sampleRate) {
+              if (this.activeEngine === "ai" && this.inlineAiEngine) {
+                this.inlineAiEngine.processSamples(data.samples, data.sampleRate);
+              } else if (this.inlineAnalyzer && this.inlineTracker) {
+                const tracker = this.inlineTracker;
+                this.inlineAnalyzer.processSamples(data.samples, data.sampleRate, (frame) => {
+                  tracker.pushFrame(frame);
+                });
+              }
+            }
+          };
+        }
+
+        return true;
+      } catch (innerErr) {
+        if (createdWorker) {
+          try {
+            createdWorker.onmessage = null;
+            createdWorker.onerror = null;
+            createdWorker.onmessageerror = null;
+            createdWorker.terminate();
+          } catch {
+            // Ignore rollback error
+          }
+          if (this.worker === createdWorker) this.worker = null;
+        }
+        if (workletNode) {
+          try {
+            workletNode.port.onmessage = null;
+            workletNode.disconnect();
+          } catch {
+            // Ignore rollback error
+          }
+          if (this.workletNode === workletNode) this.workletNode = null;
+        }
+        if (silentGain) {
+          try {
+            silentGain.disconnect();
+          } catch {
+            // Ignore rollback error
+          }
+          if (this.silentGainNode === silentGain) this.silentGainNode = null;
+        }
+        try {
+          sourceNode.disconnect();
+        } catch {
+          // Ignore rollback error
+        }
+        if (this.workletBlobUrl === blobUrl) this.workletBlobUrl = null;
+        throw innerErr;
+      }
     } catch {
       if (blobUrl) {
         try {
@@ -1034,6 +1098,9 @@ export class MicrophonePitchInput {
         this.onCalibrationComplete?.(msg.result);
         break;
       case "engineChanged":
+        if (msg.switchToken !== undefined && msg.switchToken !== this.engineSwitchToken) {
+          break;
+        }
         this.activeEngine = msg.engine;
         this.onEngineChange?.(msg.engine, false, msg.fallbackReason);
         break;

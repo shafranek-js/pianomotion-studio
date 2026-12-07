@@ -75,6 +75,7 @@ export class SettingsStore {
       const stored = await getDbSetting<unknown>(SETTINGS_DB_KEY);
       if (stored !== null) {
         this.current = sanitizeSettings(stored);
+        this.persist(this.current);
       } else {
         const legacy = this.readLegacyValue();
         if (legacy.exists) {
@@ -184,6 +185,7 @@ export class SettingsStore {
       const next = sanitizeSettings({ ...this.current, ...partial });
       await saveDbSetting(SETTINGS_DB_KEY, next);
       this.current = next;
+      this.persist(this.current);
       this.initialized = true;
       this.notify();
       return this.getSettings();
@@ -210,6 +212,7 @@ export class SettingsStore {
       const defaults = { ...DEFAULT_SETTINGS };
       await saveDbSetting(SETTINGS_DB_KEY, defaults);
       this.current = defaults;
+      this.persist(this.current);
       this.initialized = true;
       this.notify();
       return this.getSettings();

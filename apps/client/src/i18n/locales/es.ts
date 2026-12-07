@@ -299,6 +299,10 @@ export const es: TranslationDictionary = {
     updateDescription: "Hay una versión más reciente del estudio disponible. Haz clic para guardar y recargar.",
     reloadNow: "Recargar ahora",
     dismiss: "Descartar",
+    fingeringImportTitle: "Digitación integrada encontrada",
+    fingeringImportDescription: "«{name}» ya incluye digitación para {count} de {total} notas. ¿Quieres usar la digitación del archivo o recalcularla automáticamente?",
+    useFileFingering: "Usar digitación del archivo",
+    recalculateFingering: "Recalcular automáticamente",
   },
   stageAppearance: {
     title: "Entorno 3D",

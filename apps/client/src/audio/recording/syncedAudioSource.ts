@@ -25,6 +25,7 @@ export class SyncedAudioSource {
   private lastSongTime = 0;
   private lastSpeed = 1.0;
   private intentGeneration = 0;
+  private attachGeneration = 0;
   private pendingBaseSchedule: Promise<void> = Promise.resolve();
   private lastError: Error | null = null;
   private errorReported = false;
@@ -48,21 +49,28 @@ export class SyncedAudioSource {
     audioContext: AudioContext,
     destinationNode: AudioNode,
   ): Promise<void> {
+    const generation = ++this.attachGeneration;
     if (this.isAudioPlaying) {
       this.pause();
     }
 
     if (this.stretchNode) {
+      const oldStretch = this.stretchNode;
+      this.stretchNode = null;
+      void oldStretch.dropBuffers().catch(() => undefined);
       try {
-        this.stretchNode.disconnect();
+        oldStretch.disconnect();
       } catch {
         // Safe ignore
       }
-      this.stretchNode = null;
     }
 
     if (this.gainNode) {
-      this.gainNode?.disconnect();
+      try {
+        this.gainNode.disconnect();
+      } catch {
+        // Safe ignore
+      }
       this.gainNode = null;
     }
 
@@ -72,34 +80,66 @@ export class SyncedAudioSource {
     this.lastError = null;
     this.errorReported = false;
 
-    this.gainNode = audioContext.createGain();
+    const gainNode = audioContext.createGain();
     const effectiveGain = this.muted ? 0 : this.volume;
-    this.gainNode.gain.setValueAtTime(effectiveGain, audioContext.currentTime);
-    this.gainNode.connect(destinationNode);
+    gainNode.gain.setValueAtTime(effectiveGain, audioContext.currentTime);
+    gainNode.connect(destinationNode);
+    this.gainNode = gainNode;
+
+    const cleanupLocal = (node?: StretchNode) => {
+      if (node) {
+        void node.dropBuffers().catch(() => undefined);
+        try {
+          node.disconnect();
+        } catch {
+          // Ignore cleanup errors.
+        }
+      }
+      try {
+        gainNode.disconnect();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      if (this.gainNode === gainNode) {
+        this.gainNode = null;
+      }
+    };
 
     let stretch: StretchNode;
     try {
       stretch = await this.stretchNodeFactory(audioContext);
     } catch (error) {
-      this.lastError = error instanceof Error ? error : new Error(String(error));
-      this.gainNode.disconnect();
-      this.gainNode = null;
-      throw this.lastError;
+      cleanupLocal();
+      if (generation === this.attachGeneration) {
+        this.lastError = error instanceof Error ? error : new Error(String(error));
+        throw this.lastError;
+      }
+      return;
+    }
+    if (generation !== this.attachGeneration) {
+      cleanupLocal(stretch);
+      return;
     }
     try {
       const channels = makeChannelsAtSampleRate(recording.buffer, audioContext.sampleRate);
       await stretch.dropBuffers();
+      if (generation !== this.attachGeneration) {
+        cleanupLocal(stretch);
+        return;
+      }
       await stretch.addBuffers(channels);
-      stretch.connect(this.gainNode);
+      if (generation !== this.attachGeneration) {
+        cleanupLocal(stretch);
+        return;
+      }
+      stretch.connect(gainNode);
       this.stretchNode = stretch;
     } catch (error) {
-      try {
-        stretch.disconnect();
-      } catch {
-        // Ignore cleanup errors while reporting the preparation failure.
+      cleanupLocal(stretch);
+      if (generation === this.attachGeneration) {
+        this.lastError = error instanceof Error ? error : new Error(String(error));
+        throw this.lastError;
       }
-      this.lastError = error instanceof Error ? error : new Error(String(error));
-      throw this.lastError;
     }
   }
 
@@ -394,15 +434,18 @@ export class SyncedAudioSource {
    * Disposes the synchronized audio source and releases all Web Audio nodes.
    */
   public dispose(): void {
+    this.attachGeneration += 1;
     this.pause();
 
     if (this.stretchNode) {
+      const oldStretch = this.stretchNode;
+      this.stretchNode = null;
+      void oldStretch.dropBuffers().catch(() => undefined);
       try {
-        this.stretchNode.disconnect();
+        oldStretch.disconnect();
       } catch {
         // Safe ignore
       }
-      this.stretchNode = null;
     }
 
     if (this.gainNode) {

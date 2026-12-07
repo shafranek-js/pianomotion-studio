@@ -299,6 +299,10 @@ export const uk: TranslationDictionary = {
     updateDescription: "Готова нова версія студії. Натисніть, щоб зберегти та оновити сторінку.",
     reloadNow: "Оновити зараз",
     dismiss: "Закрити",
+    fingeringImportTitle: "Знайдено збережену аплікатуру",
+    fingeringImportDescription: "Файл «{name}» уже містить аплікатуру для {count} із {total} нот. Використати аплікатуру з файлу чи перерахувати автоматично?",
+    useFileFingering: "Використати з файлу",
+    recalculateFingering: "Перерахувати автоматично",
   },
   stageAppearance: {
     title: "3D-середовище",

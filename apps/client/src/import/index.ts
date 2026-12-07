@@ -49,3 +49,7 @@ export {
   type ImportScoreFileOptions,
   type ImportedScoreResult,
 } from "./importScoreFile";
+export {
+  inspectEmbeddedFingering,
+  type EmbeddedFingeringSummary,
+} from "./embeddedFingering";

@@ -93,7 +93,8 @@ export function computeFsrsRetrievability(
 ): number {
   const safeElapsed = Number.isFinite(elapsedDays) ? Math.max(0, elapsedDays) : 0;
   const safeStability = Number.isFinite(stabilityDays) ? Math.max(0.01, stabilityDays) : 0.01;
-  const retrievability = Math.pow(1 + (19 / 81) * (safeElapsed / safeStability), -1);
+  // Canonical FSRS-5/6 forgetting curve: (1 + (19/81) * t / S)^(-0.5) so R(S, S) = 0.90.
+  const retrievability = Math.pow(1 + (19 / 81) * (safeElapsed / safeStability), -0.5);
   return clamp(retrievability, 0, 1);
 }
 
@@ -182,10 +183,20 @@ export function scheduleFsrsCard(
     nextState = "review";
     const ratingModifier = rating === 2 ? 0.72 : rating === 4 ? 1.35 : 1.0;
     const spacingFactor = Math.exp(0.8 * (1 - retrievability));
-    const stabilityGrowthFactor =
+    const fullGrowthFactor =
       0.22 * (11 - nextDifficulty) * Math.pow(prevStability, -0.15) * spacingFactor * ratingModifier;
-    const rawNextStability = prevStability * (1 + Math.max(0.01, stabilityGrowthFactor));
-    const strictlyGrowingMin = rating >= 3 ? prevStability + 0.05 : 0.15;
+    // Prevent same-day repeated reviews of an already-scheduled review card from
+    // multiplying stability as if a full spacing interval had elapsed (FSRS-6 short-term damping).
+    let rawNextStability: number;
+    if (card.state === "review" && elapsedDays < 1) {
+      const sameDayWeight = clamp(elapsedDays, 0, 1);
+      const shortTermMultiplier = rating === 2 ? 0.98 : rating === 4 ? 1.12 : 1.04;
+      const dampedFactor = sameDayWeight * Math.max(0.01, fullGrowthFactor);
+      rawNextStability = prevStability * (shortTermMultiplier + dampedFactor);
+    } else {
+      rawNextStability = prevStability * (1 + Math.max(0.01, fullGrowthFactor));
+    }
+    const strictlyGrowingMin = rating >= 3 ? prevStability + 0.01 : 0.15;
     nextStability = round4(
       clamp(Math.max(strictlyGrowingMin, rawNextStability), 0.15, MAX_STABILITY_DAYS),
     );

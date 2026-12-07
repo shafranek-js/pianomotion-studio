@@ -41,8 +41,10 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
   const [progress, setProgress] = useState<VideoExportProgress>(idleProgress);
   const [exportResult, setExportResult] = useState<VideoExportResult | null>(null);
   const [codecCapabilities, setCodecCapabilities] = useState<Record<"mp4" | "webm", VideoCodecCapability> | null>(null);
+  const [isExportStarting, setIsExportStarting] = useState(false);
 
   const exporterRef = useRef<VideoExporter | null>(null);
+  const exportInFlightRef = useRef(false);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -138,6 +140,8 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
       document.removeEventListener("keydown", onKeyDown, true);
       exporterRef.current?.cancel();
       exporterRef.current = null;
+      exportInFlightRef.current = false;
+      setIsExportStarting(false);
       if (returnFocus?.isConnected && returnFocus !== document.body) returnFocus.focus({ preventScroll: true });
       else document.querySelector<HTMLButtonElement>('button[aria-label="Export"]')?.focus({ preventScroll: true });
     };
@@ -145,14 +149,17 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
 
   if (!isOpen) return null;
 
-  const isRunning = progress.phase === "preparing" ||
+  const isRunning = isExportStarting ||
+                    progress.phase === "preparing" ||
                     progress.phase === "rendering_frames" ||
                     progress.phase === "rendering_audio" ||
                     progress.phase === "multiplexing";
 
   const handleStartExport = async () => {
-    if (!dataSource || isRunning) return;
+    if (!dataSource || isRunning || exportInFlightRef.current) return;
 
+    exportInFlightRef.current = true;
+    setIsExportStarting(true);
     setExportResult(null);
     const exporter = new VideoExporter();
     exporterRef.current = exporter;
@@ -176,11 +183,16 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
       if (exporterRef.current === exporter) setExportResult(result);
     } catch (err: unknown) {
       if (exporterRef.current !== exporter) return;
-      if (exporter.isCancelled()) {
+      const isCancelled =
+        exporter.isCancelled() ||
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && err.name === "AbortError");
+      if (isCancelled) {
         setProgress((prev) => ({
           ...prev,
           phase: "cancelled",
           statusText: "Export cancelled by user.",
+          error: null,
         }));
       } else {
         setProgress((prev) => ({
@@ -189,6 +201,12 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
           statusText: `Export failed: ${err instanceof Error ? err.message : String(err)}`,
           error: err instanceof Error ? err.message : String(err),
         }));
+      }
+    } finally {
+      if (exporterRef.current === exporter) {
+        exporterRef.current = null;
+        exportInFlightRef.current = false;
+        setIsExportStarting(false);
       }
     }
   };

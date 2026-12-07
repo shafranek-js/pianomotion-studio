@@ -18,6 +18,7 @@ export type PolyphonicMicWorkerRequest =
   | {
       readonly type: "init";
       readonly engine?: MicPolyphonicEngine;
+      readonly switchToken?: number;
       readonly weightsBuffer?: ArrayBuffer;
       readonly sensitivity?: MicSensitivityPreset;
       readonly tuningA4Hz?: number;
@@ -27,6 +28,7 @@ export type PolyphonicMicWorkerRequest =
   | {
       readonly type: "setEngine";
       readonly engine: MicPolyphonicEngine;
+      readonly switchToken?: number;
       readonly weightsBuffer?: ArrayBuffer;
     }
   | {
@@ -77,6 +79,7 @@ export type PolyphonicMicWorkerResponse =
   | {
       readonly type: "engineChanged";
       readonly engine: MicPolyphonicEngine;
+      readonly switchToken?: number;
       readonly fallbackReason?: string;
     };
 
@@ -142,6 +145,7 @@ function ensureDspEngine(): {
 function activateEngine(
   requested: MicPolyphonicEngine,
   weightsBuffer?: ArrayBuffer,
+  switchToken?: number,
 ): void {
   // Release any held notes from previous engine cleanly before switching
   dspTracker?.reset();
@@ -181,7 +185,7 @@ function activateEngine(
         aiEngine.setScoreContext(currentScoreContext);
       }
       activeEngine = "ai";
-      postWorkerMessage({ type: "engineChanged", engine: "ai" });
+      postWorkerMessage({ type: "engineChanged", engine: "ai", switchToken });
       return;
     } catch (err) {
       activeEngine = "dsp";
@@ -189,6 +193,7 @@ function activateEngine(
       postWorkerMessage({
         type: "engineChanged",
         engine: "dsp",
+        switchToken,
         fallbackReason: err instanceof Error ? err.message : String(err),
       });
       return;
@@ -197,7 +202,7 @@ function activateEngine(
 
   activeEngine = "dsp";
   ensureDspEngine();
-  postWorkerMessage({ type: "engineChanged", engine: "dsp" });
+  postWorkerMessage({ type: "engineChanged", engine: "dsp", switchToken });
 }
 
 self.onmessage = (event: MessageEvent<PolyphonicMicWorkerRequest>) => {
@@ -214,12 +219,12 @@ self.onmessage = (event: MessageEvent<PolyphonicMicWorkerRequest>) => {
       dspTracker = null;
       aiEngine = null;
       dspTelemetryCounter = 0;
-      activateEngine(msg.engine ?? "dsp", msg.weightsBuffer);
+      activateEngine(msg.engine ?? "dsp", msg.weightsBuffer, msg.switchToken);
       break;
     }
 
     case "setEngine": {
-      activateEngine(msg.engine, msg.weightsBuffer);
+      activateEngine(msg.engine, msg.weightsBuffer, msg.switchToken);
       break;
     }
 

@@ -40,6 +40,7 @@ test("selection does not calculate; edits preserve IDs/history and exported MIDI
   const download=await event;
   const file=await download.path();expect(file).not.toBeNull();
   await page.locator("#midi-file").setInputFiles({name:download.suggestedFilename(),mimeType:"audio/midi",buffer:await readFile(file!)});
+  await page.getByRole("button",{name:"Use file fingering",exact:true}).click();
   await page.waitForFunction(id=>window.__playerSnapshot?.result.projectId!==id,initial.result.projectId);
   const imported=await settledStudio(page,0);
   const source=undone.result.document!.notes.find(n=>n.noteId===pin.noteId)!;

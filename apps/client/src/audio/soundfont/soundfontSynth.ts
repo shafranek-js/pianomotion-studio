@@ -456,10 +456,13 @@ export class SoundFontSynth {
     if (!decoded) return null;
     decoded.pins++;
     decoded.lastUse = ++this.cacheClock;
+    let released = false;
     return {
       sampleIndex,
       buffer: decoded.buffer,
       release: () => {
+        if (released) return;
+        released = true;
         decoded.pins = Math.max(0, decoded.pins - 1);
         decoded.lastUse = ++this.cacheClock;
         this.evictInactiveSamples();
@@ -876,17 +879,19 @@ export class SoundFontSynth {
   public getDecodedSampleCacheBytes(): number {
     return this.soundFont?.sampleSource ? this.sampleProvider.getStats().decodedBytes : this.cachedBytes;
   }
-  public getPedalState(): Readonly<SoundFontPedalState> {
+  private getPedalStateAt(atTime: number): SoundFontPedalState {
     const state: SoundFontPedalState = { ...this.pedalBaseline };
-    const now = this.audioContext.currentTime;
     for (const event of this.pedalEvents) {
-      if (event.time > now) continue;
+      if (event.time > atTime) continue;
       const down = event.value >= 64;
       if (event.controller === 64) state.sustain = down;
       else if (event.controller === 66) state.sostenuto = down;
       else state.soft = down;
     }
     return state;
+  }
+  public getPedalState(): Readonly<SoundFontPedalState> {
+    return this.getPedalStateAt(this.audioContext.currentTime);
   }
   public getKeyDownNotes(): Array<{ noteId: string; pitch: number }> {
     const result = new Map<string, { noteId: string; pitch: number }>();
@@ -903,7 +908,7 @@ export class SoundFontSynth {
   public cancelScheduledFutureEvents(time: number): void {
     const now = Math.max(this.audioContext.currentTime, time);
     this.pedalEvents = this.pedalEvents.filter((event) => event.time <= now);
-    this.pedalState = { ...this.getPedalState() };
+    this.pedalState = this.getPedalStateAt(now);
 
     for (const [key, voice] of [...this.activeVoices]) {
       if (voice.startTime > now) {

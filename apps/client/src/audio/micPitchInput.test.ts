@@ -365,6 +365,7 @@ describe("micPitchInput", () => {
         expect(workerMessages[0]).toEqual({
           type: "init",
           engine: "dsp",
+          switchToken: 0,
           sensitivity: "high",
           tuningA4Hz: 442,
           minMidi: 21,
@@ -393,12 +394,22 @@ describe("micPitchInput", () => {
         expect(events).toEqual(["on:48", "on:64"]);
 
         // Live-switch engine to AI -> loads weights lazily & posts setEngine with transferable weightsBuffer
+        const engineChangeCalls: Array<{ engine: string; loading: boolean }> = [];
         await mic.setEngine("ai");
         const setEngineMsg = workerMessages.find((m) => (m as { type: string }).type === "setEngine") as
-          | { type: string; engine: string; weightsBuffer?: ArrayBuffer }
+          | { type: string; engine: string; switchToken?: number; weightsBuffer?: ArrayBuffer }
           | undefined;
         expect(setEngineMsg?.engine).toBe("ai");
+        expect(setEngineMsg?.switchToken).toBe(1);
         expect(setEngineMsg?.weightsBuffer?.byteLength).toBe(16);
+
+        // Stale engineChanged from initial init (switchToken=0) must be ignored
+        workerHooks.onMessage?.({ data: { type: "engineChanged", engine: "dsp", switchToken: 0 } } as MessageEvent);
+        expect(mic.getActiveEngine()).toBe("dsp");
+        // Matching switchToken=1 transitions active engine to "ai"
+        workerHooks.onMessage?.({ data: { type: "engineChanged", engine: "ai", switchToken: 1 } } as MessageEvent);
+        expect(mic.getActiveEngine()).toBe("ai");
+        void engineChangeCalls;
 
         // stop() releases all active worker pitches so nothing sticks, terminates worker, stops worklet & tracks
         mic.stop();
@@ -409,6 +420,65 @@ describe("micPitchInput", () => {
         expect(sourceDisconnect).toHaveBeenCalledTimes(1);
         expect(trackStop).toHaveBeenCalledTimes(1);
         expect(workletPortMessages).toContainEqual({ type: "stop" });
+      } finally {
+        (globalThis as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode = OriginalAudioWorkletNode;
+      }
+    });
+
+    it("transitions to error status and cleans up when the polyphonic worker emits onerror", async () => {
+      const workerTerminate = vi.fn();
+      const trackStop = vi.fn();
+      let workerOnError: ((ev: ErrorEvent) => void) | null = null;
+      const mockWorker = {
+        postMessage: vi.fn(),
+        terminate: workerTerminate,
+        set onmessage(_fn: ((ev: MessageEvent) => void) | null) {},
+        set onerror(fn: ((ev: ErrorEvent) => void) | null) {
+          workerOnError = fn;
+        },
+        set onmessageerror(_fn: ((ev: MessageEvent) => void) | null) {},
+      } as unknown as Worker;
+
+      const OriginalAudioWorkletNode = globalThis.AudioWorkletNode;
+      class MockWorkletNode {
+        port = { postMessage: vi.fn(), onmessage: null };
+        connect = vi.fn();
+        disconnect = vi.fn();
+      }
+      (globalThis as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode = MockWorkletNode;
+      try {
+        const mockStream = { getTracks: () => [{ stop: trackStop }] } as unknown as MediaStream;
+        const mockContext = {
+          state: "running",
+          sampleRate: 48_000,
+          destination: {},
+          audioWorklet: { addModule: vi.fn().mockResolvedValue(undefined) },
+          resume: vi.fn().mockResolvedValue(undefined),
+          close: vi.fn().mockResolvedValue(undefined),
+          createMediaStreamSource: vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() })),
+          createGain: vi.fn(() => ({ gain: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() })),
+        } as unknown as AudioContext;
+
+        const statuses: string[] = [];
+        const mic = new MicrophonePitchInput({
+          mode: "polyphonic",
+          getUserMedia: vi.fn().mockResolvedValue(mockStream),
+          audioContextFactory: () => mockContext,
+          workerFactory: () => mockWorker,
+          onStatusChange: (status) => statuses.push(status),
+        });
+
+        expect(await mic.start()).toBe(true);
+        expect(mic.getStatus()).toBe("listening");
+        expect(workerOnError).not.toBeNull();
+
+        workerOnError!({ message: "WASM trap" } as ErrorEvent);
+
+        expect(mic.getStatus()).toBe("error");
+        expect(mic.getErrorMessage()).toContain("WASM trap");
+        expect(statuses).toContain("error");
+        expect(workerTerminate).toHaveBeenCalledTimes(1);
+        expect(trackStop).toHaveBeenCalledTimes(1);
       } finally {
         (globalThis as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode = OriginalAudioWorkletNode;
       }

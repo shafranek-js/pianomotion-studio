@@ -88,7 +88,7 @@ describe("fsrsReviewStore", () => {
       expect(computeFsrsRetrievability(-5, 2.3065)).toBe(1);
 
       const atOneStability = computeFsrsRetrievability(2.0, 2.0);
-      expect(atOneStability).toBeCloseTo(81 / 100, 6);
+      expect(atOneStability).toBeCloseTo(9 / 10, 6);
 
       const r1 = computeFsrsRetrievability(1, 5);
       const r5 = computeFsrsRetrievability(5, 5);
@@ -177,6 +177,16 @@ describe("fsrsReviewStore", () => {
 
       expect(hardCard.difficulty).toBe(10);
       expect(easyCard.difficulty).toBe(1);
+    });
+
+    it("damps same-day repeated reviews of an existing review card so stability does not explode", () => {
+      let card = scheduleFsrsCard(null, SEED, 3, 88, BASE_TIME);
+      const initialStability = card.stabilityDays;
+      for (let i = 1; i <= 5; i += 1) {
+        card = scheduleFsrsCard(card, SEED, 3, 90, BASE_TIME + i * 60_000);
+      }
+      expect(card.stabilityDays).toBeGreaterThan(initialStability);
+      expect(card.stabilityDays).toBeLessThan(initialStability * 1.5);
     });
   });
 
