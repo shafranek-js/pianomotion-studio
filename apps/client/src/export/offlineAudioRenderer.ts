@@ -4,7 +4,7 @@ import { derivePerformanceStateAt, extractPerformanceNotes } from "../audio/perf
 import { renderRecordingWithSignalsmith } from "../audio/recording/timeStretch.ts";
 import { SoundFontSynth } from "../audio/soundfont/soundfontSynth.ts";
 import type { Sf2SoundFont } from "../audio/soundfont/types.ts";
-import { audioBufferToWavBlob, encodeAudioBufferToWav, type AudioBufferLike } from "./wavEncoder";
+import { encodeAudioBufferToWav, type AudioBufferLike } from "./wavEncoder";
 
 export const AUDIO_RATE = 44100;
 export const NORMALIZE_PEAK = 0.89; // -1 dBFS
@@ -426,7 +426,7 @@ export async function renderOfflineAudio(
   options.onProgress?.(0.8);
 
   const wavBytes = options.createWav === false ? undefined : encodeAudioBufferToWav(audioBuffer);
-  const wavBlob = options.createWav === false ? undefined : audioBufferToWavBlob(audioBuffer);
+  const wavBlob = wavBytes ? new Blob([wavBytes as Uint8Array<ArrayBuffer>], { type: "audio/wav" }) : undefined;
 
   options.onProgress?.(1.0);
 

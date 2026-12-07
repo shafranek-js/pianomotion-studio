@@ -52,7 +52,8 @@ function editorIdentity(document: SongDocument): string {
 }
 
 export function FingeringEditor(props: FingeringEditorProps) {
-  return <FingeringEditorSession key={editorIdentity(props.document)} {...props} />;
+  const identity = useMemo(() => editorIdentity(props.document), [props.document]);
+  return <FingeringEditorSession key={identity} {...props} />;
 }
 
 function FingeringEditorSession({

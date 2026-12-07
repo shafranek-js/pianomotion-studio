@@ -206,7 +206,11 @@ async function stageAndCommitBuild(manifest, expectedPaths) {
     }));
 
     let indexResponse = null;
-    for (const file of manifest.files) {
+    const PRECACHE_CONCURRENCY = 6;
+    const files = manifest.files;
+    let nextFileIndex = 0;
+
+    const downloadOne = async (file) => {
       const path = relativeAssetPath(file.path);
       const fileUrl = resolveUrl(path);
       const response = await fetch(fileUrl, { cache: "no-store" });
@@ -235,6 +239,25 @@ async function stageAndCommitBuild(manifest, expectedPaths) {
       if (path === "index.html") {
         indexResponse = stagedResponse;
       }
+    };
+
+    const workerCount = Math.min(PRECACHE_CONCURRENCY, files.length);
+    let firstError = null;
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (!firstError) {
+        const idx = nextFileIndex;
+        nextFileIndex += 1;
+        if (idx >= files.length) return;
+        try {
+          await downloadOne(files[idx]);
+        } catch (error) {
+          if (!firstError) firstError = error;
+          return;
+        }
+      }
+    }));
+    if (firstError) {
+      throw firstError;
     }
 
     if (!indexResponse) {
@@ -255,6 +278,9 @@ async function stageAndCommitBuild(manifest, expectedPaths) {
           throw new Error(`A staged response disappeared before promotion: ${request.url}`);
         }
         await finalCache.put(request, response);
+        // Drop each moved entry from stageCache immediately so peak CacheStorage
+        // stays near 1x build size instead of 2x during promotion.
+        await stageCache.delete(request);
       }
 
       // This commit marker is deliberately the final write into the release cache.

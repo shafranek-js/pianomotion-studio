@@ -348,6 +348,7 @@ export class PianoScene3D {
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
   private readonly noteTimeIndex = new NoteTimeIndex();
+  private cachedSongEndSeconds = -1;
   private readonly cameraTarget = new THREE.Vector3();
   private envMapRenderTarget: THREE.WebGLRenderTarget | null = null;
   private envMapTexture: THREE.Texture | null = null;
@@ -719,17 +720,29 @@ export class PianoScene3D {
     return this.currentPreset;
   }
 
+  private rebuildActiveNoteSourceIndex(): void {
+    const noteSource = this.performancePlan
+      ? this.fallingNotes3D.getRenderedNoteTimings()
+      : this.notes;
+    this.noteTimeIndex.setNotes(noteSource);
+    let maxEnd = -1;
+    for (const note of noteSource) {
+      if (note.endSeconds > maxEnd) maxEnd = note.endSeconds;
+    }
+    this.cachedSongEndSeconds = maxEnd;
+  }
+
   public setSong(song: SongDocument | null): void {
     this.notes = song ? [...song.notes] : [];
-    this.noteTimeIndex.setNotes(this.notes);
     this.fallingNotes3D.setNotes(this.notes);
+    this.rebuildActiveNoteSourceIndex();
     this.update(this.currentTransportTime, this.lastActiveNotes);
   }
 
   public setNotes(notes: Note[]): void {
     this.notes = [...notes];
-    this.noteTimeIndex.setNotes(this.notes);
     this.fallingNotes3D.setNotes(this.notes);
+    this.rebuildActiveNoteSourceIndex();
     this.update(this.currentTransportTime, this.lastActiveNotes);
   }
 
@@ -768,6 +781,7 @@ export class PianoScene3D {
       else this.sostenutoEvents.push(event);
     }
     this.fallingNotes3D.setPerformancePlan(plan, this.notes);
+    this.rebuildActiveNoteSourceIndex();
     this.update(this.currentTransportTime, this.lastActiveNotes);
   }
 
@@ -1482,22 +1496,15 @@ export class PianoScene3D {
     const activeMap = new Map<number, KeyPressInfo | null>();
     if (!this.playAlongMode) {
       const activeScoreNotes: Note[] = [];
-      const rendered = this.fallingNotes3D.getRenderedNoteTimings();
-      const noteSource = this.performancePlan ? rendered : this.notes;
-      let songEndSeconds = -1;
-      for (const note of noteSource) {
-        if (note.endSeconds > songEndSeconds) {
-          songEndSeconds = note.endSeconds;
-        }
-        if (
-          note.startSeconds <= timeSeconds &&
-          note.endSeconds > timeSeconds
-        ) {
+      this.noteTimeIndex.forEachOverlapping(timeSeconds, timeSeconds, (note) => {
+        if (note.startSeconds <= timeSeconds && note.endSeconds > timeSeconds) {
           activeScoreNotes.push(note);
         }
-      }
+      });
+      const songEndSeconds = this.cachedSongEndSeconds;
       const isSongEnded = songEndSeconds > 0 && timeSeconds >= songEndSeconds - 1e-4;
       const built = buildActiveKeysForFrame(activeScoreNotes, activeNotes);
+      const neighborPad = IMPROVED_HAND_CONTACT_RELEASE_SECONDS + 1e-3;
       for (const [pitch, info] of built) {
         if (info) {
           let activeNote: Note | undefined;
@@ -1509,23 +1516,27 @@ export class PianoScene3D {
           if (activeNote) {
             let prevEnd = Number.NEGATIVE_INFINITY;
             let nextStart = Number.POSITIVE_INFINITY;
-            for (const candidate of noteSource) {
-              if (candidate.pitch !== pitch) continue;
-              if (
-                candidate.startSeconds < activeNote.startSeconds - 1e-5 &&
-                candidate.endSeconds <= activeNote.startSeconds + 1e-4 &&
-                activeNote.startSeconds - candidate.endSeconds <= IMPROVED_HAND_CONTACT_RELEASE_SECONDS + 1e-4
-              ) {
-                if (candidate.endSeconds > prevEnd) prevEnd = candidate.endSeconds;
-              }
-              if (
-                candidate.startSeconds > activeNote.startSeconds + 1e-5 &&
-                candidate.startSeconds >= activeNote.endSeconds - 1e-4 &&
-                candidate.startSeconds - activeNote.endSeconds <= IMPROVED_HAND_CONTACT_RELEASE_SECONDS + 1e-4
-              ) {
-                if (candidate.startSeconds < nextStart) nextStart = candidate.startSeconds;
-              }
-            }
+            this.noteTimeIndex.forEachOverlapping(
+              activeNote.startSeconds - neighborPad,
+              activeNote.endSeconds + neighborPad,
+              (candidate) => {
+                if (candidate.pitch !== pitch) return;
+                if (
+                  candidate.startSeconds < activeNote.startSeconds - 1e-5 &&
+                  candidate.endSeconds <= activeNote.startSeconds + 1e-4 &&
+                  activeNote.startSeconds - candidate.endSeconds <= IMPROVED_HAND_CONTACT_RELEASE_SECONDS + 1e-4
+                ) {
+                  if (candidate.endSeconds > prevEnd) prevEnd = candidate.endSeconds;
+                }
+                if (
+                  candidate.startSeconds > activeNote.startSeconds + 1e-5 &&
+                  candidate.startSeconds >= activeNote.endSeconds - 1e-4 &&
+                  candidate.startSeconds - activeNote.endSeconds <= IMPROVED_HAND_CONTACT_RELEASE_SECONDS + 1e-4
+                ) {
+                  if (candidate.startSeconds < nextStart) nextStart = candidate.startSeconds;
+                }
+              },
+            );
             const weight = computeKeyDepressionWeight(
               timeSeconds,
               activeNote.startSeconds,
@@ -1542,39 +1553,47 @@ export class PianoScene3D {
         activeMap.set(pitch, info);
       }
       if (!isSongEnded) {
-        for (const candidate of noteSource) {
-          if (activeMap.has(candidate.pitch)) continue;
-          if (
-            candidate.endSeconds <= timeSeconds &&
-            timeSeconds < candidate.endSeconds + KEY_RELEASE_DURATION_SECONDS
-          ) {
-            let nextStart = Number.POSITIVE_INFINITY;
-            for (const other of noteSource) {
-              if (other.pitch !== candidate.pitch) continue;
-              if (
-                other.startSeconds > candidate.startSeconds + 1e-5 &&
-                other.startSeconds >= candidate.endSeconds - 1e-4 &&
-                other.startSeconds - candidate.endSeconds <= IMPROVED_HAND_CONTACT_RELEASE_SECONDS + 1e-4
-              ) {
-                if (other.startSeconds < nextStart) nextStart = other.startSeconds;
+        this.noteTimeIndex.forEachOverlapping(
+          timeSeconds - KEY_RELEASE_DURATION_SECONDS - 1e-3,
+          timeSeconds + 1e-3,
+          (candidate) => {
+            if (activeMap.has(candidate.pitch)) return;
+            if (
+              candidate.endSeconds <= timeSeconds &&
+              timeSeconds < candidate.endSeconds + KEY_RELEASE_DURATION_SECONDS
+            ) {
+              let nextStart = Number.POSITIVE_INFINITY;
+              this.noteTimeIndex.forEachOverlapping(
+                candidate.endSeconds - 1e-3,
+                candidate.endSeconds + neighborPad,
+                (other) => {
+                  if (other.pitch !== candidate.pitch) return;
+                  if (
+                    other.startSeconds > candidate.startSeconds + 1e-5 &&
+                    other.startSeconds >= candidate.endSeconds - 1e-4 &&
+                    other.startSeconds - candidate.endSeconds <= IMPROVED_HAND_CONTACT_RELEASE_SECONDS + 1e-4
+                  ) {
+                    if (other.startSeconds < nextStart) nextStart = other.startSeconds;
+                  }
+                },
+              );
+              const weight = computeKeyDepressionWeight(
+                timeSeconds,
+                candidate.startSeconds,
+                candidate.endSeconds,
+                undefined,
+                Number.isFinite(nextStart) ? nextStart : undefined,
+              );
+              if (weight > 0.01) {
+                activeMap.set(candidate.pitch, {
+                  hand: candidate.hand ?? (candidate.pitch < 60 ? "left" : "right"),
+                  ...(candidate.finger != null ? { finger: candidate.finger } : {}),
+                  depressionWeight: weight,
+                });
               }
             }
-            const weight = computeKeyDepressionWeight(
-              timeSeconds,
-              candidate.startSeconds,
-              candidate.endSeconds,
-              undefined,
-              Number.isFinite(nextStart) ? nextStart : undefined,
-            );
-            if (weight > 0.01) {
-              activeMap.set(candidate.pitch, {
-                hand: candidate.hand ?? (candidate.pitch < 60 ? "left" : "right"),
-                ...(candidate.finger != null ? { finger: candidate.finger } : {}),
-                depressionWeight: weight,
-              });
-            }
-          }
-        }
+          },
+        );
       }
     }
 
@@ -1592,14 +1611,8 @@ export class PianoScene3D {
 
   private updateHandsAtTime(timeSeconds: number): void {
     const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-    const rendered = this.fallingNotes3D.getRenderedNoteTimings();
-    const noteSource = this.performancePlan ? rendered : this.notes;
-    let songEndSeconds = -1;
-    for (const note of noteSource) {
-      if (note.endSeconds > songEndSeconds) {
-        songEndSeconds = note.endSeconds;
-      }
-    }
+    const noteSource = this.performancePlan ? this.fallingNotes3D.getRenderedNoteTimings() : this.notes;
+    const songEndSeconds = this.cachedSongEndSeconds;
     const isSongEnded = !this.poseEditSampling && songEndSeconds > 0 && timeSeconds >= songEndSeconds - 1e-4;
     const prevTimeSeconds = this.lastHandUpdateTimeSeconds;
     this.lastHandUpdateTimeSeconds = timeSeconds;

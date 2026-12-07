@@ -240,6 +240,8 @@ function bytesEqual(a: ArrayBuffer, b: ArrayBuffer): boolean {
 }
 
 let dbInstance: IDBDatabase | null = null;
+let dbOpenPromise: Promise<IDBDatabase> | null = null;
+let dbOpenEpoch = 0;
 let customIdbFactory: IDBFactory | null = null;
 
 /**
@@ -273,10 +275,14 @@ export function openProjectDb(): Promise<IDBDatabase> {
   if (dbInstance) {
     return Promise.resolve(dbInstance);
   }
+  if (dbOpenPromise) {
+    return dbOpenPromise;
+  }
 
   const factory = getIdbFactory();
+  const epoch = dbOpenEpoch;
 
-  return new Promise<IDBDatabase>((resolve, reject) => {
+  const promise = new Promise<IDBDatabase>((resolve, reject) => {
     let settled = false;
     let blockedTimer: ReturnType<typeof setTimeout> | null = null;
     const clearBlockedTimer = () => {
@@ -289,6 +295,7 @@ export function openProjectDb(): Promise<IDBDatabase> {
       if (settled) return;
       settled = true;
       clearBlockedTimer();
+      if (dbOpenPromise === promise) dbOpenPromise = null;
       reject(error instanceof Error ? error : new Error(String(error)));
     };
 
@@ -334,15 +341,25 @@ export function openProjectDb(): Promise<IDBDatabase> {
       }
       settled = true;
       clearBlockedTimer();
+      if (dbOpenPromise === promise) dbOpenPromise = null;
+      if (epoch !== dbOpenEpoch) {
+        try {
+          db.close();
+        } catch {
+          // Ignore close errors on invalidated connection.
+        }
+        reject(new Error("IndexedDB connection was closed before open completed."));
+        return;
+      }
       dbInstance = db;
 
       db.onversionchange = () => {
         db.close();
-        dbInstance = null;
+        if (dbInstance === db) dbInstance = null;
       };
 
       db.onclose = () => {
-        dbInstance = null;
+        if (dbInstance === db) dbInstance = null;
       };
 
       resolve(db);
@@ -362,12 +379,16 @@ export function openProjectDb(): Promise<IDBDatabase> {
       }, IDB_OPEN_BLOCKED_TIMEOUT_MS);
     };
   });
+  dbOpenPromise = promise;
+  return promise;
 }
 
 /**
  * Closes the active IndexedDB connection if open.
  */
 export function closeProjectDb(): void {
+  dbOpenEpoch += 1;
+  dbOpenPromise = null;
   if (dbInstance) {
     try {
       dbInstance.close();

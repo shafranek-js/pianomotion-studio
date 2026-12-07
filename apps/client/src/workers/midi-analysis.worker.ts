@@ -122,8 +122,13 @@ __export_out_bytes = __res["exportedBytes"]
 __export_marked_count = __res["markedCount"]
 __export_diagnostics_json = json.dumps(__res.get("diagnostics", []))
 `);
-        const pyBytes = runtime.pyodide.globals.get("__export_out_bytes") as { toJs(): Uint8Array };
-        const exportedUint8 = pyBytes.toJs();
+        const pyBytes = runtime.pyodide.globals.get("__export_out_bytes") as { toJs(): Uint8Array; destroy?(): void };
+        let exportedUint8: Uint8Array;
+        try {
+          exportedUint8 = pyBytes.toJs();
+        } finally {
+          pyBytes?.destroy?.();
+        }
         const markedCount = Number(runtime.pyodide.globals.get("__export_marked_count"));
         const diagnostics = JSON.parse(
           String(runtime.pyodide.globals.get("__export_diagnostics_json") ?? "[]"),

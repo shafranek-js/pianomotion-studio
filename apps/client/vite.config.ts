@@ -15,5 +15,23 @@ export default defineConfig({
       "@handthesia/engine-ts": fileURLToPath(new URL("../../packages/engine-ts/src/index.ts", import.meta.url)),
     },
   },
+  worker: {
+    format: "es",
+  },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-osmd", test: /[\\/]node_modules[\\/]opensheetmusicdisplay[\\/]/, priority: 30 },
+            { name: "vendor-three", test: /[\\/]node_modules[\\/]three[\\/]/, priority: 25 },
+            { name: "vendor-pixi", test: /[\\/]node_modules[\\/](pixi\.js|@pixi)[\\/]/, priority: 20 },
+            { name: "vendor-mediabunny", test: /[\\/]node_modules[\\/]mediabunny[\\/]/, priority: 20 },
+            { name: "vendor-react", test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 15 },
+          ],
+        },
+      },
+    },
+  },
   plugins: [react(), testingHandDiagnosticsPlugin()],
 });

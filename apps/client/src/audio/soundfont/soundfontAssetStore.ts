@@ -43,10 +43,7 @@ let dbInstance: IDBDatabase | null = null;
 
 export function setSoundFontIdbFactory(factory: IDBFactory | null): void {
   customIdbFactory = factory;
-  if (dbInstance) {
-    dbInstance.close();
-    dbInstance = null;
-  }
+  closeSoundFontDb();
 }
 
 function getIdbFactory(): IDBFactory {
@@ -56,10 +53,15 @@ function getIdbFactory(): IDBFactory {
   throw new Error("IndexedDB is not available in the current runtime environment.");
 }
 
+let dbOpenPromise: Promise<IDBDatabase> | null = null;
+let dbOpenEpoch = 0;
+
 export function openSoundFontDb(): Promise<IDBDatabase> {
   if (dbInstance) return Promise.resolve(dbInstance);
+  if (dbOpenPromise) return dbOpenPromise;
   const factory = getIdbFactory();
-  return new Promise<IDBDatabase>((resolve, reject) => {
+  const epoch = dbOpenEpoch;
+  const promise = new Promise<IDBDatabase>((resolve, reject) => {
     const request = factory.open(SOUNDFONT_DB_NAME, SOUNDFONT_DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -68,19 +70,43 @@ export function openSoundFontDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(SOUNDFONT_BLOB_STORE_NAME)) db.createObjectStore(SOUNDFONT_BLOB_STORE_NAME, { keyPath: "id" });
     };
     request.onsuccess = () => {
-      dbInstance = request.result;
-      dbInstance.onversionchange = () => {
-        dbInstance?.close();
-        dbInstance = null;
+      if (dbOpenPromise === promise) dbOpenPromise = null;
+      const db = request.result;
+      if (epoch !== dbOpenEpoch) {
+        try {
+          db.close();
+        } catch {
+          // ignore
+        }
+        reject(new Error("SoundFont database was closed before open completed."));
+        return;
+      }
+      dbInstance = db;
+      db.onversionchange = () => {
+        db.close();
+        if (dbInstance === db) dbInstance = null;
       };
-      resolve(dbInstance);
+      db.onclose = () => {
+        if (dbInstance === db) dbInstance = null;
+      };
+      resolve(db);
     };
-    request.onerror = () => reject(request.error ?? new Error("Failed to open SoundFont database."));
-    request.onblocked = () => reject(new Error("SoundFont storage upgrade is blocked by another open app tab. Close the other tab and try again."));
+    request.onerror = () => {
+      if (dbOpenPromise === promise) dbOpenPromise = null;
+      reject(request.error ?? new Error("Failed to open SoundFont database."));
+    };
+    request.onblocked = () => {
+      if (dbOpenPromise === promise) dbOpenPromise = null;
+      reject(new Error("SoundFont storage upgrade is blocked by another open app tab. Close the other tab and try again."));
+    };
   });
+  dbOpenPromise = promise;
+  return promise;
 }
 
 export function closeSoundFontDb(): void {
+  dbOpenEpoch += 1;
+  dbOpenPromise = null;
   dbInstance?.close();
   dbInstance = null;
 }

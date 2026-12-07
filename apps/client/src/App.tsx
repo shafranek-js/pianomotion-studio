@@ -1,18 +1,15 @@
 import { inferProjectFixtureId, type M1AnalyzeMidiResult, type M1FingeringImportMode, type M1KeyStyle, type ProjectSourceContext, type PianistProfile } from "@handthesia/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { PianoPlayer } from "./player";
 import { debugGlobalsEnabled } from "./debugGlobals";
 import { analyzeSavedProjectCandidate, prepareSourceCandidate } from "./player/controller";
 import { StudioShell, StudioReleaseDetails } from "./studio/StudioShell";
 import { StudioDialog } from "./studio/StudioDialog";
 import { ProjectsPanel } from "./studio/ProjectsPanel";
-import { BuiltinMelodiesDialog } from "./melodies/BuiltinMelodiesDialog";
 import { loadBuiltinMelodies, loadBuiltinMelodyBytes, lookupBuiltinMelody, type BuiltinMelodyEntry } from "./melodies/catalog";
 import type { LocalFolderEntry } from "./melodies/localFolderLibrary";
 import { recordRecentMelody } from "./melodies/libraryRecents";
 import { normalizeStudioView, type StudioStatus, type StudioView } from "./studio/types";
-import { ProfileModal } from "./profiles";
-import { SettingsModal } from "./settings";
 import {
   assessSessionSnapshot,
   addRecentProjectId,
@@ -29,7 +26,7 @@ import {
   type SessionSnapshot,
 } from "./storage";
 import { importScoreFileToMidi, inspectEmbeddedFingering } from "./import";
-import { getSettings } from "./settings";
+import { getSettings } from "./settings/settingsStore";
 import { ProjectDeletionRegistry } from "./storage/projectDeletionRegistry";
 import { skipWaiting, releaseAssetUrl, getCurrentServiceWorkerRegistration } from "./pwa";
 import type { SaveSession } from "./player/saveResult";
@@ -43,6 +40,16 @@ import { MusicalLoading } from "./studio/MusicalLoading";
 import { phaseFromWorkerProgress, measuredProgress, type LoadingExperienceState, type LoadingPhase } from "./studio/loadingExperience";
 import type { PlaybackBlocker } from "./player/playbackReadiness";
 import { clearProjectFsrsCards } from "./player/fsrsReviewStore";
+
+const LazyBuiltinMelodiesDialog = lazy(() =>
+  import("./melodies/BuiltinMelodiesDialog").then((mod) => ({ default: mod.BuiltinMelodiesDialog })),
+);
+const LazySettingsModal = lazy(() =>
+  import("./settings/SettingsModal").then((mod) => ({ default: mod.SettingsModal })),
+);
+const LazyProfileModal = lazy(() =>
+  import("./profiles/ProfileModal").then((mod) => ({ default: mod.ProfileModal })),
+);
 
 type FixtureEntry = { fixturePath: string; fixtureSha256: string; scenarios?: string[] };
 type FixtureManifest = { fixtureSources: Record<string, FixtureEntry> };
@@ -909,8 +916,12 @@ export default function App() {
   };
 
   const dialogs = <>
-    <BuiltinMelodiesDialog open={builtinMelodiesOpen} onClose={() => setBuiltinMelodiesOpen(false)}
-      onChoose={openBuiltinMelody} onChooseLocal={openLocalMelody} busy={busy || !engineVersion} />
+    {builtinMelodiesOpen && (
+      <Suspense fallback={null}>
+        <LazyBuiltinMelodiesDialog open={builtinMelodiesOpen} onClose={() => setBuiltinMelodiesOpen(false)}
+          onChoose={openBuiltinMelody} onChooseLocal={openLocalMelody} busy={busy || !engineVersion} />
+      </Suspense>
+    )}
     {pendingFingeringImport && <StudioDialog
       title={dict.dialogs.fingeringImportTitle} titleId="fingering-import-title"
       description={t("dialogs.fingeringImportDescription", {
@@ -953,10 +964,14 @@ export default function App() {
         </div>
     </StudioDialog>}
     {fullScreenDialog === "preferences" && <StudioDialog screen title={dict.header.preferences} description={dict.settings.title} onClose={() => setFullScreenDialog(null)}>
-      <SettingsModal presentation="workspace" isOpen onClose={() => setFullScreenDialog(null)} />
+      <Suspense fallback={null}>
+        <LazySettingsModal presentation="workspace" isOpen onClose={() => setFullScreenDialog(null)} />
+      </Suspense>
     </StudioDialog>}
     {fullScreenDialog === "pianist" && <StudioDialog screen title={dict.pianist.title} description={dict.pianist.subtitle} onClose={() => setFullScreenDialog(null)}>
-      <ProfileModal presentation="workspace" initialProfile={active ? sessionProfile ?? active.result.profile : undefined} isOpen onClose={() => setFullScreenDialog(null)} />
+      <Suspense fallback={null}>
+        <LazyProfileModal presentation="workspace" initialProfile={active ? sessionProfile ?? active.result.profile : undefined} isOpen onClose={() => setFullScreenDialog(null)} />
+      </Suspense>
     </StudioDialog>}
   </>;
 

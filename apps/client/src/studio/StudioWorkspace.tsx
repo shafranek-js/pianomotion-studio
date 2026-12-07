@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Camera3DPreset } from "../render";
+import { usePlaybackTime, type PlaybackClock } from "../player/playbackClock";
 import { CAMERA_PRESETS, type StaffLayoutMode, type StudioView } from "./types";
 import { useI18n } from "../i18n";
 import "./workspace.css";
@@ -36,6 +37,7 @@ export interface StudioWorkspaceProps {
   editorState?: ReactNode;
   editorViewTime?: number | null;
   transportTime?: number;
+  transportTimeClock?: PlaybackClock;
   onReturnToPlayhead?(): void;
   waveform?: ReactNode;
   is3DView?: boolean;
@@ -62,6 +64,40 @@ function formatAnchorTime(seconds: number): string {
   return `${sign}${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}.${Math.floor((value % 1) * 10)}`;
 }
 
+function EditorPlayheadBadge({
+  editorViewTime,
+  transportTime,
+  transportTimeClock,
+}: {
+  editorViewTime: number;
+  transportTime: number;
+  transportTimeClock?: PlaybackClock;
+}) {
+  return transportTimeClock ? (
+    <LiveEditorPlayheadBadge editorViewTime={editorViewTime} clock={transportTimeClock} />
+  ) : editorViewTime !== transportTime ? (
+    <span className="studio-workspace-layout__playhead-time">
+      Playhead {formatAnchorTime(transportTime)}
+    </span>
+  ) : null;
+}
+
+function LiveEditorPlayheadBadge({
+  editorViewTime,
+  clock,
+}: {
+  editorViewTime: number;
+  clock: PlaybackClock;
+}) {
+  const liveTime = usePlaybackTime(clock);
+  if (editorViewTime === liveTime) return null;
+  return (
+    <span className="studio-workspace-layout__playhead-time">
+      Playhead {formatAnchorTime(liveTime)}
+    </span>
+  );
+}
+
 export function StudioWorkspace({
   viewMode,
   scene,
@@ -75,6 +111,7 @@ export function StudioWorkspace({
   editorState,
   editorViewTime = null,
   transportTime = 0,
+  transportTimeClock,
   onReturnToPlayhead,
   waveform,
   is3DView = false,
@@ -250,10 +287,12 @@ export function StudioWorkspace({
                 >
                   {dict.views.returnToPlayhead}
                 </button>
-                {editorViewTime !== null && editorViewTime !== transportTime && (
-                  <span className="studio-workspace-layout__playhead-time">
-                    Playhead {formatAnchorTime(transportTime)}
-                  </span>
+                {editorViewTime !== null && (
+                  <EditorPlayheadBadge
+                    editorViewTime={editorViewTime}
+                    transportTime={transportTime}
+                    transportTimeClock={transportTimeClock}
+                  />
                 )}
               </div>
             )}

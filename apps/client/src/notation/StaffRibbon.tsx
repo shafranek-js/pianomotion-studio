@@ -72,6 +72,8 @@ export interface StaffRibbonProps {
   readonly showNoteNames: boolean;
   readonly currentTime: number;
   readonly getLiveTime?: () => number;
+  readonly isPlaying?: boolean;
+  readonly subscribeTime?: (listener: () => void) => () => void;
   readonly onSeek: (timeSeconds: number) => void;
   readonly layoutMode?: StaffLayoutMode;
   readonly onLayoutModeChange?: (mode: StaffLayoutMode) => void;
@@ -420,6 +422,8 @@ export function StaffRibbon({
   showNoteNames,
   currentTime,
   getLiveTime,
+  isPlaying,
+  subscribeTime,
   onSeek,
   layoutMode = "ribbon",
   onLayoutModeChange,
@@ -1177,11 +1181,16 @@ export function StaffRibbon({
     renderVersion,
   ]);
 
-  // 60fps playhead tracking, look-ahead auto-scroll, and live playback notehead highlight
+  // 60fps playhead tracking, look-ahead auto-scroll, and live playback notehead highlight.
+  // Runs continuously only while playing (or when isPlaying is omitted by standalone callers);
+  // while paused, updates once on mount/prop changes and on subscribeTime notifications.
   useEffect(() => {
     let rafId = 0;
-    const tick = () => {
-      const liveTime = Math.max(0, getLiveTime ? getLiveTime() : currentTime);
+    let disposed = false;
+    const shouldAnimate = isPlaying !== false;
+    const syncOnce = () => {
+      if (disposed) return;
+      const liveTime = Math.max(0, getLiveTime ? getLiveTime() : currentTimeRef.current);
       const pose = interpolatePlayhead(
         anchorsRef.current,
         liveTime,
@@ -1344,12 +1353,33 @@ export function StaffRibbon({
         }
       }
 
-      rafId = window.requestAnimationFrame(tick);
+      if (shouldAnimate) {
+        rafId = window.requestAnimationFrame(syncOnce);
+      }
     };
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [currentTime, getLiveTime, isRibbon, model.fifths, playAlongActive, resolvedTheme]);
+    const scheduleSingleSync = () => {
+      if (disposed || shouldAnimate) return;
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        syncOnce();
+      });
+    };
+
+    rafId = window.requestAnimationFrame(() => {
+      rafId = 0;
+      syncOnce();
+    });
+    const unsubscribeTime = !shouldAnimate && subscribeTime
+      ? subscribeTime(scheduleSingleSync)
+      : undefined;
+    return () => {
+      disposed = true;
+      unsubscribeTime?.();
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    };
+  }, [getLiveTime, isPlaying, subscribeTime, isRibbon, model.fifths, playAlongActive, resolvedTheme, renderVersion, wrongNoteEvent, studyMaskMode, studyMaskActive]);
 
   // Hit-test an engraved measure at viewport client coordinates via SVG ScreenCTM inverse
   const findMeasureAtClientPoint = useCallback(
