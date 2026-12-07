@@ -374,6 +374,7 @@ export class PianoScene3D {
   private bundledLeadInPosePending = false;
   private bundledLeadInPoseApplied = false;
   private bundledLeadInPoseFailed = false;
+  private handModelReadyRenderQueued = false;
   private lastActiveNotes: number[] | undefined;
   private playAlongMode = false;
   private livePhysicalPitches = new Set<number>();
@@ -1351,6 +1352,7 @@ export class PianoScene3D {
         this.clearBundledLeadInPose();
       }
       this.syncHandsVisibility();
+      this.scheduleRenderWhenHandsReady();
       return;
     }
     this.clearBundledLeadInPose();
@@ -1363,6 +1365,24 @@ export class PianoScene3D {
       this.selectImprovedLod(this.rightHand3D),
     );
     this.syncHandsVisibility();
+    this.scheduleRenderWhenHandsReady();
+  }
+
+  private scheduleRenderWhenHandsReady(): void {
+    if (this.isDestroyed || this.fixedViewport || this.handModelReadyRenderQueued) return;
+    const leftLoading = this.leftHand3D?.getHandModelDiagnostics?.().state === "loading";
+    const rightLoading = this.rightHand3D?.getHandModelDiagnostics?.().state === "loading";
+    if (!leftLoading && !rightLoading) return;
+    this.handModelReadyRenderQueued = true;
+    void Promise.allSettled([
+      this.leftHand3D.waitForHandModelReady(),
+      this.rightHand3D.waitForHandModelReady(),
+    ]).then(() => {
+      this.handModelReadyRenderQueued = false;
+      if (!this.isDestroyed) {
+        this.update(this.currentTransportTime, this.lastActiveNotes);
+      }
+    });
   }
 
   private clearBundledLeadInPose(): void {

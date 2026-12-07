@@ -1,4 +1,5 @@
 import type { FingeringPlan, M1KeyStyle, MotionPlan, Note, PerformancePlan, SongDocument } from "@handthesia/contracts";
+import "pixi.js/unsafe-eval";
 import { Application, Container, Graphics } from "pixi.js";
 import { PianoScene3D, type Camera3DPreset } from "../render3d";
 import type {
