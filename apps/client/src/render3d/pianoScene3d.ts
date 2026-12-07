@@ -1494,14 +1494,14 @@ export class PianoScene3D {
     this.keyboard3D.setSostenutoPedal(sustainPedalDownAtTime(this.sostenutoEvents, timeSeconds));
 
     const activeMap = new Map<number, KeyPressInfo | null>();
-    if (!this.playAlongMode) {
+    if (!this.playAlongMode && this.noteTimeIndex) {
       const activeScoreNotes: Note[] = [];
       this.noteTimeIndex.forEachOverlapping(timeSeconds, timeSeconds, (note) => {
         if (note.startSeconds <= timeSeconds && note.endSeconds > timeSeconds) {
           activeScoreNotes.push(note);
         }
       });
-      const songEndSeconds = this.cachedSongEndSeconds;
+      const songEndSeconds = this.cachedSongEndSeconds ?? -1;
       const isSongEnded = songEndSeconds > 0 && timeSeconds >= songEndSeconds - 1e-4;
       const built = buildActiveKeysForFrame(activeScoreNotes, activeNotes);
       const neighborPad = IMPROVED_HAND_CONTACT_RELEASE_SECONDS + 1e-3;
@@ -1612,7 +1612,7 @@ export class PianoScene3D {
   private updateHandsAtTime(timeSeconds: number): void {
     const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     const noteSource = this.performancePlan ? this.fallingNotes3D.getRenderedNoteTimings() : this.notes;
-    const songEndSeconds = this.cachedSongEndSeconds;
+    const songEndSeconds = this.cachedSongEndSeconds ?? -1;
     const isSongEnded = !this.poseEditSampling && songEndSeconds > 0 && timeSeconds >= songEndSeconds - 1e-4;
     const prevTimeSeconds = this.lastHandUpdateTimeSeconds;
     this.lastHandUpdateTimeSeconds = timeSeconds;

@@ -410,7 +410,13 @@ export async function assessSessionSnapshot(
 /**
  * Clears the active autosave session snapshot from IndexedDB.
  */
-export async function clearSessionSnapshot(): Promise<void> {
+export function clearSessionSnapshot(): Promise<void> {
+  const op = sessionWriteQueue.then(() => deleteSessionSnapshotRecord());
+  sessionWriteQueue = op.catch(() => undefined);
+  return op;
+}
+
+async function deleteSessionSnapshotRecord(): Promise<void> {
   const db = await openProjectDb();
 
   return new Promise<void>((resolve, reject) => {
@@ -437,7 +443,13 @@ export async function clearSessionSnapshot(): Promise<void> {
  * read and delete run in one readwrite transaction, so a snapshot for another
  * project written between an earlier read and this call is preserved.
  */
-export async function clearSessionSnapshotIfProject(projectId: string): Promise<boolean> {
+export function clearSessionSnapshotIfProject(projectId: string): Promise<boolean> {
+  const op = sessionWriteQueue.then(() => deleteSessionSnapshotIfProjectRecord(projectId));
+  sessionWriteQueue = op.then(() => undefined, () => undefined);
+  return op;
+}
+
+async function deleteSessionSnapshotIfProjectRecord(projectId: string): Promise<boolean> {
   const db = await openProjectDb();
 
   return new Promise<boolean>((resolve, reject) => {
@@ -655,9 +667,15 @@ export class AutosaveService {
   /**
    * Cancels pending operations and clears the persisted session snapshot.
    */
-  clear(): Promise<void> {
+  async clear(): Promise<void> {
     this.cancel();
     this.blockedProjects.clear();
+    this.lastSaveError = null;
+    while (this.savingPromise) {
+      const inFlight = this.savingPromise;
+      await inFlight;
+      if (this.savingPromise === inFlight) this.savingPromise = null;
+    }
     return clearSessionSnapshot();
   }
 }

@@ -428,7 +428,10 @@ export function analyzePieceHarmony(
 
   const beatDuration = 60 / bpm;
   const barDuration = beatDuration * beatsPerBar;
-  const maxEndSeconds = Math.max(...notes.map((n) => n.endSeconds), barDuration);
+  let maxEndSeconds = barDuration;
+  for (const n of notes) {
+    if (n.endSeconds > maxEndSeconds) maxEndSeconds = n.endSeconds;
+  }
   const totalBars = Math.max(1, Math.ceil(maxEndSeconds / barDuration));
 
   const key = detectPieceKey(notes);

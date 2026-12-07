@@ -151,7 +151,9 @@ export function useRealtimePractice(
     clearResults();
     const config = configRef.current;
     const ramp = config.rampEnabled && Boolean(engine.getLoopRange()) && mode === "flow";
-    rampRef.current = ramp ? createInitialTempoRampState(ACTIVE_TEMPO_RAMP_CONFIG, config.speed) : null;
+    rampRef.current = ramp
+      ? createInitialTempoRampState({ ...ACTIVE_TEMPO_RAMP_CONFIG, startSpeed: config.speed }, config.speed)
+      : null;
     setRampState(rampRef.current);
     if (rampRef.current) {
       engine.setSpeed(rampRef.current.currentSpeed);

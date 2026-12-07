@@ -64,19 +64,18 @@ const inspectorTabs: Array<{ id: InspectorTab; label: string }> = [
 ];
 
 function getEditorShortcuts(dict: TranslationDictionary) {
-  const isEn = dict.header.file === "File";
   return [
-    { key: "Ctrl / Cmd + A", description: isEn ? "Select all notes" : "Vybrat všechny noty" },
-    { key: "Escape", description: isEn ? "Clear the current selection" : "Zrušit aktuální výběr" },
-    { key: "← / →", description: isEn ? "Select the previous or next note by time" : "Vybrat předchozí nebo následující notu podle času" },
-    { key: "1 – 5", description: isEn ? "Assign a finger to selected notes" : "Přiřadit prst vybraným notám" },
-    { key: "0", description: isEn ? "Clear manual fingering for automatic replanning" : "Vymazat ruční prstoklad pro automatické přepočítání" },
-    { key: "Delete / Backspace", description: isEn ? "Mark selected notes unplayable" : "Označit vybrané noty jako nehratelné" },
-    { key: "L / R", description: isEn ? "Assign the left or right hand" : "Přiřadit levou nebo pravou ruku" },
-    { key: "G", description: isEn ? "Toggle glissando" : "Přepnout glissando" },
-    { key: "Ctrl / Cmd + Z", description: isEn ? "Undo the last edit" : "Vrátit poslední úpravu" },
-    { key: "Ctrl / Cmd + Y", description: isEn ? "Redo the last edit" : "Zopakovat poslední úpravu" },
-    { key: "Ctrl / Cmd + Shift + Z", description: isEn ? "Redo the last edit" : "Zopakovat poslední úpravu" },
+    { key: "Ctrl / Cmd + A", description: dict.shell.shortcutSelectAll },
+    { key: "Escape", description: dict.shell.shortcutClearSelection },
+    { key: "← / →", description: dict.shell.shortcutPrevNextNote },
+    { key: "1 – 5", description: dict.shell.shortcutAssignFinger },
+    { key: "0", description: dict.shell.shortcutClearFingering },
+    { key: "Delete / Backspace", description: dict.shell.shortcutMarkUnplayable },
+    { key: "L / R", description: dict.shell.shortcutAssignHand },
+    { key: "G", description: dict.shell.shortcutToggleGlissando },
+    { key: "Ctrl / Cmd + Z", description: dict.shell.shortcutUndo },
+    { key: "Ctrl / Cmd + Y", description: dict.shell.shortcutRedo },
+    { key: "Ctrl / Cmd + Shift + Z", description: dict.shell.shortcutRedo },
   ];
 }
 
@@ -127,6 +126,10 @@ export function StudioShell(props: StudioShellProps) {
   });
   const [preferencesReady, setPreferencesReady] = useState(false);
   const [hasInteracted, setHasInteracted] = useState(false);
+  const hasInteractedRef = useRef(false);
+  useEffect(() => {
+    hasInteractedRef.current = hasInteracted;
+  }, [hasInteracted]);
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window === "undefined" ? 1280 : window.innerWidth,
   );
@@ -269,7 +272,7 @@ export function StudioShell(props: StudioShellProps) {
     let live = true;
     void loadStudioLayoutPreferences().then((loaded) => {
       if (!live) return;
-      if (!hasInteracted) {
+      if (!hasInteractedRef.current) {
         if (loaded.focusMode) {
           setMenu(null);
           focusLayoutGenerationRef.current += 1;
@@ -279,12 +282,14 @@ export function StudioShell(props: StudioShellProps) {
       }
     }).catch(() => {
       if (!live) return;
-      setPreferences(DEFAULT_STUDIO_LAYOUT_PREFERENCES);
+      if (!hasInteractedRef.current) {
+        setPreferences(DEFAULT_STUDIO_LAYOUT_PREFERENCES);
+      }
     }).finally(() => {
       if (live) setPreferencesReady(true);
     });
     return () => { live = false; };
-  }, [hasInteracted]);
+  }, []);
 
   useEffect(() => {
     if (!preferencesReady) return;
@@ -522,7 +527,7 @@ export function StudioShell(props: StudioShellProps) {
     };
   };
 
-  const resizeWithKeyboard = (side: ResizeSide, event: KeyboardEvent<HTMLDivElement>) => {
+  const resizeWithKeyboard = useCallback((side: ResizeSide, event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     const increment = event.shiftKey ? 24 : 8;
@@ -530,7 +535,7 @@ export function StudioShell(props: StudioShellProps) {
     updatePreferences((current) => side === "left"
       ? { ...current, leftWidth: current.leftWidth + direction * increment }
       : { ...current, rightWidth: current.rightWidth + direction * increment });
-  };
+  }, [updatePreferences]);
 
   const resizeHandle = (side: ResizeSide) => (
     <div
@@ -652,8 +657,6 @@ export function StudioShell(props: StudioShellProps) {
   const progressPercent = typeof status.progress === "number" && Number.isFinite(status.progress)
     ? Math.round(Math.min(1, Math.max(0, status.progress)) * 100)
     : 0;
-  const isEn = dict.header.file === "File";
-
   return (
     <div className="studio-shell" data-focus-mode={focusMode ? "on" : "off"} data-layout-ready={preferencesReady ? "true" : "false"} data-testid="studio-shell">
       <header className="studio-header" data-testid="studio-header" hidden={focusMode} inert={focusMode}>
@@ -666,6 +669,7 @@ export function StudioShell(props: StudioShellProps) {
           <button
             type="button"
             className={`studio-header-button studio-menu-trigger ${menu === "file" ? "is-open" : ""}`}
+            data-studio-file-trigger="true"
             aria-label={dict.header.file}
             aria-haspopup="menu"
             aria-expanded={menu === "file"}
@@ -675,20 +679,20 @@ export function StudioShell(props: StudioShellProps) {
           </button>
           {!focusMode && menu === "file" && (
             renderMenuPopover("", dict.header.file, <>
-              <span className="studio-menu-label">{isEn ? "Project" : "Projekt"}</span>
+              <span className="studio-menu-label">{dict.shell.projectMenuLabel}</span>
               <MenuItem icon={<FileUp />} onClick={() => chooseFromMenu(onOpenMidi)}>{dict.header.openMidi}</MenuItem>
               {onOpenBuiltinMelodies && <MenuItem icon={<FolderOpen />} onClick={() => chooseFromMenu(onOpenBuiltinMelodies)}>{dict.header.builtinMelodies.endsWith("...") ? dict.header.builtinMelodies.slice(0, -3) + "…" : dict.header.builtinMelodies}</MenuItem>}
               <MenuItem icon={<FolderOpen />} onClick={() => chooseFromMenu(onOpenPackage)}>{dict.header.openPackage.endsWith("...") ? dict.header.openPackage.slice(0, -3) + "…" : dict.header.openPackage}</MenuItem>
-              <MenuItem icon={<FolderOpen />} onClick={() => chooseFromMenu(() => openPanel("projects", fileMenuTriggerRef.current ?? undefined))}>{isEn ? "Open saved project…" : "Otevřít uložený projekt…"}</MenuItem>
+              <MenuItem icon={<FolderOpen />} onClick={() => chooseFromMenu(() => openPanel("projects", fileMenuTriggerRef.current ?? undefined))}>{dict.shell.openSavedProject}</MenuItem>
               <span className="studio-menu-divider" />
               <MenuItem icon={<Save />} disabled={!canSaveProject} onClick={() => onSave && chooseFromMenu(onSave)}>{dict.header.saveProject}</MenuItem>
             </>)
           )}
         </div>
 
-        <div className="studio-project-name" title={projectName || (isEn ? "Untitled project" : "Projekt bez názvu")}>
+        <div className="studio-project-name" title={projectName || dict.shell.untitledProject}>
           <span className="studio-project-dot" data-has-project={hasProject ? "true" : "false"} aria-hidden="true" />
-          <span>{projectName ? (projectName.length > 36 ? projectName.slice(0, 33) + "…" : projectName) : (isEn ? "Untitled project" : "Projekt bez názvu")}</span>
+          <span>{projectName ? (projectName.length > 36 ? projectName.slice(0, 33) + "…" : projectName) : dict.shell.untitledProject}</span>
         </div>
 
         <div className="studio-view-switch" role="group" aria-label="Workspace view">
@@ -717,7 +721,7 @@ export function StudioShell(props: StudioShellProps) {
               }}
               title={dict.views.view3D}
               data-testid="studio-3d-view-toggle"
-            >{isEn ? "3D View" : "3D Pohled"}</button>
+            >{dict.shell.view3DShort}</button>
           )}
           <button
             type="button"
@@ -811,7 +815,7 @@ export function StudioShell(props: StudioShellProps) {
             : status.kind === "error" || status.kind === "warning" ? <CircleAlert size={15} />
               : status.kind === "loading" || status.kind === "calculating" || status.kind === "saving"
                 ? <LoaderCircle className="studio-spin" size={15} /> : <CircleDot size={15} />}
-          <span>{status.kind === "saved" ? (isEn ? "Saved" : "Uloženo") : status.kind === "modified" ? (isEn ? "Modified" : "Změněno") : status.kind === "saving" ? (isEn ? "Saving" : "Ukládání") : status.kind === "loading" ? (isEn ? "Loading" : "Načítání") : status.kind === "calculating" ? (isEn ? "Calculating" : "Počítání") : status.kind === "warning" ? (isEn ? "Warning" : "Varování") : status.kind === "error" ? (isEn ? "Error" : "Chyba") : (isEn ? "Ready" : "Připraveno")}</span>
+          <span>{status.kind === "saved" ? dict.shell.statusSaved : status.kind === "modified" ? dict.shell.statusModified : status.kind === "saving" ? dict.shell.statusSaving : status.kind === "loading" ? dict.shell.statusLoading : status.kind === "calculating" ? dict.shell.statusCalculating : status.kind === "warning" ? dict.shell.statusWarning : status.kind === "error" ? dict.shell.statusError : dict.shell.statusReady}</span>
         </div>
 
         <div className="studio-menu-group studio-help-menu" ref={menu === "help" ? activeMenuRef : undefined}>
@@ -850,38 +854,38 @@ export function StudioShell(props: StudioShellProps) {
           <button ref={(node) => { panelTriggersRef.current.practice = node; }} type="button" disabled={!hasProject || !practicePanel || busy} className={effectiveActivePanel === "practice" ? "is-active" : ""} aria-pressed={effectiveActivePanel === "practice"} onClick={(event) => { setMenu(null); openPanel("practice", event.currentTarget); }} title={!hasProject ? dict.rail.practiceUnavailable : busy ? dict.common.loading : dict.rail.openPractice} aria-label={dict.rail.practice}><Bookmark size={17} /><span>{dict.rail.practice}</span></button>
         </div>
         <div className="studio-tool-rail-divider" aria-hidden="true" />
-        <div className="studio-tool-rail-group" role="group" aria-label={isEn ? "Project and app settings" : "Nastavení projektu a aplikace"}>
+        <div className="studio-tool-rail-group" role="group" aria-label={dict.shell.settingsGroupLabel}>
           <div className="studio-menu-group studio-export-menu" ref={menu === "export" ? activeMenuRef : undefined}>
             <button
               type="button"
               className={`studio-rail-export-button ${menu === "export" ? "is-open" : ""}`}
-              aria-label={isEn ? "Export" : "Exportovat"}
-              title={isEn ? "Export" : "Exportovat"}
+              aria-label={dict.shell.export}
+              title={dict.shell.export}
               aria-haspopup="menu"
               aria-expanded={menu === "export"}
               ref={exportMenuTriggerRef}
               onClick={() => toggleMenu("export")}
-            ><Download size={17} /><span>{isEn ? "Export" : "Exportovat"}</span>
+            ><Download size={17} /><span>{dict.shell.export}</span>
             </button>
             {!focusMode && menu === "export" && (
-              renderMenuPopover("studio-menu-right", isEn ? "Export" : "Exportovat", <>
-                <span className="studio-menu-label">{isEn ? "Export project" : "Exportovat projekt"}</span>
-                <MenuItem icon={<Activity />} disabled={!canExportProject || !onExportMidi} onClick={() => onExportMidi && chooseFromMenu(onExportMidi)}>{isEn ? "Fingered MIDI (.mid)" : "MIDI s prstokladem (.mid)"}</MenuItem>
-                <MenuItem icon={<Download />} disabled={!canExportProject || !onExportPackage} onClick={() => onExportPackage && chooseFromMenu(onExportPackage)}>{isEn ? "Project package (.json)" : "Balíček projektu (.json)"}</MenuItem>
+              renderMenuPopover("studio-menu-right", dict.shell.export, <>
+                <span className="studio-menu-label">{dict.shell.exportProject}</span>
+                <MenuItem icon={<Activity />} disabled={!canExportProject || !onExportMidi} onClick={() => onExportMidi && chooseFromMenu(onExportMidi)}>{dict.shell.exportFingeredMidi}</MenuItem>
+                <MenuItem icon={<Download />} disabled={!canExportProject || !onExportPackage} onClick={() => onExportPackage && chooseFromMenu(onExportPackage)}>{dict.shell.exportProjectPackage}</MenuItem>
                 <span className="studio-menu-divider" />
                 <MenuItem
                   icon={<Activity />}
                   disabled={!canExportProject || !onExportVideo || Boolean(videoExportUnavailableReason)}
                   onClick={() => onExportVideo && chooseFromMenu(onExportVideo)}
                 >
-                  {isEn ? "Performance video (.mp4 / .webm)" : "Video vystoupení (.mp4 / .webm)"}
+                  {dict.shell.exportPerformanceVideo}
                 </MenuItem>
                 {videoExportUnavailableReason && <span id="studio-video-export-reason" className="studio-menu-label">{videoExportUnavailableReason}</span>}
               </>)
             )}
           </div>
 
-          {onOpenPianist && <button className="studio-rail-pianist-button" type="button" onClick={onOpenPianist} aria-label="Open pianist settings" title={dict.header.pianistProfile}><UserRound size={17} /><span>{isEn ? "Profile" : "Profil"}</span></button>}
+          {onOpenPianist && <button className="studio-rail-pianist-button" type="button" onClick={onOpenPianist} aria-label="Open pianist settings" title={dict.header.pianistProfile}><UserRound size={17} /><span>{dict.shell.profile}</span></button>}
           {onOpenPreferences && <button className="studio-rail-preferences-button" type="button" onClick={onOpenPreferences} aria-label="Open preferences" title={dict.header.preferences}><Settings2 size={17} /><span>{dict.header.preferences}</span></button>}
         </div>
         <div className="studio-tool-rail-divider" aria-hidden="true" />
@@ -962,8 +966,8 @@ export function StudioShell(props: StudioShellProps) {
       )}
 
       {focusMode && <>
-        <span className="studio-focus-hint" role="status" data-testid="studio-focus-hint">{isEn ? "Esc — exit focus" : "Esc — ukončit soustředění"}</span>
-        <button type="button" className="studio-focus-exit" aria-label={isEn ? "Exit focus" : "Ukončit soustředění"} title={isEn ? "Exit focus (Esc)" : "Ukončit soustředění (Esc)"} onClick={exitFocusMode}><X size={17} aria-hidden="true" /></button>
+        <span className="studio-focus-hint" role="status" data-testid="studio-focus-hint">{dict.shell.focusExitHint}</span>
+        <button type="button" className="studio-focus-exit" aria-label={dict.shell.focusExit} title={dict.shell.focusExitWithShortcut} onClick={exitFocusMode}><X size={17} aria-hidden="true" /></button>
       </>}
       {transport && <div className="studio-transport" hidden={focusMode} inert={focusMode}>{transport}</div>}
       <footer className="studio-statusbar" data-testid="studio-status" hidden={focusMode} inert={focusMode}>
@@ -976,9 +980,9 @@ export function StudioShell(props: StudioShellProps) {
           </div>
         )}
         {status.details && <button type="button" className="studio-status-details" title={status.details} aria-label={`Open diagnostics: ${status.details}`} onClick={openDiagnostics}>{status.details}</button>}
-        {preferenceSaveError && <span className="studio-preference-warning" title={isEn ? "Layout preferences could not be saved locally" : "Předvolby rozvržení nebylo možné uložit"}>{isEn ? "Layout not saved" : "Rozvržení neuloženo"}</span>}
+        {preferenceSaveError && <span className="studio-preference-warning" title={dict.shell.layoutNotSavedTitle}>{dict.shell.layoutNotSaved}</span>}
         <span className="studio-status-spacer" />
-        <span className="studio-status-label">{status.kind === "saved" ? (isEn ? "All changes saved" : "Všechny změny uloženy") : status.kind === "modified" ? (isEn ? "Unsaved changes" : "Neuložené změny") : status.kind === "error" ? (isEn ? "Needs attention" : "Vyžaduje pozornost") : "PianoMotion Studio"}</span>
+        <span className="studio-status-label">{status.kind === "saved" ? dict.shell.allChangesSaved : status.kind === "modified" ? dict.shell.unsavedChanges : status.kind === "error" ? dict.shell.needsAttention : "PianoMotion Studio"}</span>
         {footerAddon && <div className="studio-footer-addon">{footerAddon}</div>}
       </footer>
       {dialogs && <div className="studio-fullscreen-screen">{dialogs}</div>}
@@ -1027,7 +1031,6 @@ function KeyboardShortcutsDialog({
   onReturnFocus: () => void;
   dict: TranslationDictionary;
 }) {
-  const isEn = dict.header.file === "File";
   const shortcuts = getEditorShortcuts(dict);
 
   return (
@@ -1050,7 +1053,7 @@ function KeyboardShortcutsDialog({
             </Dialog.Close>
           </div>
           <Dialog.Description className="studio-shortcuts-dialog__description">
-            {isEn ? "Editing shortcuts work in Fingering mode. This help is available in both views." : "Klávesové zkratky pro úpravy fungují v režimu prstokladu. Tato nápověda je dostupná v obou pohledech."}
+            {dict.shell.shortcutsDescription}
           </Dialog.Description>
           <dl className="studio-shortcuts-list">
             {shortcuts.map((shortcut) => (

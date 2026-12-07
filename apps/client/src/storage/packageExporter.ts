@@ -541,7 +541,7 @@ export async function inspectLegacyProjectPackageFile(file: Blob): Promise<strin
   try {
     data = JSON.parse(await file.text(), (key, value) => {
       if (key === "__proto__" || key === "constructor" || key === "prototype") {
-        throw new Error("Prototype pollution attempt detected: forbidden property '${key}'.");
+        throw new Error(`Prototype pollution attempt detected: forbidden property '${key}'.`);
       }
       return value;
     });

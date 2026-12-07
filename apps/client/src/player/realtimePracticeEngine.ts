@@ -140,6 +140,7 @@ export class RealtimePracticeEngine {
   private countInBeat: number | null = null;
   private countInProgressBeats = 0;
   private countInStartTimeSeconds = 0;
+  private pausedFromCountIn = false;
 
   // Metronome tracking (global integer beat index since t = 0)
   private lastMetronomeBeatIndex = -1;
@@ -322,10 +323,11 @@ export class RealtimePracticeEngine {
     this.emitActiveTargetsIfChanged();
 
     if (this.countInEnabled) {
-      this.countInTotalBeats = 4;
+      this.countInTotalBeats = this.beatsPerBar;
       this.countInBeat = 1;
       this.countInProgressBeats = 0;
       this.countInStartTimeSeconds = startTime;
+      this.pausedFromCountIn = false;
       this.setState("count_in");
       this.options.onCountInBeat?.(1);
       // Count-in clicks are audible even when the ongoing metronome is off (e.g. Perform mode).
@@ -351,20 +353,29 @@ export class RealtimePracticeEngine {
     if (this.state !== "playing" && this.state !== "count_in") return;
     this.tick(this.now());
     if (this.state !== "playing" && this.state !== "count_in") return;
+    const wasCountIn = this.state === "count_in";
     this.cancelRaf();
     this.stopCompanionVoices();
     if (this.countInBeat !== null) {
       this.countInBeat = null;
       this.options.onCountInBeat?.(null);
     }
+    this.pausedFromCountIn = wasCountIn;
     this.setState("paused");
   }
 
   public resume(): void {
     if (this.state !== "paused") return;
     this.lastTickMs = this.now();
-    this.lastMetronomeBeatIndex = this.beatIndexAt(this.currentTime);
+    const resumeBeforeFirstBeat = this.pausedFromCountIn;
+    this.pausedFromCountIn = false;
+    this.lastMetronomeBeatIndex = resumeBeforeFirstBeat
+      ? this.beatIndexBefore(this.currentTime)
+      : this.beatIndexAt(this.currentTime);
     this.setState("playing");
+    if (resumeBeforeFirstBeat) {
+      this.sweepMetronomeBeats(this.currentTime);
+    }
     this.scheduleRaf();
   }
 
@@ -373,6 +384,7 @@ export class RealtimePracticeEngine {
     this.stopCompanionVoices();
     this.stopUserVoices();
     this.heldUserPitches.clear();
+    this.pausedFromCountIn = false;
     if (this.countInBeat !== null) {
       this.countInBeat = null;
       this.options.onCountInBeat?.(null);

@@ -60,6 +60,12 @@ export function I18nProvider({ language: controlledLanguage, children }: I18nPro
 
   const activeLanguage: AppLanguage = controlledLanguage ?? internalLanguage;
 
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = activeLanguage;
+    }
+  }, [activeLanguage]);
+
   const setLanguage = useCallback(
     (newLang: AppLanguage) => {
       setInternalLanguage(newLang);

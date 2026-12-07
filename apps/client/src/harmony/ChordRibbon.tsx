@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "../i18n";
 import type { PieceHarmonyAnalysis } from "./harmonyAnalyzer";
 import styles from "./ChordRibbon.module.css";
 
@@ -9,6 +10,7 @@ export interface ChordRibbonProps {
 }
 
 export function ChordRibbon({ harmony, currentTime, onSeek }: ChordRibbonProps) {
+  const { dict, t } = useI18n();
   const [smoothVoicing, setSmoothVoicing] = useState(true);
   const trackRef = useRef<HTMLDivElement>(null);
   const activeCellRef = useRef<HTMLButtonElement | null>(null);
@@ -51,12 +53,14 @@ export function ChordRibbon({ harmony, currentTime, onSeek }: ChordRibbonProps) 
     ? (smoothVoicing ? activeChord.smoothToneNames : activeChord.toneNames).join("–")
     : "";
 
+  const keyModeLabel = harmony.key?.mode === "minor" ? dict.chords.minor : dict.chords.major;
+
   return (
-    <div className={styles.ribbon} data-testid="chord-ribbon" role="region" aria-label="Chord timeline">
+    <div className={styles.ribbon} data-testid="chord-ribbon" role="region" aria-label={dict.chords.timelineLabel}>
       <div className={styles.metaGroup}>
         {harmony.key && (
           <span className={styles.keyBadge} data-testid="chord-ribbon-key">
-            Key: {harmony.key.tonic} {harmony.key.mode}
+            {dict.chords.keyLabel} {harmony.key.tonic} {keyModeLabel}
           </span>
         )}
         <button
@@ -64,9 +68,9 @@ export function ChordRibbon({ harmony, currentTime, onSeek }: ChordRibbonProps) 
           className={`${styles.smoothToggle} ${smoothVoicing ? styles.smoothToggleActive : ""}`}
           aria-pressed={smoothVoicing}
           onClick={() => setSmoothVoicing((v) => !v)}
-          title="Voice chords in the nearest inversion so your hand barely moves"
+          title={dict.chords.smoothVoicingTitle}
         >
-          Smooth voicing
+          {dict.chords.smoothVoicing}
         </button>
         {activeChord && activeChord.symbol !== "N.C." && (
           <span className={styles.activeReadout} data-testid="chord-ribbon-active">
@@ -89,7 +93,7 @@ export function ChordRibbon({ harmony, currentTime, onSeek }: ChordRibbonProps) 
               className={`${styles.cell} ${isActive ? styles.cellActive : ""}`}
               aria-current={isActive ? "step" : undefined}
               onClick={() => onSeek(chord.startSeconds)}
-              title={`Bar ${chord.bar}: ${labelSymbol}${chord.numeral ? ` (${chord.numeral})` : ""}`}
+              title={`${t("chords.barTooltip", { bar: chord.bar, symbol: labelSymbol })}${chord.numeral ? ` (${chord.numeral})` : ""}`}
             >
               <span className={styles.cellBar}>m.{chord.bar}</span>
               <span className={styles.cellSymbol}>{labelSymbol}</span>

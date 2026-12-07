@@ -27,7 +27,7 @@ export function StudioDialog({title, titleId, description, screen = false, preve
           event.preventDefault();
           const opener = returnFocus.current;
           if (opener?.isConnected) opener.focus({preventScroll: true});
-          else document.querySelector<HTMLButtonElement>('button[aria-label="File"]')?.focus();
+          else document.querySelector<HTMLButtonElement>('button[data-studio-file-trigger], button[aria-label="File"]')?.focus();
         }}
         onEscapeKeyDown={event => {
           if (preventEscapeDismiss) {

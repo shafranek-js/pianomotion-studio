@@ -246,7 +246,7 @@ const MINOR_FIFTHS: Record<string, number> = {
   "C#": 4,
   Db: 4,
   "G#": 5,
-  Ab: -4,
+  Ab: -7,
   "D#": 6,
   Eb: -6,
   D: -1,

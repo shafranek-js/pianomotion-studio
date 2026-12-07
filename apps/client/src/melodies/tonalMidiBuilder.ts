@@ -23,9 +23,11 @@ function writeVlq(value: number): number[] {
 }
 
 function encodeAscii(text: string): number[] {
+  const normalized = text.replace(/[\u2013\u2014]/g, "-");
   const out: number[] = [];
-  for (let i = 0; i < text.length; i++) {
-    out.push(text.charCodeAt(i) & 0x7f);
+  for (let i = 0; i < normalized.length; i++) {
+    const code = normalized.charCodeAt(i);
+    out.push(code >= 0x20 && code <= 0x7e ? code : 0x3f);
   }
   return out;
 }

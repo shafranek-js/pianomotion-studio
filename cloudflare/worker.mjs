@@ -39,6 +39,20 @@ export default {
       "ETag": '"' + info.sha256 + '"',
       "X-Content-Type-Options": "nosniff",
     };
+    const ifNoneMatch = request.headers.get("If-None-Match");
+    if (ifNoneMatch) {
+      const normalized = ifNoneMatch.split(",").map((tag) => tag.trim().replace(/^W\//, ""));
+      if (normalized.includes("*") || normalized.includes(headers.ETag)) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            "Cache-Control": headers["Cache-Control"],
+            "ETag": headers.ETag,
+            "X-Content-Type-Options": headers["X-Content-Type-Options"],
+          },
+        });
+      }
+    }
     if (request.method === "HEAD") return new Response(null, { headers });
 
     let reader = null;

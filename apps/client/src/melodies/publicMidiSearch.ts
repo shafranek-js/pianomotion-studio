@@ -285,7 +285,8 @@ export function parseArchiveItem(
     }
     const size = Number(file.size);
     if (!Number.isFinite(size) || size <= 0 || size > MAX_MIDI_BYTES) continue;
-    const fileUrl = `https://archive.org/download/${identifier}/${encodeURIComponent(name)}`;
+    const encodedPath = name.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+    const fileUrl = `https://archive.org/download/${identifier}/${encodedPath}`;
     if (!isApprovedHttpsUrl(fileUrl, ARCHIVE_HOSTS)) continue;
     const scoreFormat: PublicScoreFormat = isMxl ? "mxl" : isMusicXml ? "musicxml" : "midi";
     scoreFiles.push({ name, size, fileUrl, scoreFormat });

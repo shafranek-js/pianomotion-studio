@@ -550,6 +550,57 @@ export interface NotationTranslations {
   fallbackLinearHint: string;
 }
 
+export interface ShellTranslations {
+  projectMenuLabel: string;
+  openSavedProject: string;
+  untitledProject: string;
+  view3DShort: string;
+  statusSaved: string;
+  statusModified: string;
+  statusSaving: string;
+  statusLoading: string;
+  statusCalculating: string;
+  statusWarning: string;
+  statusError: string;
+  statusReady: string;
+  settingsGroupLabel: string;
+  export: string;
+  exportProject: string;
+  exportFingeredMidi: string;
+  exportProjectPackage: string;
+  exportPerformanceVideo: string;
+  profile: string;
+  focusExitHint: string;
+  focusExit: string;
+  focusExitWithShortcut: string;
+  layoutNotSaved: string;
+  layoutNotSavedTitle: string;
+  allChangesSaved: string;
+  unsavedChanges: string;
+  needsAttention: string;
+  shortcutsDescription: string;
+  shortcutSelectAll: string;
+  shortcutClearSelection: string;
+  shortcutPrevNextNote: string;
+  shortcutAssignFinger: string;
+  shortcutClearFingering: string;
+  shortcutMarkUnplayable: string;
+  shortcutAssignHand: string;
+  shortcutToggleGlissando: string;
+  shortcutUndo: string;
+  shortcutRedo: string;
+}
+
+export interface ChordsTranslations {
+  timelineLabel: string;
+  keyLabel: string;
+  major: string;
+  minor: string;
+  smoothVoicing: string;
+  smoothVoicingTitle: string;
+  barTooltip: string;
+}
+
 export interface TranslationDictionary {
   common: CommonTranslations;
   welcome: WelcomeTranslations;
@@ -569,6 +620,8 @@ export interface TranslationDictionary {
   practice: PracticeTranslations;
   inspector: InspectorTranslations;
   notation: NotationTranslations;
+  shell: ShellTranslations;
+  chords: ChordsTranslations;
 }
 
 export type TranslationKey = {

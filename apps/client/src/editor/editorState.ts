@@ -305,7 +305,12 @@ export class EditorStateManager {
     const previous = this._past.pop()!;
     this._future.push(this._currentPlan);
     this._revision = Math.max(this._revision, this._currentPlan.inputRevision) + 1;
-    this._currentPlan = { ...previous, inputRevision: this._revision };
+    this._currentPlan = {
+      ...previous,
+      inputRevision: this._revision,
+      profileId: this._currentPlan.profileId,
+      profileRevision: this._currentPlan.profileRevision,
+    };
 
     this.notify("edit");
     return this._currentPlan;
@@ -323,7 +328,12 @@ export class EditorStateManager {
     const next = this._future.pop()!;
     this._past.push(this._currentPlan);
     this._revision = Math.max(this._revision, this._currentPlan.inputRevision) + 1;
-    this._currentPlan = { ...next, inputRevision: this._revision };
+    this._currentPlan = {
+      ...next,
+      inputRevision: this._revision,
+      profileId: this._currentPlan.profileId,
+      profileRevision: this._currentPlan.profileRevision,
+    };
 
     this.notify("edit");
     return this._currentPlan;
@@ -351,8 +361,10 @@ export class EditorStateManager {
     ctrlKey?: boolean;
     metaKey?: boolean;
     shiftKey?: boolean;
+    altKey?: boolean;
     preventDefault?: () => void;
   }): boolean {
+    if (event.altKey) return false;
     const isModifier = !!(event.ctrlKey || event.metaKey);
     const key = event.key;
     const selectedIds = Array.from(this._selectedNoteIds);

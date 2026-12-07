@@ -266,6 +266,7 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
   const folderInputRef = useRef<HTMLInputElement>(null);
   const fileIntentRef = useRef<"add" | "rescan">("add");
   const scanControllerRef = useRef<AbortController | null>(null);
+  const onlineSearchControllerRef = useRef<AbortController | null>(null);
   const previewHandleRef = useRef<LibraryPreviewHandle | null>(null);
   const previewLoadControllerRef = useRef<AbortController | null>(null);
   const previewGenerationRef = useRef(0);
@@ -374,6 +375,8 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
     return () => {
       current = false;
       scanControllerRef.current?.abort();
+      onlineSearchControllerRef.current?.abort();
+      onlineSearchControllerRef.current = null;
       localFolderLibrary.cancelCurrentScan();
       void stopPreview();
     };
@@ -527,9 +530,11 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
       if (!controller.signal.aborted && !isAbortError(error)) setActionError(asErrorMessage(error));
       if (!controller.signal.aborted) await refreshLocalView();
     } finally {
-      if (scanControllerRef.current === controller) scanControllerRef.current = null;
-      setIsScanning(false);
-      setAnalysisMessage("");
+      if (scanControllerRef.current === controller) {
+        scanControllerRef.current = null;
+        setIsScanning(false);
+        setAnalysisMessage("");
+      }
     }
   }, [applyLocalView, libraryView, refreshLocalView]);
 
@@ -887,22 +892,31 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
   const runOnlineSearch = useCallback(async (searchQuery: string) => {
     const trimmed = searchQuery.trim();
     if (!trimmed) return;
+    onlineSearchControllerRef.current?.abort();
+    const controller = new AbortController();
+    onlineSearchControllerRef.current = controller;
     setOnlineSearching(true);
     setActionError("");
     try {
-      const results = await searchPublicDomainMidi(trimmed);
+      const results = await searchPublicDomainMidi(trimmed, controller.signal);
+      if (controller.signal.aborted || onlineSearchControllerRef.current !== controller) return;
       setOnlineResults(results);
       setOnlineProviderFilter("all");
       setOnlineSearchedOnce(true);
     } catch (error) {
+      if (controller.signal.aborted || onlineSearchControllerRef.current !== controller) return;
       if (!isAbortError(error)) setActionError(asErrorMessage(error));
     } finally {
-      setOnlineSearching(false);
+      if (onlineSearchControllerRef.current === controller) {
+        onlineSearchControllerRef.current = null;
+        setOnlineSearching(false);
+      }
     }
   }, []);
 
   const handleChooseOnline = useCallback(async (item: PublicMidiSearchResult) => {
-    const generation = openActionGenerationRef.current;
+    if (openingKey) return;
+    const generation = ++openActionGenerationRef.current;
     setActionError("");
     setOpeningKey(`online:${item.id}`);
     try {
@@ -916,11 +930,15 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
         downloaded.sourceMusicXml,
       );
     } catch (error) {
-      setActionError(asErrorMessage(error));
+      if (generation === openActionGenerationRef.current) {
+        setActionError(asErrorMessage(error));
+      }
     } finally {
-      setOpeningKey("");
+      if (generation === openActionGenerationRef.current) {
+        setOpeningKey("");
+      }
     }
-  }, [open, openGeneratedBytes, stopPreview]);
+  }, [open, openingKey, openGeneratedBytes, stopPreview]);
 
   const togglePreviewOnline = useCallback(async (item: PublicMidiSearchResult) => {
     const key = `online:${item.id}`;
