@@ -30,7 +30,7 @@ jobs:
         run: npm ci
 
       - name: Prepare packaged runtime assets
-        run: npm run prepare:m1:assets && npm run prepare:basic-pitch
+        run: npm run prepare:m1:assets && npm run prepare:melodies && npm run prepare:soundfont && npm run prepare:basic-pitch
 
       - name: Typecheck
         run: npm run typecheck
