@@ -13,7 +13,11 @@ const testPort = Number(process.env.PIANOMOTION_TEST_PORT ?? 4175);
 
 export default defineConfig({
   testDir: "./tests/browser",
-  testMatch: ["**/video-export-m7.spec.ts", "**/media-export.spec.ts"],
+  testMatch: [
+    "**/video-export-m7.spec.ts",
+    "**/media-export.spec.ts",
+    "**/video-export-viewport-parity.spec.ts",
+  ],
   fullyParallel: false,
   workers: 1,
   retries,

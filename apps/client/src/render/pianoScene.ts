@@ -1,7 +1,7 @@
 import type { FingeringPlan, M1KeyStyle, MotionPlan, Note, PerformancePlan, SongDocument } from "@handthesia/contracts";
 import "pixi.js/unsafe-eval";
 import { Application, Container, Graphics } from "pixi.js";
-import { PianoScene3D, type Camera3DPreset } from "../render3d";
+import { PianoScene3D, type Camera3DPreset, type Camera3DViewState } from "../render3d";
 import type {
   RiggedPoseEditAvailability,
   RiggedPoseEditFingerFilter,
@@ -332,7 +332,7 @@ export class PianoScene {
 
       await app.init({
         ...(isCanvas ? { canvas: options.target as HTMLCanvasElement } : fixed ? {} : { resizeTo: options.target }),
-        ...(fixed ? { width: fixed.width, height: fixed.height, autoStart: false, sharedTicker: false } : {}),
+        ...(fixed ? { width: fixed.width, height: fixed.height, autoStart: false, sharedTicker: false, preserveDrawingBuffer: true } : {}),
         autoDensity: !fixed,
         // Native DPR plus MSAA smooths vector edges without extra full-scene supersampling.
         antialias: true,
@@ -604,6 +604,10 @@ export class PianoScene {
     if (this.mode3D && this.scene3D?.isVisible()) {
       this.scene3D.setKeyboardFocus(enabled);
     }
+  }
+
+  public getCamera3DViewState(): Camera3DViewState | null {
+    return this.scene3D?.getCameraViewState() ?? null;
   }
 
   private sync3DVisibility(): void {

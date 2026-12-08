@@ -5,13 +5,14 @@ import { createVideoFrameScene } from "./videoExportScene";
 
 const mocks = vi.hoisted(() => ({
   init3d: vi.fn(), create2d: vi.fn(), update: vi.fn(), destroy: vi.fn(),
-  camera: vi.fn(), render: vi.fn(), settings: vi.fn(),
+  camera: vi.fn(), customCamera: vi.fn(), render: vi.fn(), settings: vi.fn(),
 }));
 vi.mock("../render3d", () => ({ PianoScene3D: class {
   constructor(...args: unknown[]) { mocks.init3d(...args); }
   setNotes = vi.fn(); setMotionPlan = vi.fn(); setMotionBuffer = vi.fn();
   setPerformancePlan = vi.fn(); setDisplaySettings = mocks.settings;
   setPixelsPerSecond = vi.fn(); setCameraPreset = mocks.camera;
+  setCustomCameraView = mocks.customCamera;
   update = mocks.update; destroy = mocks.destroy;
 } }));
 vi.mock("../render", () => ({ PianoScene: { create: mocks.create2d } }));
@@ -33,9 +34,15 @@ describe("isolated video frame scene", () => {
     expect(mocks.init3d).toHaveBeenCalledWith(canvas, {
       canvas, fixedViewport: { width: 1920, height: 1080, resolution: 1 },
       initialHandModel: "anatomical-improved",
+      leadInDurationSeconds: 2,
     });
-    expect(mocks.settings).toHaveBeenCalledWith(expect.objectContaining({ handModel: "anatomical-improved" }));
+    expect(mocks.settings).toHaveBeenCalledWith(expect.objectContaining({
+      handModel: "anatomical-improved",
+      showFallingNotes: true,
+      showHands: true,
+    }));
     expect(mocks.camera).toHaveBeenCalledWith("overhead");
+    expect(mocks.customCamera).not.toHaveBeenCalled();
     scene.renderAt(2.75);
     expect(mocks.update).toHaveBeenLastCalledWith(2.75);
     scene.destroy();
@@ -56,6 +63,30 @@ describe("isolated video frame scene", () => {
     scene.renderAt(1.5);
     expect(mocks.update).toHaveBeenLastCalledWith(1.5);
     expect(mocks.render).toHaveBeenCalledWith(stage);
+    scene.destroy();
+  });
+
+  it("applies captured custom 3D camera pose and viewport display toggles", async () => {
+    const customCamera = {
+      preset: "concert" as const,
+      position: [0.5, 16.2, 8.4] as [number, number, number],
+      target: [0.5, 0.2, -1.8] as [number, number, number],
+      fov: 38,
+      viewportWidth: 1600,
+      viewportHeight: 620,
+      keyboardFocus: false,
+    };
+    const scene = await createVideoFrameScene(canvas, {
+      ...snapshot,
+      sceneView: { dimension: "3d", cameraPreset: "concert", camera: customCamera },
+      viewport: { showFallingNotes: false, showHands: false },
+    }, buffer, "realistic");
+    expect(mocks.camera).toHaveBeenCalledWith("concert");
+    expect(mocks.customCamera).toHaveBeenCalledWith(customCamera);
+    expect(mocks.settings).toHaveBeenCalledWith(expect.objectContaining({
+      showFallingNotes: false,
+      showHands: false,
+    }));
     scene.destroy();
   });
 

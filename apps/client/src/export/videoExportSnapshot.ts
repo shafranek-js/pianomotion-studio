@@ -1,8 +1,9 @@
-import type { ExportSceneDataSource, ExportSourceIdentity, VideoExportOptions } from "./types";
+import type { ExportSceneDataSource, ExportSceneView, ExportSourceIdentity, ExportViewportConfig, VideoExportOptions } from "./types";
 import type { DecodedAudioRecording } from "../audio";
 
 export interface FrozenVideoExportSnapshot {
-  sceneView: NonNullable<ExportSceneDataSource["sceneView"]>;
+  sceneView: ExportSceneView;
+  viewport: ExportViewportConfig;
   sourceIdentity: ExportSourceIdentity;
   document: ExportSceneDataSource["document"];
   performancePlan: ExportSceneDataSource["performancePlan"];
@@ -111,8 +112,40 @@ export function freezeVideoExportSnapshot(
       ? null
       : identity.soundFontAssetBytes?.slice(0) ?? null,
   };
+  const frozenSceneView: ExportSceneView = source.sceneView
+    ? {
+        dimension: source.sceneView.dimension,
+        cameraPreset: source.sceneView.cameraPreset,
+        ...(source.sceneView.camera
+          ? {
+              camera: {
+                preset: source.sceneView.camera.preset,
+                position: [...source.sceneView.camera.position] as [number, number, number],
+                target: [...source.sceneView.camera.target] as [number, number, number],
+                fov: source.sceneView.camera.fov,
+                viewportWidth: source.sceneView.camera.viewportWidth,
+                viewportHeight: source.sceneView.camera.viewportHeight,
+                ...(source.sceneView.camera.keyboardFocus !== undefined
+                  ? { keyboardFocus: Boolean(source.sceneView.camera.keyboardFocus) }
+                  : {}),
+              },
+            }
+          : source.sceneView.camera === null
+            ? { camera: null }
+            : {}),
+      }
+    : { dimension: "2d", cameraPreset: "concert" };
+
+  const frozenViewport: ExportViewportConfig = {
+    showFallingNotes: source.viewport?.showFallingNotes ?? true,
+    showHands: source.viewport?.showHands ?? true,
+    ...(source.viewport?.staff ? { staff: cloneDto(source.viewport.staff) } : {}),
+    ...(source.viewport?.chordRibbon ? { chordRibbon: cloneDto(source.viewport.chordRibbon) } : {}),
+  };
+
   return {
-    sceneView: source.sceneView ? { ...source.sceneView } : { dimension: "2d", cameraPreset: "concert" },
+    sceneView: frozenSceneView,
+    viewport: frozenViewport,
     sourceIdentity: copiedIdentity,
     document: cloneDto(source.document),
     performancePlan: cloneDto(source.performancePlan),

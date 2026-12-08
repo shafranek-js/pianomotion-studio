@@ -49,11 +49,68 @@ function makeSource(soundFontAssetBlob?: Blob, soundFontAssetBytes?: ArrayBuffer
 describe("freezeVideoExportSnapshot SoundFont retention", () => {
   it("freezes the selected 3D camera independently of later live view changes", () => {
     const source = makeSource();
-    source.sceneView = { dimension: "3d", cameraPreset: "side_arch" };
+    source.sceneView = {
+      dimension: "3d",
+      cameraPreset: "side_arch",
+      camera: {
+        preset: "side_arch",
+        position: [1, 18, 12],
+        target: [0, 0.5, -2],
+        fov: 38,
+        viewportWidth: 1600,
+        viewportHeight: 620,
+        keyboardFocus: false,
+      },
+    };
+    source.viewport = {
+      showFallingNotes: false,
+      showHands: true,
+      staff: {
+        enabled: true,
+        layout: "ribbon",
+        splitRatio: 0.5,
+        liveContentWidthPx: 1600,
+        liveContentHeightPx: 190,
+        liveWorkspaceHeightPx: 810,
+        theme: "dark",
+        zoom: 1.2,
+        fingeringMode: "key",
+        showNoteNames: false,
+        quantization: "eighth",
+        timeSignatureOverride: "auto",
+        sourceMusicXml: null,
+        showHarmony: false,
+        showGuideNotes: false,
+        showIntervalArcs: false,
+      },
+      chordRibbon: { enabled: true, liveHeightPx: 38 },
+    };
     const snapshot = freezeVideoExportSnapshot(source, exportOptions);
     source.sceneView.cameraPreset = "concert";
     source.sceneView.dimension = "2d";
-    expect(snapshot.sceneView).toEqual({ dimension: "3d", cameraPreset: "side_arch" });
+    source.sceneView.camera!.position[1] = 99;
+    source.sceneView.camera!.target[2] = -99;
+    source.viewport.showFallingNotes = true;
+    source.viewport.staff!.theme = "paper";
+    source.viewport.chordRibbon!.enabled = false;
+
+    expect(snapshot.sceneView).toEqual({
+      dimension: "3d",
+      cameraPreset: "side_arch",
+      camera: {
+        preset: "side_arch",
+        position: [1, 18, 12],
+        target: [0, 0.5, -2],
+        fov: 38,
+        viewportWidth: 1600,
+        viewportHeight: 620,
+        keyboardFocus: false,
+      },
+    });
+    expect(snapshot.viewport.showFallingNotes).toBe(false);
+    expect(snapshot.viewport.staff?.theme).toBe("dark");
+    expect(snapshot.viewport.staff?.zoom).toBe(1.2);
+    expect(snapshot.viewport.chordRibbon?.enabled).toBe(true);
     expect(freezeVideoExportSnapshot(makeSource(), exportOptions).sceneView.dimension).toBe("2d");
   });
   it("retains the immutable large-bank Blob by reference without copying it into bytes", async () => {

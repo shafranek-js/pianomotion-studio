@@ -18,6 +18,7 @@ export default defineConfig({
     "**/pwa-deployment-m8.spec.ts",
     "**/media-export.spec.ts",
     "**/video-export-m7.spec.ts",
+    "**/video-export-viewport-parity.spec.ts",
     "**/parity-m1.spec.ts",
     "**/native-engine.spec.ts",
     "**/native-parity.spec.ts",

@@ -466,12 +466,29 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
             )}
           </div>
 
-          {/* Export Dimensions Badge */}
-          <div style={{ fontSize: "0.8rem", color: "var(--muted, #9fac9f)", display: "flex", gap: "1rem" }}>
+          {/* Export Dimensions & Viewport Summary Badge */}
+          <div style={{ fontSize: "0.8rem", color: "var(--muted, #9fac9f)", display: "flex", flexWrap: "wrap", gap: "0.5rem 1rem" }}>
             <span>Target Size: <strong>{dims.width} × {dims.height}</strong></span>
             <span>{dict.export.format}: <strong>{format.toUpperCase()}</strong></span>
             <span>Speed: <strong>1.0x</strong></span>
             <span>Tail Lead-out: <strong>1.5s</strong></span>
+            {dataSource?.sceneView && (
+              <span id="export-viewport-summary">
+                Viewport: <strong>
+                  {dataSource.viewport?.staff?.enabled && dataSource.viewport.staff.layout === "sheet"
+                    ? `Sheet (${dataSource.viewport.staff.theme === "dark" ? "Dark" : "Paper"})`
+                    : dataSource.sceneView.dimension === "3d"
+                      ? dataSource.sceneView.camera
+                        ? "3D (Current camera)"
+                        : `3D (${dataSource.sceneView.cameraPreset})`
+                      : "2D"}
+                  {dataSource.viewport?.staff?.enabled && dataSource.viewport.staff.layout !== "sheet"
+                    ? ` + Sheet ${dataSource.viewport.staff.layout === "split" ? "Split" : "Ribbon"}`
+                    : ""}
+                  {dataSource.viewport?.chordRibbon?.enabled ? " + Chords" : ""}
+                </strong>
+              </span>
+            )}
           </div>
 
           {/* Progress & Live Preview */}

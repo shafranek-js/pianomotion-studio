@@ -81,6 +81,7 @@ export {
   Keyboard3DView,
   FallingNotes3DView,
   calculatePianoCameraFit,
+  calculateCustomCameraExportFov,
   buildActiveKeysForFrame,
   sustainPedalDownAtTime,
   createGrandPedalGeometry,
@@ -90,6 +91,7 @@ export {
   WHITE_KEY_WIDTH_IN,
   calculateHandHoverLift,
   type Camera3DPreset,
+  type Camera3DViewState,
   type ReconstructedHand3D,
   type Key3DMeshEntry,
 } from "../render3d";

@@ -38,6 +38,16 @@ import { importRiggedHandPosePresetJson } from "./riggedHandPosePreset";
 export type { RiggedPoseEditTimepoint } from "./riggedPoseEditNavigation";
 
 export type Camera3DPreset = "concert" | "overhead" | "pov" | "side_arch";
+
+export interface Camera3DViewState {
+  preset: Camera3DPreset;
+  position: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  keyboardFocus?: boolean;
+}
 export type RiggedPoseEditSide = "left" | "right";
 export type RiggedPoseEditFingerFilter = "all" | 1 | 2 | 3 | 4 | 5;
 export type RiggedPoseEditTransformMode = "rotate" | "translate";
@@ -176,6 +186,37 @@ export function calculateKeyboardFocusCameraFit(
     }
   }
   return { fov, distance };
+}
+
+/**
+ * Adapts a captured live vertical FOV to an export viewport aspect ratio without
+ * cropping the user's framed horizontal span (when export is narrower) or vertical
+ * span (when export is wider).
+ */
+export function calculateCustomCameraExportFov(
+  liveFov: number,
+  liveWidth: number,
+  liveHeight: number,
+  exportWidth: number,
+  exportHeight: number,
+): number {
+  const baseFov = THREE.MathUtils.clamp(Number.isFinite(liveFov) ? liveFov : 38, 10, 85);
+  if (
+    !Number.isFinite(liveWidth) || liveWidth <= 0 ||
+    !Number.isFinite(liveHeight) || liveHeight <= 0 ||
+    !Number.isFinite(exportWidth) || exportWidth <= 0 ||
+    !Number.isFinite(exportHeight) || exportHeight <= 0
+  ) {
+    return baseFov;
+  }
+  const liveAspect = liveWidth / liveHeight;
+  const exportAspect = exportWidth / exportHeight;
+  if (exportAspect < liveAspect - 1e-3) {
+    const halfRad = (baseFov * Math.PI) / 360;
+    const adjustedRad = Math.atan(Math.tan(halfRad) * (liveAspect / exportAspect));
+    return THREE.MathUtils.clamp((adjustedRad * 360) / Math.PI, 10, 85);
+  }
+  return baseFov;
 }
 
 /** Builds key depressions from score intervals only when the transport has no authoritative pitch set. */
@@ -447,6 +488,7 @@ export class PianoScene3D {
       ...(options.canvas ? { canvas: options.canvas } : {}),
       antialias: true,
       powerPreference: "high-performance",
+      ...(this.fixedViewport ? { preserveDrawingBuffer: true } : {}),
     });
     try {
       this.renderer.setPixelRatio(
@@ -719,6 +761,61 @@ export class PianoScene3D {
 
   public getCameraPreset(): Camera3DPreset {
     return this.currentPreset;
+  }
+
+  public getCameraViewState(): Camera3DViewState {
+    const target = this.controls?.target ?? this.cameraTarget;
+    const viewportWidth = this.fixedViewport?.width ??
+      Math.max(1, this.target.clientWidth || this.canvas.clientWidth || 960);
+    const viewportHeight = this.fixedViewport?.height ??
+      Math.max(1, this.target.clientHeight || this.canvas.clientHeight || 540);
+    return {
+      preset: this.currentPreset,
+      position: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      target: [target.x, target.y, target.z],
+      fov: this.camera.fov,
+      viewportWidth,
+      viewportHeight,
+      keyboardFocus: this.keyboardFocusActive,
+    };
+  }
+
+  /** Applies an exact captured live camera view without preset distance clamping. */
+  public setCustomCameraView(view: Camera3DViewState): void {
+    if (this.isDestroyed) return;
+    const width = this.fixedViewport?.width ?? Math.max(2, this.target.clientWidth || 960);
+    const height = this.fixedViewport?.height ?? Math.max(2, this.target.clientHeight || 540);
+    this.currentPreset = view.preset;
+    this.keyboardFocusActive = Boolean(view.keyboardFocus);
+    this.keyboardFocusRestoreState = null;
+    this.camera.position.set(view.position[0], view.position[1], view.position[2]);
+    this.cameraTarget.set(view.target[0], view.target[1], view.target[2]);
+    this.presetCameraDistance = this.camera.position.distanceTo(this.cameraTarget);
+    this.lastViewportFitDistance = null;
+    this.camera.aspect = width / height;
+    this.camera.fov = calculateCustomCameraExportFov(
+      view.fov,
+      view.viewportWidth,
+      view.viewportHeight,
+      width,
+      height,
+    );
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+    this.stage3D?.setViewportWidth(width);
+    if (this.controls) {
+      this.controls.target.copy(this.cameraTarget);
+      this.isUpdatingControlsInternally = true;
+      try {
+        this.controls.update();
+      } finally {
+        this.isUpdatingControlsInternally = false;
+      }
+    } else {
+      this.camera.lookAt(this.cameraTarget);
+      this.camera.updateMatrixWorld(true);
+    }
+    this.renderFrame();
   }
 
   private rebuildActiveNoteSourceIndex(): void {

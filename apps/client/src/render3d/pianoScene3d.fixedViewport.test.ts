@@ -8,7 +8,12 @@ import * as handRigBuilder from "./handRigBuilder";
 import { Hand3DMeshGroup } from "./handRigBuilder";
 import { Keyboard3DView } from "./keyboard3dView";
 import { IMPROVED_HAND_MODEL_ID, type HandModelId } from "./improvedHandRuntime";
-import { PianoScene3D, type Camera3DPreset, type RiggedPoseEditPair } from "./pianoScene3d";
+import {
+  PianoScene3D,
+  calculateCustomCameraExportFov,
+  type Camera3DPreset,
+  type RiggedPoseEditPair,
+} from "./pianoScene3d";
 import { RiggedExperimentalHand } from "./riggedExperimentalHand";
 import { HABANERA_49_RIGHT_SOURCE_POSE } from "./testingHandHabanera49Fixture";
 
@@ -605,6 +610,41 @@ describe("PianoScene3D fixed viewport", () => {
       expect(noteMaterial.transparent).toBe(false);
       expect(noteMaterial.opacity).toBe(1);
       expect(noteMaterial.version).toBe(translucentVersion + 1);
+    } finally {
+      scene.destroy();
+    }
+  });
+
+  it("preserves exact zoomed-in custom 3D camera position, target, and horizontal framing", () => {
+    const scene = makeScene("anatomical");
+    try {
+      const customView = {
+        preset: "concert" as Camera3DPreset,
+        position: [1.2, 16.5, 4.8] as [number, number, number],
+        target: [1.2, 0.2, 0.5] as [number, number, number],
+        fov: 38,
+        viewportWidth: 1860,
+        viewportHeight: 620,
+        keyboardFocus: false,
+      };
+      scene.setCustomCameraView(customView);
+      const captured = scene.getCameraViewState();
+      // Zoomed-in distance (~16.8 in) must NOT be pushed back to full-keyboard preset fit (>38 in).
+      expect(captured.position[0]).toBeCloseTo(1.2, 5);
+      expect(captured.position[1]).toBeCloseTo(16.5, 5);
+      expect(captured.position[2]).toBeCloseTo(4.8, 5);
+      expect(captured.target[0]).toBeCloseTo(1.2, 5);
+      expect(captured.target[1]).toBeCloseTo(0.2, 5);
+      expect(captured.target[2]).toBeCloseTo(0.5, 5);
+
+      // Export viewport (1920x1080, aspect 1.78) is narrower than live (1860x620, aspect 3.0),
+      // so vertical FOV expands to preserve the exact horizontal key span.
+      const expectedFov = calculateCustomCameraExportFov(38, 1860, 620, 1920, 1080);
+      expect(expectedFov).toBeGreaterThan(38);
+      expect(captured.fov).toBeCloseTo(expectedFov, 5);
+
+      // Wider export viewport preserves vertical FOV directly without zooming in or cropping.
+      expect(calculateCustomCameraExportFov(38, 1000, 800, 1920, 1080)).toBeCloseTo(38, 5);
     } finally {
       scene.destroy();
     }

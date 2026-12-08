@@ -21,8 +21,10 @@ export { FallingNotes3DView } from "./fallingNotes3dView";
 export {
   PianoScene3D,
   calculatePianoCameraFit,
+  calculateCustomCameraExportFov,
   buildActiveKeysForFrame,
   sustainPedalDownAtTime,
   calculateHandHoverLift,
   type Camera3DPreset,
+  type Camera3DViewState,
 } from "./pianoScene3d";

@@ -2,6 +2,10 @@ import type { PerformancePlan, SongDocument, M1KeyStyle, MotionPlan, FingeringPl
 import type { DecodedAudioRecording } from "../audio";
 import type { AppSettings } from "../settings";
 import type { PianistProfile } from "../profiles";
+import type { Camera3DPreset, Camera3DViewState } from "../render3d";
+import type { StaffQuantizationMode } from "../notation/staffNotationBuilder";
+import type { StaffTimeSignatureOverride } from "../notation/midiTimeSignature";
+import type { StaffFingeringMode, StaffLayoutMode, StaffThemeMode, StaffZoomSetting } from "../studio/types";
 
 export type ExportResolutionPreset = "1080p" | "720p" | "4k" | "window";
 
@@ -56,9 +60,53 @@ export interface VideoExportProgress {
   outputMimeType?: string | null;
 }
 
+export interface ExportStaffViewportConfig {
+  enabled: boolean;
+  layout: StaffLayoutMode;
+  /** User split ratio (0.35..0.80) in split mode. */
+  splitRatio: number;
+  /** Measured live score strip height (excluding toolbar) in CSS pixels, when available. */
+  liveContentHeightPx?: number;
+  /** Measured live score strip width in CSS pixels, when available. */
+  liveContentWidthPx?: number;
+  /** Measured combined live viewport height (overlays + scene, excluding toolbars) in CSS pixels. */
+  liveWorkspaceHeightPx?: number;
+  theme: StaffThemeMode;
+  zoom: StaffZoomSetting;
+  fingeringMode: StaffFingeringMode;
+  showNoteNames: boolean;
+  quantization: StaffQuantizationMode;
+  timeSignatureOverride: StaffTimeSignatureOverride;
+  sourceMusicXml?: string | null;
+  showHarmony: boolean;
+  showGuideNotes: boolean;
+  showIntervalArcs: boolean;
+}
+
+export interface ExportChordRibbonViewportConfig {
+  enabled: boolean;
+  liveHeightPx?: number;
+}
+
+export interface ExportViewportConfig {
+  showFallingNotes: boolean;
+  showHands: boolean;
+  staff?: ExportStaffViewportConfig | null;
+  chordRibbon?: ExportChordRibbonViewportConfig | null;
+}
+
+export interface ExportSceneView {
+  dimension: "2d" | "3d";
+  cameraPreset: Camera3DPreset;
+  /** Exact captured live 3D camera pose (orbit, pan, zoom, FOV, viewport size, keyboard focus). */
+  camera?: Camera3DViewState | null;
+}
+
 export interface ExportSceneDataSource {
-  /** Frozen renderer and camera preset; independent of subsequent workspace changes. */
-  sceneView?: { dimension: "2d" | "3d"; cameraPreset: "concert" | "overhead" | "pov" | "side_arch" };
+  /** Frozen renderer, camera preset, and optional custom 3D camera pose; independent of subsequent workspace changes. */
+  sceneView?: ExportSceneView;
+  /** Frozen viewport layout and display overlays (sheet music ribbon/split/sheet, chord ribbon, falling notes, hands). */
+  viewport?: ExportViewportConfig;
   /** Required by the production exporter; optional only for legacy view/test callers. */
   sourceIdentity?: ExportSourceIdentity;
   document: SongDocument;

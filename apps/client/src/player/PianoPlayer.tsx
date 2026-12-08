@@ -48,7 +48,7 @@ import {
 import { postM1ExportMidiRequest, postM1ReplanDocumentRequest, createM1AnalysisWorker, getM1AnalysisWorkerEngine } from "../m1WorkerClient";
 import { recordDiagnostic } from "../diagnostics/eventLog";
 import { subscribeProfileEvents, type ProfileStoreEvent } from "../profiles/profileStore";
-import { PianoScene, MotionBuffer, type Camera3DPreset } from "../render";
+import { PianoScene, MotionBuffer, type Camera3DPreset, type Camera3DViewState } from "../render";
 import {
   type RiggedPoseEditFingerFilter,
   type RiggedPoseEditPair,
@@ -685,6 +685,13 @@ export function PianoPlayer({
   const [workerEpoch, setWorkerEpoch] = useState(0);
   const [rebuildMessage, setRebuildMessage] = useState("");
   const [isVideoExportOpen, setIsVideoExportOpen] = useState(false);
+  const [capturedExportViewport, setCapturedExportViewport] = useState<{
+    camera3D: Camera3DViewState | null;
+    staffLiveContentWidthPx?: number;
+    staffLiveContentHeightPx?: number;
+    chordLiveHeightPx?: number;
+    liveWorkspaceHeightPx?: number;
+  } | null>(null);
   const [is3DView, setIs3DView] = useState(initialSession?.sceneView?.dimension !== "2d");
   const [camera3DPreset, setCamera3DPreset] = useState<Camera3DPreset>(initialSession?.sceneView?.cameraPreset ?? "concert");
   const is3DViewRef = useRef(is3DView);
@@ -4656,8 +4663,56 @@ export function PianoPlayer({
     onRemoveFsrsCard={handleRemoveFsrsCard}
   />;
 
+  const handleOpenVideoExport = useCallback(() => {
+    const camera3D = is3DView && viewMode !== "editor"
+      ? sceneRef.current?.getCamera3DViewState() ?? null
+      : null;
+
+    let staffLiveContentWidthPx: number | undefined;
+    let staffLiveContentHeightPx: number | undefined;
+    let chordLiveHeightPx: number | undefined;
+    let liveWorkspaceHeightPx: number | undefined;
+
+    if (typeof window !== "undefined" && typeof window.document !== "undefined") {
+      const staffScrollEl = window.document.querySelector<HTMLElement>('[data-testid="staff-ribbon-scroll"]');
+      const chordEl = window.document.querySelector<HTMLElement>('[data-testid="chord-ribbon"]');
+      const sceneHostEl = window.document.querySelector<HTMLElement>('[data-testid="studio-scene-host"]');
+
+      const staffRect = staffEnabled && viewMode !== "editor" ? staffScrollEl?.getBoundingClientRect() : null;
+      const chordRect = chordsEnabled && viewMode !== "editor" ? chordEl?.getBoundingClientRect() : null;
+      const sceneRect = sceneHostEl?.getBoundingClientRect() ?? null;
+
+      if (staffRect && staffRect.width > 0 && staffRect.height > 0) {
+        staffLiveContentWidthPx = Math.round(staffRect.width);
+        staffLiveContentHeightPx = Math.round(staffRect.height);
+      }
+      if (chordRect && chordRect.height > 0) {
+        chordLiveHeightPx = Math.round(chordRect.height);
+      }
+      const combinedHeight =
+        (staffLiveContentHeightPx ?? 0) +
+        (chordLiveHeightPx ?? 0) +
+        (sceneRect && sceneRect.height > 0 && staffLayout !== "sheet" ? Math.round(sceneRect.height) : 0);
+      if (combinedHeight > 0) {
+        liveWorkspaceHeightPx = combinedHeight;
+      }
+    }
+
+    setCapturedExportViewport({
+      camera3D,
+      staffLiveContentWidthPx,
+      staffLiveContentHeightPx,
+      chordLiveHeightPx,
+      liveWorkspaceHeightPx,
+    });
+    setIsVideoExportOpen(true);
+  }, [is3DView, viewMode, staffEnabled, chordsEnabled, staffLayout]);
+
   const exportSceneDataSource = useMemo<ExportSceneDataSource | null>(() => {
     if (!document || !analysis.performancePlan || !analysis.fingeringPlan || !rawMidiBytes || needsReplan) return null;
+    const export3D = is3DView && viewMode !== "editor";
+    const includeStaff = staffEnabled && viewMode !== "editor";
+    const includeChords = chordsEnabled && viewMode !== "editor";
     return {
       sourceIdentity: {
         projectId: analysis.projectId,
@@ -4680,9 +4735,86 @@ export function PianoPlayer({
       settings: { ...settings, calculationEngine: activeCalculationEngine },
       audioRecording: audioRecording ?? null,
       audioOffset,
-      sceneView: { dimension: is3DView && viewMode !== "editor" ? "3d" : "2d", cameraPreset: camera3DPreset },
+      sceneView: {
+        dimension: export3D ? "3d" : "2d",
+        cameraPreset: camera3DPreset,
+        ...(export3D && capturedExportViewport?.camera3D ? { camera: capturedExportViewport.camera3D } : {}),
+      },
+      viewport: {
+        showFallingNotes: effectiveShowFallingNotes,
+        showHands: effectiveShowHands,
+        staff: includeStaff
+          ? {
+              enabled: true,
+              layout: staffLayout,
+              splitRatio: staffSplitRatio,
+              ...(capturedExportViewport?.staffLiveContentWidthPx
+                ? { liveContentWidthPx: capturedExportViewport.staffLiveContentWidthPx }
+                : {}),
+              ...(capturedExportViewport?.staffLiveContentHeightPx
+                ? { liveContentHeightPx: capturedExportViewport.staffLiveContentHeightPx }
+                : {}),
+              ...(capturedExportViewport?.liveWorkspaceHeightPx
+                ? { liveWorkspaceHeightPx: capturedExportViewport.liveWorkspaceHeightPx }
+                : {}),
+              theme: staffTheme,
+              zoom: staffZoom,
+              fingeringMode: staffFingeringMode,
+              showNoteNames: staffShowNoteNames,
+              quantization: staffQuantization,
+              timeSignatureOverride: staffTimeSignatureOverride,
+              sourceMusicXml: normalizedSourceMusicXml ?? null,
+              showHarmony: staffHarmony,
+              showGuideNotes,
+              showIntervalArcs,
+            }
+          : null,
+        chordRibbon: includeChords
+          ? {
+              enabled: true,
+              ...(capturedExportViewport?.chordLiveHeightPx
+                ? { liveHeightPx: capturedExportViewport.chordLiveHeightPx }
+                : {}),
+            }
+          : null,
+      },
     };
-  }, [document, analysis, keyStyle, activeProfile, settings, activeCalculationEngine, audioRecording, audioOffset, rawMidiBytes, needsReplan, sourceContext, activeOutputId, activeSoundfontAssetId, activeSoundfontAssetBlob, is3DView, viewMode, camera3DPreset]);
+  }, [
+    document,
+    analysis,
+    keyStyle,
+    activeProfile,
+    settings,
+    activeCalculationEngine,
+    audioRecording,
+    audioOffset,
+    rawMidiBytes,
+    needsReplan,
+    sourceContext,
+    activeOutputId,
+    activeSoundfontAssetId,
+    activeSoundfontAssetBlob,
+    is3DView,
+    viewMode,
+    camera3DPreset,
+    capturedExportViewport,
+    effectiveShowFallingNotes,
+    effectiveShowHands,
+    staffEnabled,
+    staffLayout,
+    staffSplitRatio,
+    staffTheme,
+    staffZoom,
+    staffFingeringMode,
+    staffShowNoteNames,
+    staffQuantization,
+    staffTimeSignatureOverride,
+    normalizedSourceMusicXml,
+    staffHarmony,
+    showGuideNotes,
+    showIntervalArcs,
+    chordsEnabled,
+  ]);
 
   return <StudioShell
     projectName={projectName}
@@ -4708,7 +4840,7 @@ export function PianoPlayer({
       if (normalizedSourceMusicXml) setIsPackageExportOpen(true);
       else void handleExportPackage(false);
     }}
-    onExportVideo={() => setIsVideoExportOpen(true)}
+    onExportVideo={handleOpenVideoExport}
     canSave={!needsReplan && Boolean(rawMidiBytes)}
     canExport={!needsReplan && Boolean(rawMidiBytes)}
     onOpenPreferences={onOpenPreferences}
