@@ -159,7 +159,7 @@ import { ExportOperationScope, runScopedExport } from "./exportScope";
 import { playbackBlocker, type PlaybackBlocker } from "./playbackReadiness";
 import { analyzePieceHarmony } from "../harmony/harmonyAnalyzer";
 import { ChordRibbon } from "../harmony/ChordRibbon";
-import { buildStaffNotation, type StaffQuantizationMode } from "../notation/staffNotationBuilder";
+import { buildStaffNotation, serializeStaffMusicXml, type StaffQuantizationMode } from "../notation/staffNotationBuilder";
 import {
   extractMidiTimeSignature,
   formatTimeSignature,
@@ -176,6 +176,10 @@ const LazyStaffRibbon = lazy(() =>
 const LazyVideoExportModal = lazy(() =>
   import("../export/VideoExportModal").then((mod) => ({ default: mod.VideoExportModal })),
 );
+const LazyScoreEditorPane = lazy(() =>
+  import("../scoreEditor/ScoreEditorPane").then((mod) => ({ default: mod.ScoreEditorPane })),
+);
+import type { CompiledScoreResult } from "../scoreEditor/scoreBridge";
 import { playMetronomeClick } from "../audio/metronomeAudio";
 import { canUsePlaybackInput, isPlaybackToggleKey, PLAYBACK_CONTROL_SELECTOR, PLAYBACK_DIALOG_SELECTOR, shouldStartFromMidi } from "./playbackInput";
 import { createPlaybackClock, usePlaybackTime, type PlaybackClock } from "./playbackClock";
@@ -249,6 +253,7 @@ export interface PianoPlayerProps {
   onDirtyChange(dirty: boolean): void;
   onOpenMidi(): void;
   onOpenBuiltinMelodies?(): void;
+  onApplyEditedScore?(compiled: CompiledScoreResult, options: { asNewProject: boolean }): Promise<void> | void;
   libraryOpen?: boolean;
   onOpenPackage(): void;
   onOpenPreferences(): void;
@@ -457,6 +462,7 @@ export function PianoPlayer({
   analysisWorker,
   onOpenMidi,
   onOpenBuiltinMelodies,
+  onApplyEditedScore,
   libraryOpen = false,
   onOpenPackage,
   onOpenPreferences,
@@ -685,6 +691,8 @@ export function PianoPlayer({
   const [workerEpoch, setWorkerEpoch] = useState(0);
   const [rebuildMessage, setRebuildMessage] = useState("");
   const [isVideoExportOpen, setIsVideoExportOpen] = useState(false);
+  const [scoreEditorMounted, setScoreEditorMounted] = useState(() => normalizeStudioView(initialViewMode ?? initialSession?.viewMode) === "score");
+  const [scoreBlankNonce, setScoreBlankNonce] = useState(0);
   const [capturedExportViewport, setCapturedExportViewport] = useState<{
     camera3D: Camera3DViewState | null;
     staffLiveContentWidthPx?: number;
@@ -2688,10 +2696,12 @@ export function PianoPlayer({
     // Header actions can change the workspace and dimension in the same event.
     // Keep the imperative scene in sync before React's effects run.
     viewModeRef.current = normalized;
-    if (normalized === "play_along") {
-      // Play Along has its own clock and does not schedule accompaniment.
-      // Stop regular transport audio before switching clocks.
+    if (normalized === "play_along" || normalized === "score") {
+      // Stop regular transport audio before switching clocks or entering the score editor.
       transportRef.current?.pause();
+    }
+    if (normalized === "score") {
+      setScoreEditorMounted(true);
     }
     setViewMode(normalized);
     if (normalized === "editor") {
@@ -4378,11 +4388,69 @@ export function PianoPlayer({
     sceneRef.current?.setKeyboardFocus(keyboardFocusActiveRef.current);
   }, [poseEditActive]);
 
+  const scoreEditorSeedXml = useMemo(() => {
+    if (!scoreEditorMounted) return "";
+    if (scoreBlankNonce > 0) return "";
+    if (normalizedSourceMusicXml) return normalizedSourceMusicXml;
+    return serializeStaffMusicXml(staffNotationModel, {
+      title: projectName,
+      showFingers: false,
+      showNoteNames: false,
+    });
+  }, [scoreEditorMounted, scoreBlankNonce, normalizedSourceMusicXml, staffNotationModel, projectName]);
+
+  const scoreAuditionSerialRef = useRef(0);
+  const handleScoreAuditionNote = useCallback((pitch: number, durationSeconds: number) => {
+    const output = transportRef.current?.getOutput();
+    if (!output) return;
+    const noteKey = `score-edit-${++scoreAuditionSerialRef.current}`;
+    try {
+      output.noteOn(noteKey, pitch, 84, 0);
+      window.setTimeout(() => {
+        try {
+          output.noteOff(noteKey, pitch, 0);
+        } catch {
+          // Ignore output cleanup races.
+        }
+      }, Math.max(80, Math.round(durationSeconds * 1000)));
+    } catch {
+      // Ignore audio audition errors before gesture.
+    }
+  }, []);
+
+  const handleStartBlankScore = useCallback(() => {
+    setScoreBlankNonce((n) => n + 1);
+    setScoreEditorMounted(true);
+    handleViewModeChange("score");
+  }, [handleViewModeChange]);
+
   const scene = <div id="piano-canvas-container" ref={containerRef} className="piano-canvas-container" data-testid="piano-canvas" />;
   const workspace = ({ effectiveView, focusMode }: { effectiveView: StudioView; focusMode: boolean }) => (
     <StudioWorkspace
       viewMode={effectiveView}
       scene={scene}
+      scoreEditor={scoreEditorMounted ? (
+        <Suspense fallback={null}>
+          <LazyScoreEditorPane
+            isActive={effectiveView === "score"}
+            sourceKey={`${analysis.projectId}:${analysis.revision}:${scoreBlankNonce}`}
+            initialMusicXml={scoreEditorSeedXml}
+            projectTitle={projectName}
+            projectBpm={pieceBpm}
+            midiInputStatus={midiInputStatus}
+            onConnectMidi={() => { void getSharedWebMidiInputManager().requestPermissionFromUserGesture(); }}
+            onAuditionNote={handleScoreAuditionNote}
+            onApplyEditedScore={(compiled, opts) => {
+              if (onApplyEditedScore) {
+                return onApplyEditedScore(compiled, {
+                  asNewProject: opts.asNewProject || scoreBlankNonce > 0,
+                });
+              }
+            }}
+            busy={busy || needsReplan}
+          />
+        </Suspense>
+      ) : undefined}
       chordRibbon={!focusMode && chordsEnabled ? (
         <LiveChordRibbon
           clock={playbackClock}
@@ -4820,10 +4888,10 @@ export function PianoPlayer({
     projectName={projectName}
     hasProject
     viewMode={viewMode}
-    focusModeDisabled={poseEditActive || viewMode === "editor"}
+    focusModeDisabled={poseEditActive || viewMode === "editor" || viewMode === "score"}
     focusModeDisabledReason={poseEditActive
       ? "Finish hand pose editing before entering Focus mode."
-      : viewMode === "editor" ? "Switch to Performance or Play Along before entering Focus mode." : undefined}
+      : viewMode === "editor" || viewMode === "score" ? "Switch to Performance or Play Along before entering Focus mode." : undefined}
     onViewModeChange={handleViewModeChange}
     is3DView={is3DView}
     onToggle3DView={handleToggle3DView}
@@ -4833,6 +4901,7 @@ export function PianoPlayer({
     busy={busy || needsReplan}
     onOpenMidi={onOpenMidi}
     onOpenBuiltinMelodies={onOpenBuiltinMelodies}
+    onCreateBlankScore={handleStartBlankScore}
     onOpenPackage={onOpenPackage}
     onSave={() => { void saveToDatabase(); }}
     onExportMidi={() => { void handleExportMidi(); }}
@@ -4850,7 +4919,7 @@ export function PianoPlayer({
     inspector={inspector}
     practicePanel={practicePanel}
     workspace={workspace}
-    transport={transport}
+    transport={viewMode === "score" ? undefined : transport}
     headerAddon={<div ref={setAssignmentControlsHost} className="studio-fingering-assignment-host" />}
     footerAddon={footerAddon ?? <StudioReleaseDetails description="Realistic 3D Rigged hands with anatomical fingering, proximity V-fanning collision solver, smooth key travel, multi-format score import (MIDI, KAR, MusicXML, MuseScore, Guitar Pro), and practice tools." />}
     dialogs={<>

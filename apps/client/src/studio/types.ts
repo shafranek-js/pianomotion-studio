@@ -5,11 +5,12 @@ import type { ScaffoldingPresetId } from "./scaffoldingPresets.ts";
 
 export type { ScaffoldingPresetId, StaffQuantizationMode };
 
-export type StudioView = "performance" | "play_along" | "editor";
+export type StudioView = "performance" | "play_along" | "editor" | "score";
 
 export function normalizeStudioView(value: unknown): StudioView {
   if (value === "editor") return "editor";
   if (value === "play_along") return "play_along";
+  if (value === "score") return "score";
   return "performance";
 }
 
@@ -86,6 +87,7 @@ export interface StudioShellProps {
   focusModeDisabledReason?: string;
   onOpenMidi: () => void;
   onOpenBuiltinMelodies?: () => void;
+  onCreateBlankScore?: () => void;
   onOpenPackage: () => void;
   onSave?: () => void;
   onExportMidi?: () => void;

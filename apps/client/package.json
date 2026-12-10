@@ -16,6 +16,7 @@
     "pixi.js": "8.22.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "riffscore": "1.0.0-alpha.18",
     "three": "^0.186.1"
   }
 }

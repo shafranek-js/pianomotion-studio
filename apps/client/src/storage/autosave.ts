@@ -84,7 +84,7 @@ const SessionSnapshotBaseSchema = z.object({
   document: SongDocumentSchema.optional(),
   fingeringPlan: FingeringPlanSchema.nullable().optional(),
   activeProfileId: z.string().optional(),
-  viewMode: z.enum(["performance", "editor", "split", "play_along"]).optional(),
+  viewMode: z.enum(["performance", "editor", "split", "play_along", "score"]).optional(),
   sceneView: z.object({
     dimension: z.enum(["2d", "3d"]),
     cameraPreset: z.enum(["concert", "overhead", "pov", "side_arch"]),

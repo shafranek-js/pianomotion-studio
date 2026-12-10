@@ -1,0 +1,223 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: #0b0f17;
+  color: #e2e8f0;
+  overflow: hidden;
+}
+
+.studioBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  background: #111622;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+.group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.divider {
+  width: 1px;
+  height: 20px;
+  background: rgba(148, 163, 184, 0.22);
+  flex: 0 0 auto;
+}
+
+.spacer {
+  flex: 1 1 auto;
+  min-width: 8px;
+}
+
+.btn,
+.btnPrimary,
+.btnToggle,
+.pillBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.btn {
+  background: #171d2b;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  color: #e2e8f0;
+}
+
+.btn:hover:not(:disabled) {
+  background: #1f293d;
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.btnPrimary {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(115, 212, 188, 0.65);
+  color: #a7f3d0;
+}
+
+.btnPrimary:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.32);
+  color: #ecfdf5;
+}
+
+.btnToggle {
+  background: #171d2b;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+}
+
+.btnToggleActive {
+  background: rgba(115, 212, 188, 0.16);
+  border-color: rgba(115, 212, 188, 0.65);
+  color: #73d4bc;
+}
+
+.pillGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: #0a0e17;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.pillBtn {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 11.5px;
+}
+
+.pillBtn:hover:not(:disabled) {
+  background: rgba(148, 163, 184, 0.14);
+  color: #f8fafc;
+}
+
+.pillBtnActive {
+  background: rgba(115, 212, 188, 0.18);
+  border-color: rgba(115, 212, 188, 0.55);
+  color: #73d4bc;
+}
+
+.btn:disabled,
+.btnPrimary:disabled,
+.btnToggle:disabled,
+.pillBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.select {
+  width: auto;
+  max-width: 220px;
+  height: 28px;
+  padding: 0 26px 0 8px;
+  border-radius: 6px;
+  background: #171d2b;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  color: #e2e8f0;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.midiStatusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(115, 212, 188, 0.38);
+  color: #73d4bc;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lastEntryBadge {
+  font-size: 11px;
+  color: #94a3b8;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.dirtyDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #f59e0b;
+  display: inline-block;
+}
+
+.bannerWarn,
+.bannerError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  font-size: 12px;
+  flex: 0 0 auto;
+}
+
+.bannerWarn {
+  background: rgba(245, 158, 11, 0.14);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+
+.bannerError {
+  background: rgba(239, 68, 68, 0.16);
+  border-bottom: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fecaca;
+}
+
+.bannerDismiss {
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: inherit;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.editorHost {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  position: relative;
+  background: #0b0f17;
+}

@@ -40,9 +40,14 @@ import { MusicalLoading } from "./studio/MusicalLoading";
 import { phaseFromWorkerProgress, measuredProgress, type LoadingExperienceState, type LoadingPhase } from "./studio/loadingExperience";
 import type { PlaybackBlocker } from "./player/playbackReadiness";
 import { clearProjectFsrsCards } from "./player/fsrsReviewStore";
+import { getSharedWebMidiInputManager, type WebMidiInputStatus } from "./midi";
+import type { CompiledScoreResult } from "./scoreEditor/scoreBridge";
 
 const LazyBuiltinMelodiesDialog = lazy(() =>
   import("./melodies/BuiltinMelodiesDialog").then((mod) => ({ default: mod.BuiltinMelodiesDialog })),
+);
+const LazyScoreEditorPane = lazy(() =>
+  import("./scoreEditor/ScoreEditorPane").then((mod) => ({ default: mod.ScoreEditorPane })),
 );
 const LazySettingsModal = lazy(() =>
   import("./settings/SettingsModal").then((mod) => ({ default: mod.SettingsModal })),
@@ -490,6 +495,7 @@ export default function App() {
     description: string,
     prepare: (signal: AbortSignal, progress: (message: string, progress?: number) => void, engineVersion: string) => Promise<ActiveSession>,
     operation: SessionOperation = beginOpenOperation(),
+    options?: { replaceInPlace?: boolean },
   ) => {
     const lifecycle = operationLifecycleRef.current;
     if (!lifecycle.isCurrent(operation)) return;
@@ -516,7 +522,7 @@ export default function App() {
         }
       }, runtime.engineVersion);
       if (!lifecycle.isCurrent(operation)) {candidate.analysisWorker.terminate(); return;}
-      if (dirtyRef.current && activeRef.current) {
+      if (!options?.replaceInPlace && dirtyRef.current && activeRef.current) {
         preparedRef.current = candidate;
         preparedGenerationRef.current = operation.generation;
         setPendingCandidate(candidate);
@@ -626,6 +632,49 @@ export default function App() {
       ...(imported.sourceMusicXml ? { sourceMusicXml: imported.sourceMusicXml } : {}),
     }, "auto");
   }, [analyzeAndOpenImportedScore]);
+
+  const handleApplyEditedScore = useCallback(async (
+    compiled: CompiledScoreResult,
+    options: { asNewProject: boolean },
+  ) => {
+    const current = activeRef.current;
+    const inPlace = !options.asNewProject && Boolean(current);
+    const projectId = inPlace && current ? current.result.projectId : crypto.randomUUID();
+    const revision = inPlace && current ? current.result.revision + 1 : 0;
+    const sourceContext: ProjectSourceContext =
+      inPlace && current
+        ? current.sourceContext
+        : { fixtureId: "imported-midi", keyStyle: getSettings().keyStyle };
+    const projectName = compiled.title || (inPlace && current ? current.projectName : dict.scoreEditor.newStudyTitle);
+
+    await runCandidate(
+      projectName,
+      async (signal, progress, runtimeEngineVersion) => {
+        const { result, analysisWorker } = await prepareSourceCandidate({
+          midiBytes: compiled.midiBytes,
+          projectId,
+          revision,
+          engineVersion: runtimeEngineVersion,
+          sourceContext,
+          fingeringImportMode: "auto",
+          signal,
+          onProgress: progress,
+        });
+        return {
+          result,
+          rawMidiBytes: compiled.midiBytes,
+          sourceMusicXml: compiled.normalizedMusicXml,
+          sourceContext,
+          session: null,
+          projectName,
+          unsaved: true,
+          analysisWorker,
+        };
+      },
+      beginOpenOperation(),
+      { replaceInPlace: inPlace },
+    );
+  }, [beginOpenOperation, dict.scoreEditor.newStudyTitle, runCandidate]);
 
   const openBuiltinMelody = useCallback(async (entry: BuiltinMelodyEntry) => {
     setPendingFingeringImport(null);
@@ -975,13 +1024,35 @@ export default function App() {
     </StudioDialog>}
   </>;
 
-  const emptyWorkspace = <div className="studio-welcome" data-testid="studio-welcome">
+  const [emptyMidiStatus, setEmptyMidiStatus] = useState<WebMidiInputStatus | null>(null);
+  useEffect(() => {
+    if (active || viewMode !== "score") return;
+    const mgr = getSharedWebMidiInputManager();
+    return mgr.subscribeStatus(setEmptyMidiStatus);
+  }, [active, viewMode]);
+
+  const emptyWorkspace = viewMode === "score" ? (
+    <Suspense fallback={null}>
+      <LazyScoreEditorPane
+        isActive
+        sourceKey="empty-blank-score"
+        initialMusicXml=""
+        projectTitle={dict.scoreEditor.newStudyTitle}
+        projectBpm={100}
+        midiInputStatus={emptyMidiStatus}
+        onConnectMidi={() => { void getSharedWebMidiInputManager().requestPermissionFromUserGesture(); }}
+        onApplyEditedScore={handleApplyEditedScore}
+        busy={busy}
+      />
+    </Suspense>
+  ) : <div className="studio-welcome" data-testid="studio-welcome">
     <p className="studio-welcome__eyebrow">{dict.welcome.eyebrow}</p>
     <h1>{dict.welcome.title}</h1>
     <p>{dict.welcome.subtitle}</p>
     {manifestError && <p role="alert">{manifestError}</p>}
     <div className="studio-welcome__actions">
       <button type="button" onClick={() => midiInputRef.current?.click()}>{dict.welcome.openMidi}</button>
+      <button type="button" id="welcome-new-score-btn" onClick={() => setViewMode("score")}>{dict.scoreEditor.newBlankScore}</button>
       <button type="button" onClick={openBuiltinMelodies}>{dict.welcome.browseMelodies}</button>
       <button type="button" onClick={() => projectInputRef.current?.click()}>{dict.welcome.openProject}</button>
       <button type="button" disabled={!fixtureManifest || busy} onClick={() => void openFixture(DEMO_FIXTURE_ID)}>{dict.welcome.playDemo}</button>
@@ -1065,6 +1136,7 @@ export default function App() {
       onPlaybackReadinessChange={handlePlaybackReadinessChange}
       onOpenMidi={() => midiInputRef.current?.click()}
       onOpenBuiltinMelodies={openBuiltinMelodies}
+      onApplyEditedScore={handleApplyEditedScore}
       libraryOpen={builtinMelodiesOpen || libraryTransitionPending}
       onOpenPackage={() => projectInputRef.current?.click()}
       onOpenPreferences={() => setFullScreenDialog("preferences")}
@@ -1088,6 +1160,7 @@ export default function App() {
       busy={busy}
       onOpenMidi={() => midiInputRef.current?.click()}
       onOpenBuiltinMelodies={openBuiltinMelodies}
+      onCreateBlankScore={() => setViewMode("score")}
       onOpenPackage={() => projectInputRef.current?.click()}
       onOpenPreferences={() => setFullScreenDialog("preferences")}
       onOpenPianist={() => setFullScreenDialog("pianist")}

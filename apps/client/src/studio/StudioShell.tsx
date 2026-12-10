@@ -101,6 +101,7 @@ export function StudioShell(props: StudioShellProps) {
     focusModeDisabledReason,
     onOpenMidi,
     onOpenBuiltinMelodies,
+    onCreateBlankScore,
     onOpenPackage,
     onSave,
     onExportMidi,
@@ -681,6 +682,7 @@ export function StudioShell(props: StudioShellProps) {
             renderMenuPopover("", dict.header.file, <>
               <span className="studio-menu-label">{dict.shell.projectMenuLabel}</span>
               <MenuItem icon={<FileUp />} onClick={() => chooseFromMenu(onOpenMidi)}>{dict.header.openMidi}</MenuItem>
+              {onCreateBlankScore && <MenuItem icon={<FileUp />} onClick={() => chooseFromMenu(onCreateBlankScore)}>{dict.scoreEditor.newBlankScore}</MenuItem>}
               {onOpenBuiltinMelodies && <MenuItem icon={<FolderOpen />} onClick={() => chooseFromMenu(onOpenBuiltinMelodies)}>{dict.header.builtinMelodies.endsWith("...") ? dict.header.builtinMelodies.slice(0, -3) + "…" : dict.header.builtinMelodies}</MenuItem>}
               <MenuItem icon={<FolderOpen />} onClick={() => chooseFromMenu(onOpenPackage)}>{dict.header.openPackage.endsWith("...") ? dict.header.openPackage.slice(0, -3) + "…" : dict.header.openPackage}</MenuItem>
               <MenuItem icon={<FolderOpen />} onClick={() => chooseFromMenu(() => openPanel("projects", fileMenuTriggerRef.current ?? undefined))}>{dict.shell.openSavedProject}</MenuItem>
@@ -709,10 +711,10 @@ export function StudioShell(props: StudioShellProps) {
           {onToggle3DView && (
             <button
               type="button"
-              aria-pressed={Boolean(is3DView && effectiveView !== "editor")}
-              className={is3DView && effectiveView !== "editor" ? "is-active" : ""}
+              aria-pressed={Boolean(is3DView && effectiveView !== "editor" && effectiveView !== "score")}
+              className={is3DView && effectiveView !== "editor" && effectiveView !== "score" ? "is-active" : ""}
               onClick={() => {
-                if (effectiveView === "editor") {
+                if (effectiveView === "editor" || effectiveView === "score") {
                   onViewModeChange("performance");
                   onToggle3DView(true);
                 } else {
@@ -740,13 +742,21 @@ export function StudioShell(props: StudioShellProps) {
             }}
             title={dict.views.fingering}
           >{dict.views.fingering}</button>
+          <button
+            type="button"
+            aria-pressed={effectiveView === "score"}
+            className={effectiveView === "score" ? "is-active" : ""}
+            onClick={() => onViewModeChange("score")}
+            title={dict.views.score}
+            data-testid="studio-view-score"
+          >{dict.views.score}</button>
         </div>
 
         {headerAddon && <div className="studio-header-addon" hidden={effectiveView !== "editor"}>{headerAddon}</div>}
 
         <div className="studio-header-spacer" />
 
-        {effectiveView !== "editor" && onToggle3DView && (
+        {effectiveView !== "editor" && effectiveView !== "score" && onToggle3DView && (
           <div
             className="studio-header-camera-hud"
             data-testid="studio-header-camera-hud"

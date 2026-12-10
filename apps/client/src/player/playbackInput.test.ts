@@ -21,10 +21,11 @@ describe("playback input", () => {
     },
   );
 
-  it("protects the editor and Play Along clocks and blocked UI states", () => {
+  it("protects the editor, score editor, and Play Along clocks and blocked UI states", () => {
     expect(canUsePlaybackInput("performance", false)).toBe(true);
     expect(canUsePlaybackInput("play_along", false)).toBe(false);
     expect(canUsePlaybackInput("editor", false)).toBe(false);
+    expect(canUsePlaybackInput("score", false)).toBe(false);
     expect(canUsePlaybackInput("performance", true)).toBe(false);
   });
 

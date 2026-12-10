@@ -84,6 +84,7 @@ export interface ViewsTranslations {
   performance: string;
   pianoRoll: string;
   fingering: string;
+  score: string;
   sheet: string;
   split: string;
   view2D: string;
@@ -601,6 +602,31 @@ export interface ChordsTranslations {
   barTooltip: string;
 }
 
+export interface ScoreEditorTranslations {
+  title: string;
+  toolbarLabel: string;
+  applyToStudio: string;
+  applying: string;
+  newBlankScore: string;
+  newStudyTitle: string;
+  resetToProject: string;
+  connectMidi: string;
+  midiConnected: string;
+  midiStepOn: string;
+  midiStepOff: string;
+  handRoutingLabel: string;
+  routingSplit: string;
+  routingActive: string;
+  routingTreble: string;
+  routingBass: string;
+  stepDurationLabel: string;
+  dottedNote: string;
+  insertRest: string;
+  lastMidiEntry: string;
+  importWarningsPrefix: string;
+  editorNotReady: string;
+}
+
 export interface TranslationDictionary {
   common: CommonTranslations;
   welcome: WelcomeTranslations;
@@ -622,6 +648,7 @@ export interface TranslationDictionary {
   notation: NotationTranslations;
   shell: ShellTranslations;
   chords: ChordsTranslations;
+  scoreEditor: ScoreEditorTranslations;
 }
 
 export type TranslationKey = {

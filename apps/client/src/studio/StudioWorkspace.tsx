@@ -25,6 +25,8 @@ export interface StudioWorkspaceProps {
   chordRibbon?: ReactNode;
   /** Optional grand-staff notation ribbon rendered above the scene. */
   staffRibbon?: ReactNode;
+  /** Optional full Sheet Music Editor mounted when viewMode === "score". */
+  scoreEditor?: ReactNode;
   /** Sheet Studio layout mode for the notation pane. */
   staffLayout?: StaffLayoutMode;
   /** Vertical split ratio (0.35..0.80) occupied by the sheet pane in split mode. */
@@ -103,6 +105,7 @@ export function StudioWorkspace({
   scene,
   chordRibbon,
   staffRibbon,
+  scoreEditor,
   staffLayout = "ribbon",
   staffSplitRatio = DEFAULT_STAFF_SPLIT_RATIO,
   onStaffSplitRatioChange,
@@ -129,12 +132,13 @@ export function StudioWorkspace({
   const [isDraggingSplitter, setIsDraggingSplitter] = useState(false);
 
   const clampedRatio = clampStaffSplitRatio(staffSplitRatio);
-  const hasVisibleStaff = viewMode !== "editor" && Boolean(staffRibbon);
+  const isScoreView = viewMode === "score";
+  const hasVisibleStaff = viewMode !== "editor" && !isScoreView && Boolean(staffRibbon);
   const isSplitStaffLayout = hasVisibleStaff && staffLayout === "split";
   const isSheetStaffLayout = hasVisibleStaff && staffLayout === "sheet";
   const isStackedStaffLayout = isSplitStaffLayout || isSheetStaffLayout;
   const showTopRibbons =
-    viewMode !== "editor" && Boolean(chordRibbon || staffRibbon) && !isStackedStaffLayout;
+    viewMode !== "editor" && !isScoreView && Boolean(chordRibbon || staffRibbon) && !isStackedStaffLayout;
 
   useLayoutEffect(() => {
     onKeyboardFocusChange?.(isSplitStaffLayout && is3DView && keyboardFocus);
@@ -267,8 +271,17 @@ export function StudioWorkspace({
             onKeyDown={handleSplitterKeyDown}
           />
         )}
+        {scoreEditor && (
+          <div
+            className={`studio-workspace-layout__score-editor${isScoreView ? "" : " is-score-hidden"}`}
+            data-testid="studio-score-editor-pane"
+            hidden={!isScoreView}
+          >
+            {scoreEditor}
+          </div>
+        )}
         <div
-          className={`studio-workspace-layout__scene-host${isSheetStaffLayout ? " is-sheet-hidden" : ""}`}
+          className={`studio-workspace-layout__scene-host${isSheetStaffLayout || isScoreView ? " is-sheet-hidden" : ""}`}
           data-testid="studio-scene-host"
         >
           <div className="studio-workspace-layout__scene-stage">

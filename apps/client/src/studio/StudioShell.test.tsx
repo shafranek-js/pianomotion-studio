@@ -57,4 +57,22 @@ describe("StudioShell Focus entry and navigation", () => {
     expect(markup).toContain('aria-label="Piano scene"');
     expect(markup).toContain('data-focus-mode="off"');
   });
+
+  it("renders Score view tab and hides camera HUD when Score mode is active", () => {
+    const perfMarkup = renderShell({
+      viewMode: "performance",
+      is3DView: true,
+      onToggle3DView: () => {},
+    });
+    expect(perfMarkup).toContain('data-testid="studio-view-score"');
+    expect(perfMarkup).toContain('data-testid="studio-header-camera-hud"');
+
+    const scoreMarkup = renderShell({
+      viewMode: "score",
+      is3DView: true,
+      onToggle3DView: () => {},
+    });
+    expect(scoreMarkup).toContain('data-testid="studio-view-score"');
+    expect(scoreMarkup).not.toContain('data-testid="studio-header-camera-hud"');
+  });
 });

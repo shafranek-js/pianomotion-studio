@@ -6,6 +6,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@handthesia/engine-ts": fileURLToPath(new URL("./packages/engine-ts/src/index.ts", import.meta.url)),
+      tone: fileURLToPath(new URL("./apps/client/src/scoreEditor/riffscoreToneBridge.ts", import.meta.url)),
     },
   },
   test: {

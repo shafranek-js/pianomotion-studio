@@ -2,6 +2,7 @@ import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { testingHandDiagnosticsPlugin } from "./testingHandDiagnosticsPlugin.ts";
+import { riffscoreIntegrationPlugin } from "./riffscoreIntegrationPlugin.ts";
 
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
@@ -13,7 +14,11 @@ export default defineConfig({
   resolve: {
     alias: {
       "@handthesia/engine-ts": fileURLToPath(new URL("../../packages/engine-ts/src/index.ts", import.meta.url)),
+      tone: fileURLToPath(new URL("./src/scoreEditor/riffscoreToneBridge.ts", import.meta.url)),
     },
+  },
+  optimizeDeps: {
+    exclude: ["riffscore"],
   },
   worker: {
     format: "es",
@@ -24,6 +29,7 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: "vendor-osmd", test: /[\\/]node_modules[\\/]opensheetmusicdisplay[\\/]/, priority: 30 },
+            { name: "vendor-riffscore", test: /[\\/]node_modules[\\/](riffscore|tonal|@tonaljs)[\\/]/, priority: 28 },
             { name: "vendor-three", test: /[\\/]node_modules[\\/]three[\\/]/, priority: 25 },
             { name: "vendor-pixi", test: /[\\/]node_modules[\\/](pixi\.js|@pixi)[\\/]/, priority: 20 },
             { name: "vendor-mediabunny", test: /[\\/]node_modules[\\/]mediabunny[\\/]/, priority: 20 },
@@ -33,5 +39,5 @@ export default defineConfig({
       },
     },
   },
-  plugins: [react(), testingHandDiagnosticsPlugin()],
+  plugins: [react(), testingHandDiagnosticsPlugin(), riffscoreIntegrationPlugin()],
 });

@@ -198,5 +198,32 @@ describe("StudioWorkspace", () => {
     expect(editorMarkup).not.toContain("is-sheet-hidden");
     expect(editorMarkup).toContain('aria-label="Piano scene"');
   });
+
+  it("mounts scoreEditor persistently, shows it in score mode, and hides WebGL scene without unmounting", () => {
+    const scoreMarkup = renderToStaticMarkup(
+      <StudioWorkspace
+        viewMode="score"
+        scene={<canvas aria-label="Persistent WebGL canvas" />}
+        scoreEditor={<div data-testid="mock-score-editor">Score Editor</div>}
+      />,
+    );
+    expect(scoreMarkup).toContain('data-testid="studio-score-editor-pane"');
+    expect(scoreMarkup).toContain('data-testid="mock-score-editor"');
+    expect(scoreMarkup).toContain('class="studio-workspace-layout__scene-host is-sheet-hidden"');
+    expect(scoreMarkup).toContain('aria-label="Persistent WebGL canvas"');
+    expect(scoreMarkup).not.toContain("is-score-hidden");
+
+    const perfMarkup = renderToStaticMarkup(
+      <StudioWorkspace
+        viewMode="performance"
+        scene={<canvas aria-label="Persistent WebGL canvas" />}
+        scoreEditor={<div data-testid="mock-score-editor">Score Editor</div>}
+      />,
+    );
+    expect(perfMarkup).toContain('data-testid="studio-score-editor-pane"');
+    expect(perfMarkup).toContain("is-score-hidden");
+    expect(perfMarkup).toContain('data-testid="mock-score-editor"');
+    expect(perfMarkup).not.toContain("is-sheet-hidden");
+  });
 });
 
