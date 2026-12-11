@@ -603,6 +603,13 @@ export const es: TranslationDictionary = {
     insertRest: "Silencio",
     lastMidiEntry: "Último MIDI",
     importWarningsPrefix: "Aviso del editor:",
+    lossyImportBlocked: "Esta partitura contiene varias voces en un pentagrama. El editor conserva una voz por pentagrama. Para proteger el proyecto original, se ha desactivado la opción de aplicar cambios. Abre una partitura compatible o elige Nueva partitura vacía.",
+    draftNotAppliedStatus: "Cambios de partitura sin aplicar",
+    playScore: "Reproducir vista previa de la partitura",
+    stopScore: "Detener vista previa",
+    scorePreviewPlaying: "Vista previa en reproducción",
+    scorePreviewStarting: "Preparando vista previa…",
+    scorePreviewUnavailable: "La vista previa de la partitura no está disponible.",
     editorNotReady: "El editor de partituras aún se está cargando.",
   },
 };

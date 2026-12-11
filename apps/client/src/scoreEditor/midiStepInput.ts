@@ -16,6 +16,13 @@ export interface StepInputScoreLike {
         dotted: boolean;
         isRest?: boolean;
         reserved?: boolean;
+        tuplet?: { ratio: readonly [number, number] };
+        notes?: ReadonlyArray<{
+          id: string;
+          pitch?: string | null;
+          isRest?: boolean;
+          tied?: boolean;
+        }>;
       }>;
     }>;
   }>;
@@ -25,6 +32,7 @@ export interface StepInputSelectionLike {
   staffIndex: number;
   measureIndex: number | null;
   eventId: string | null;
+  noteId?: string | null;
 }
 
 export interface StepInputEditorApi {
@@ -34,7 +42,7 @@ export interface StepInputEditorApi {
   getSelection(): StepInputSelectionLike;
   select(measureIndex: number, staffIndex?: number, eventIndex?: number, noteIndex?: number): this;
   selectAtQuant(measureIndex: number, quant: number, staffIndex?: number): this;
-  selectById?(eventId: string, noteId?: string): this;
+  selectById(eventId: string, noteId?: string): this;
   move?(direction: "left" | "right" | "up" | "down"): this;
   addNote(
     pitch: string,
@@ -43,6 +51,7 @@ export interface StepInputEditorApi {
     options?: { mode?: "overwrite" | "insert" },
   ): this;
   addTone(pitch: string): this;
+  setTie(tied: boolean): this;
   addRest(duration?: string, dotted?: boolean, options?: { mode?: "overwrite" | "insert" }): this;
   addMeasure(atIndex?: number): this;
   beginTransaction(): this;
@@ -76,11 +85,21 @@ const DURATION_QUANTS: Record<string, number> = {
   eighth: 8,
   sixteenth: 4,
   thirtysecond: 2,
+  sixtyfourth: 1,
 };
 
-function eventQuants(duration: string, dotted: boolean): number {
+function eventQuants(
+  duration: string,
+  dotted: boolean,
+  tuplet?: { ratio: readonly [number, number] },
+): number {
   const base = DURATION_QUANTS[duration] ?? 16;
-  return dotted ? Math.round(base * 1.5) : base;
+  const dottedValue = dotted ? base * 1.5 : base;
+  const [actual, inSpaceOf] = tuplet?.ratio ?? [0, 0];
+  if (Number.isFinite(actual) && Number.isFinite(inSpaceOf) && actual > 0 && inSpaceOf > 0) {
+    return (dottedValue * inSpaceOf) / actual;
+  }
+  return dottedValue;
 }
 
 function measureCapacityQuants(timeSignature?: string): number {
@@ -119,7 +138,7 @@ function resolveCursorAnchor(
   if (!selection.eventId) {
     let endQuant = 0;
     for (const ev of measure.events) {
-      endQuant += eventQuants(ev.duration, ev.dotted);
+      endQuant += eventQuants(ev.duration, ev.dotted, ev.tuplet);
     }
     const capacity = measureCapacityQuants(score.timeSignature);
     if (endQuant >= capacity) {
@@ -133,19 +152,51 @@ function resolveCursorAnchor(
     if (ev.id === selection.eventId) {
       return { measureIndex, quant, activeStaffIndex };
     }
-    quant += eventQuants(ev.duration, ev.dotted);
+    quant += eventQuants(ev.duration, ev.dotted, ev.tuplet);
   }
   return { measureIndex, quant: 0, activeStaffIndex };
 }
 
 function sumMeasureQuants(
-  events: ReadonlyArray<{ duration: string; dotted: boolean }>,
+  events: ReadonlyArray<{
+    duration: string;
+    dotted: boolean;
+    tuplet?: { ratio: readonly [number, number] };
+  }>,
 ): number {
   let total = 0;
   for (const ev of events) {
-    total += eventQuants(ev.duration, ev.dotted);
+    total += eventQuants(ev.duration, ev.dotted, ev.tuplet);
   }
   return total;
+}
+
+interface NewNoteFragment {
+  eventId: string;
+  rootNoteTied: boolean;
+}
+
+function findNewNoteFragments(
+  api: StepInputEditorApi,
+  staffIndex: number,
+  previousIds: ReadonlyMap<string, boolean>,
+  rootPitch: string,
+): NewNoteFragment[] {
+  const staff = api.getScore().staves[staffIndex];
+  if (!staff) return [];
+
+  const fragments: NewNoteFragment[] = [];
+  for (const measure of staff.measures) {
+    for (const event of measure.events) {
+      const rootNote = event.notes?.find((note) => note.pitch === rootPitch && !note.isRest);
+      if (!rootNote) continue;
+
+      const wasReservedSlot = previousIds.get(event.id) === true;
+      if (previousIds.has(event.id) && !wasReservedSlot) continue;
+      fragments.push({ eventId: event.id, rootNoteTied: rootNote.tied === true });
+    }
+  }
+  return fragments;
 }
 
 function writeChordToStaff(
@@ -192,9 +243,12 @@ function writeChordToStaff(
     api.move?.("right");
   }
 
-  let existingIds = new Set(
-    api.getScore().staves[staffIndex]!.measures[measureIndex]!.events.map((e) => e.id),
-  );
+  const existingIds = new Map<string, boolean>();
+  for (const existingMeasure of api.getScore().staves[staffIndex]!.measures) {
+    for (const event of existingMeasure.events) {
+      existingIds.set(event.id, event.reserved === true);
+    }
+  }
 
   api.addNote(pitches[0]!, duration, dotted, { mode: "overwrite" });
 
@@ -204,9 +258,6 @@ function writeChordToStaff(
     while (measureIndex >= api.getScore().staves[staffIndex]!.measures.length) {
       api.addMeasure();
     }
-    existingIds = new Set(
-      api.getScore().staves[staffIndex]!.measures[measureIndex]!.events.map((e) => e.id),
-    );
     api.select(measureIndex, staffIndex, 0);
     api.addNote(pitches[0]!, duration, dotted, { mode: "overwrite" });
   }
@@ -215,37 +266,43 @@ function writeChordToStaff(
     return { placedMeasure: measureIndex, ok: false };
   }
 
-  // RiffScore's `addNote` advances selection to the NEXT event (or null append cursor).
-  // To stack chord tones onto the newly inserted note, re-select the inserted event first,
-  // call `addTone` for each remaining pitch, then restore the post-insert cursor.
+  // RiffScore splits a note that crosses a barline into new, tied events. Stack each
+  // added pitch onto every event created for the root note so the chord stays intact.
   if (pitches.length > 1) {
     const selectionAfterInsert = api.getSelection();
-    const updatedEvents = api.getScore().staves[staffIndex]!.measures[measureIndex]!.events;
-    let insertedEventIndex = updatedEvents.findIndex(
-      (ev) => !existingIds.has(ev.id) && !ev.isRest,
-    );
-    if (insertedEventIndex < 0 && updatedEvents.length > 0) {
-      insertedEventIndex = updatedEvents.length - 1;
+    const fragments = findNewNoteFragments(api, staffIndex, existingIds, pitches[0]!);
+    const insertedTones: Array<{ eventId: string; noteId: string; tied: boolean }> = [];
+
+    for (const fragment of fragments) {
+      for (let i = 1; i < pitches.length; i += 1) {
+        api.selectById(fragment.eventId);
+        if (!api.ok) continue;
+        api.addTone(pitches[i]!);
+        const noteId = api.getSelection().noteId;
+        if (api.ok && noteId) {
+          insertedTones.push({
+            eventId: fragment.eventId,
+            noteId,
+            tied: fragment.rootNoteTied,
+          });
+        }
+      }
     }
 
-    if (insertedEventIndex >= 0) {
-      api.select(measureIndex, staffIndex, insertedEventIndex);
-      for (let i = 1; i < pitches.length; i += 1) {
-        api.addTone(pitches[i]!);
-      }
+    // Apply ties only after all matching continuation pitches exist, since RiffScore
+    // validates a tie against the next event in the staff.
+    for (const tone of insertedTones) {
+      if (!tone.tied) continue;
+      api.selectById(tone.eventId, tone.noteId);
+      if (api.ok) api.setTie(true);
+    }
 
-      if (selectionAfterInsert.eventId) {
-        if (api.selectById) {
-          api.selectById(selectionAfterInsert.eventId);
-        } else {
-          const nextIdx = updatedEvents.findIndex((ev) => ev.id === selectionAfterInsert.eventId);
-          if (nextIdx >= 0) {
-            api.select(measureIndex, staffIndex, nextIdx);
-          }
-        }
-      } else {
-        api.move?.("right");
-      }
+    if (selectionAfterInsert.eventId) {
+      api.selectById(selectionAfterInsert.eventId, selectionAfterInsert.noteId ?? undefined);
+    } else {
+      const lastFragment = fragments[fragments.length - 1];
+      if (lastFragment) api.selectById(lastFragment.eventId);
+      api.move?.("right");
     }
   }
 

@@ -59,6 +59,7 @@ import {
   type StaffStudyMaskMode,
 } from "./studyMasks";
 import { TempoTimeline } from "./tempoTimeline";
+import { getRibbonScrollLeft } from "./ribbonFollow";
 import styles from "./StaffRibbon.module.css";
 
 export interface StaffWrongNoteEvent {
@@ -1227,7 +1228,7 @@ export function StaffRibbon({
       ) {
         if (isRibbon) {
           const width = scrollEl.clientWidth || 800;
-          scrollEl.scrollLeft = Math.max(0, pose.xPx - width * 0.35);
+          scrollEl.scrollLeft = getRibbonScrollLeft(pose.xPx, width);
         } else {
           const visibleTop = scrollEl.scrollTop;
           const visibleHeight = scrollEl.clientHeight || 400;

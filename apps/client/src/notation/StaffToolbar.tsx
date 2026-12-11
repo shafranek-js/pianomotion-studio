@@ -15,6 +15,7 @@ import {
   STAFF_TIME_SIGNATURE_OPTIONS,
   type StaffTimeSignatureOverride,
 } from "./midiTimeSignature";
+import { StaffZoomControls } from "./StaffZoomControls";
 import styles from "./StaffRibbon.module.css";
 
 interface NotationDictLike {
@@ -23,9 +24,6 @@ interface NotationDictLike {
   readonly sheet?: string;
   readonly paperTheme?: string;
   readonly darkTheme?: string;
-  readonly zoomOut?: string;
-  readonly zoomAuto?: string;
-  readonly zoomIn?: string;
   readonly fingersOff?: string;
   readonly fingersKey?: string;
   readonly fingersAll?: string;
@@ -70,15 +68,6 @@ export interface StaffToolbarProps {
   readonly addon?: ReactNode;
 }
 
-const MIN_ZOOM = 0.5;
-const MAX_ZOOM = 1.8;
-const ZOOM_STEP = 0.1;
-
-function clampZoom(value: number): number {
-  const rounded = Math.round(value * 100) / 100;
-  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, rounded));
-}
-
 export function StaffToolbar({
   layoutMode,
   onLayoutModeChange,
@@ -115,9 +104,6 @@ export function StaffToolbar({
     sheet: n?.sheet ?? "Sheet",
     paperTheme: n?.paperTheme ?? "Paper",
     darkTheme: n?.darkTheme ?? "Dark",
-    zoomOut: n?.zoomOut ?? "Zoom out",
-    zoomAuto: n?.zoomAuto ?? "Auto",
-    zoomIn: n?.zoomIn ?? "Zoom in",
     fingersOff: n?.fingersOff ?? "Off",
     fingersKey: n?.fingersKey ?? "Key",
     fingersAll: n?.fingersAll ?? "All",
@@ -133,10 +119,6 @@ export function StaffToolbar({
     fallbackLinearHint:
       n?.fallbackLinearHint ?? "Quantized linear score view (original score uses repeats)",
   };
-
-  const baseZoom = typeof zoom === "number" && Number.isFinite(zoom) ? zoom : effectiveZoom;
-  const zoomReadout =
-    zoom === "auto" ? labels.zoomAuto : `${Math.round(baseZoom * 100)}%`;
 
   const stopPointerPropagation = (event: PointerEvent<HTMLDivElement>) => {
     event.stopPropagation();
@@ -224,38 +206,7 @@ export function StaffToolbar({
         <span>{theme === "paper" ? labels.paperTheme : labels.darkTheme}</span>
       </button>
 
-      <div className={styles.toolbarGroup} role="group" aria-label="Notation zoom">
-        <button
-          type="button"
-          className={styles.toolbarIconBtn}
-          aria-label={labels.zoomOut}
-          title={labels.zoomOut}
-          disabled={!onZoomChange || baseZoom <= MIN_ZOOM + 1e-6}
-          onClick={() => onZoomChange?.(clampZoom(baseZoom - ZOOM_STEP))}
-        >
-          −
-        </button>
-        <button
-          type="button"
-          className={`${styles.toolbarBtn} ${zoom === "auto" ? styles.toolbarBtnActive : ""}`}
-          aria-pressed={zoom === "auto"}
-          title={labels.zoomAuto}
-          disabled={!onZoomChange}
-          onClick={() => onZoomChange?.("auto")}
-        >
-          {zoomReadout}
-        </button>
-        <button
-          type="button"
-          className={styles.toolbarIconBtn}
-          aria-label={labels.zoomIn}
-          title={labels.zoomIn}
-          disabled={!onZoomChange || baseZoom >= MAX_ZOOM - 1e-6}
-          onClick={() => onZoomChange?.(clampZoom(baseZoom + ZOOM_STEP))}
-        >
-          +
-        </button>
-      </div>
+      <StaffZoomControls zoom={zoom} effectiveZoom={effectiveZoom} onZoomChange={onZoomChange} />
 
       <div
         className={styles.toolbarGroup}

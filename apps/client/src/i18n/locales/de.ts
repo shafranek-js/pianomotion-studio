@@ -603,6 +603,13 @@ export const de: TranslationDictionary = {
     insertRest: "Pause",
     lastMidiEntry: "Letztes MIDI",
     importWarningsPrefix: "Editor-Hinweis:",
+    lossyImportBlocked: "Diese Partitur enthält mehrere Stimmen in einem Notensystem. Der Editor übernimmt pro System eine Stimme. Zum Schutz des Originalprojekts ist das Anwenden von Änderungen deaktiviert. Öffne eine unterstützte Partitur oder wähle Neue leere Partitur.",
+    draftNotAppliedStatus: "Notenänderungen nicht übernommen",
+    playScore: "Notenvorschau abspielen",
+    stopScore: "Notenvorschau stoppen",
+    scorePreviewPlaying: "Vorschau läuft",
+    scorePreviewStarting: "Notenvorschau wird vorbereitet…",
+    scorePreviewUnavailable: "Notenvorschau ist nicht verfügbar.",
     editorNotReady: "Der Noteneditor lädt noch. Bitte kurz warten.",
   },
 };

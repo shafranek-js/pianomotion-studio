@@ -603,6 +603,13 @@ export const cs: TranslationDictionary = {
     insertRest: "Pomlka",
     lastMidiEntry: "Poslední MIDI",
     importWarningsPrefix: "Poznámka editoru:",
+    lossyImportBlocked: "Tato partitura obsahuje více hlasů v jedné notové osnově. Editor zachová v každé osnově jeden hlas. Použití změn je kvůli ochraně původního projektu vypnuté. Otevřete podporovanou partituru nebo zvolte Nová prázdná partitura.",
+    draftNotAppliedStatus: "Změny not nejsou použity",
+    playScore: "Přehrát náhled not",
+    stopScore: "Zastavit náhled",
+    scorePreviewPlaying: "Přehrávání náhledu",
+    scorePreviewStarting: "Příprava náhledu not…",
+    scorePreviewUnavailable: "Náhled not není dostupný.",
     editorNotReady: "Editor not se ještě načítá. Zkuste to za okamžik.",
   },
 };

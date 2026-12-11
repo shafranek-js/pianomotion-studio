@@ -624,6 +624,13 @@ export interface ScoreEditorTranslations {
   insertRest: string;
   lastMidiEntry: string;
   importWarningsPrefix: string;
+  lossyImportBlocked: string;
+  draftNotAppliedStatus: string;
+  playScore: string;
+  stopScore: string;
+  scorePreviewPlaying: string;
+  scorePreviewStarting: string;
+  scorePreviewUnavailable: string;
   editorNotReady: string;
 }
 

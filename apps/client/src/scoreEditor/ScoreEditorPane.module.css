@@ -41,6 +41,12 @@
   min-width: 8px;
 }
 
+.previewStatus {
+  color: #94a3b8;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .btn,
 .btnPrimary,
 .btnToggle,
@@ -220,4 +226,40 @@
   overflow: auto;
   position: relative;
   background: #0b0f17;
+}
+
+/* RiffScore currently renders its own Play control even with enablePlayback=false. */
+.editorHost :global(.riff-PlaybackControls__play-button) {
+  display: none;
+}
+
+/* Studio-wide audio and melody choices already live outside the Score editor. */
+.editorHost :global(.riff-InstrumentSelector),
+.editorHost :global(.riff-Toolbar__library-wrapper) {
+  display: none;
+}
+
+.editorHost :global(.riff-PlaybackControls + .riff-Divider--vertical:has(+ .riff-Toolbar__library-wrapper)) {
+  display: none;
+}
+
+/* Keep RiffScore's selection status while leaving zoom to the shared studio control. */
+.editorHost :global(.riff-EditorFooter__zoom) {
+  display: none;
+}
+
+.playhead {
+  visibility: hidden;
+  stroke: rgb(16 185 129 / 88%);
+  stroke-width: 3px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 5px rgb(16 185 129 / 65%));
+  will-change: transform;
+}
+
+.soundingNotes {
+  fill: none;
+  stroke: rgb(16 185 129 / 85%);
+  stroke-width: 1.75;
 }

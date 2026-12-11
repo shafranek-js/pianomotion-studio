@@ -143,6 +143,9 @@ export default function App() {
   } | null>(null);
   const [developerFixtureId, setDeveloperFixtureId] = useState(DEMO_FIXTURE_ID);
   const [viewMode, setViewMode] = useState<StudioView>("performance");
+  const [emptyScoreEditorMounted, setEmptyScoreEditorMounted] = useState(false);
+  const [emptyScoreBlankNonce, setEmptyScoreBlankNonce] = useState(0);
+  const [emptyScoreDraftPending, setEmptyScoreDraftPending] = useState(false);
   const [manifestError, setManifestError] = useState("");
   const [startupAttempt, setStartupAttempt] = useState(0);
   const retryStartup = useCallback(() => {
@@ -456,6 +459,7 @@ export default function App() {
 
   const commitCandidate = useCallback((candidate: ActiveSession) => {
     setLibraryTransitionPending(false);
+    setEmptyScoreDraftPending(false);
     preparedRef.current = null;
     preparedGenerationRef.current = null;
     activeRef.current = candidate;
@@ -1031,34 +1035,58 @@ export default function App() {
     return mgr.subscribeStatus(setEmptyMidiStatus);
   }, [active, viewMode]);
 
-  const emptyWorkspace = viewMode === "score" ? (
-    <Suspense fallback={null}>
-      <LazyScoreEditorPane
-        isActive
-        sourceKey="empty-blank-score"
-        initialMusicXml=""
-        projectTitle={dict.scoreEditor.newStudyTitle}
-        projectBpm={100}
-        midiInputStatus={emptyMidiStatus}
-        onConnectMidi={() => { void getSharedWebMidiInputManager().requestPermissionFromUserGesture(); }}
-        onApplyEditedScore={handleApplyEditedScore}
-        busy={busy}
-      />
-    </Suspense>
-  ) : <div className="studio-welcome" data-testid="studio-welcome">
-    <p className="studio-welcome__eyebrow">{dict.welcome.eyebrow}</p>
-    <h1>{dict.welcome.title}</h1>
-    <p>{dict.welcome.subtitle}</p>
-    {manifestError && <p role="alert">{manifestError}</p>}
-    <div className="studio-welcome__actions">
-      <button type="button" onClick={() => midiInputRef.current?.click()}>{dict.welcome.openMidi}</button>
-      <button type="button" id="welcome-new-score-btn" onClick={() => setViewMode("score")}>{dict.scoreEditor.newBlankScore}</button>
-      <button type="button" onClick={openBuiltinMelodies}>{dict.welcome.browseMelodies}</button>
-      <button type="button" onClick={() => projectInputRef.current?.click()}>{dict.welcome.openProject}</button>
-      <button type="button" disabled={!fixtureManifest || busy} onClick={() => void openFixture(DEMO_FIXTURE_ID)}>{dict.welcome.playDemo}</button>
-      {manifestError && <button type="button" onClick={retryStartup}>{dict.common.retry}</button>}
-    </div>
-  </div>;
+  const handleEmptyViewModeChange = useCallback((next: StudioView) => {
+    if (next === "score") setEmptyScoreEditorMounted(true);
+    setViewMode(next);
+  }, []);
+  const handleEmptyCreateBlankScore = useCallback(() => {
+    setEmptyScoreEditorMounted(true);
+    setEmptyScoreDraftPending(false);
+    setEmptyScoreBlankNonce((nonce) => nonce + 1);
+    setViewMode("score");
+  }, []);
+
+  const emptyWorkspace = (
+    <>
+      {emptyScoreEditorMounted && (
+        <div
+          style={{ display: viewMode === "score" ? "contents" : "none" }}
+          aria-hidden={viewMode !== "score"}
+          data-testid="empty-score-editor-container"
+        >
+          <Suspense fallback={null}>
+            <LazyScoreEditorPane
+              key={emptyScoreBlankNonce}
+              isActive={viewMode === "score"}
+              sourceKey="empty-blank-score"
+              initialMusicXml=""
+              projectTitle={dict.scoreEditor.newStudyTitle}
+              projectBpm={100}
+              midiInputStatus={emptyMidiStatus}
+              onConnectMidi={() => { void getSharedWebMidiInputManager().requestPermissionFromUserGesture(); }}
+              onApplyEditedScore={handleApplyEditedScore}
+              onDraftChange={setEmptyScoreDraftPending}
+              busy={busy}
+            />
+          </Suspense>
+        </div>
+      )}
+      {viewMode !== "score" && <div className="studio-welcome" data-testid="studio-welcome">
+        <p className="studio-welcome__eyebrow">{dict.welcome.eyebrow}</p>
+        <h1>{dict.welcome.title}</h1>
+        <p>{dict.welcome.subtitle}</p>
+        {manifestError && <p role="alert">{manifestError}</p>}
+        <div className="studio-welcome__actions">
+          <button type="button" onClick={() => midiInputRef.current?.click()}>{dict.welcome.openMidi}</button>
+          <button type="button" id="welcome-new-score-btn" onClick={handleEmptyCreateBlankScore}>{dict.scoreEditor.newBlankScore}</button>
+          <button type="button" onClick={openBuiltinMelodies}>{dict.welcome.browseMelodies}</button>
+          <button type="button" onClick={() => projectInputRef.current?.click()}>{dict.welcome.openProject}</button>
+          <button type="button" disabled={!fixtureManifest || busy} onClick={() => void openFixture(DEMO_FIXTURE_ID)}>{dict.welcome.playDemo}</button>
+          {manifestError && <button type="button" onClick={retryStartup}>{dict.common.retry}</button>}
+        </div>
+      </div>}
+    </>
+  );
 
   // Player-local operations (such as editing/replanning or preparing audio)
   // have their own genuine StudioStatus, separate from App's source-open lifecycle.
@@ -1155,12 +1183,13 @@ export default function App() {
       projectName="Untitled project"
       hasProject={false}
       viewMode={viewMode}
-      onViewModeChange={setViewMode}
+      onViewModeChange={handleEmptyViewModeChange}
       status={shellStatus}
+      scoreDraftPending={emptyScoreDraftPending}
       busy={busy}
       onOpenMidi={() => midiInputRef.current?.click()}
       onOpenBuiltinMelodies={openBuiltinMelodies}
-      onCreateBlankScore={() => setViewMode("score")}
+      onCreateBlankScore={handleEmptyCreateBlankScore}
       onOpenPackage={() => projectInputRef.current?.click()}
       onOpenPreferences={() => setFullScreenDialog("preferences")}
       onOpenPianist={() => setFullScreenDialog("pianist")}

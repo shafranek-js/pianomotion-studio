@@ -603,6 +603,13 @@ export const it: TranslationDictionary = {
     insertRest: "Pausa",
     lastMidiEntry: "Ultimo MIDI",
     importWarningsPrefix: "Nota editor:",
+    lossyImportBlocked: "Questo spartito contiene più voci in un pentagramma. L’editor conserva una voce per pentagramma. Per proteggere il progetto originale, l’applicazione delle modifiche è disattivata. Apri uno spartito compatibile o scegli Nuovo spartito vuoto.",
+    draftNotAppliedStatus: "Modifiche allo spartito non applicate",
+    playScore: "Riproduci anteprima dello spartito",
+    stopScore: "Interrompi anteprima",
+    scorePreviewPlaying: "Anteprima in riproduzione",
+    scorePreviewStarting: "Preparazione dell'anteprima…",
+    scorePreviewUnavailable: "Anteprima dello spartito non disponibile.",
     editorNotReady: "L'editor di spartiti è ancora in caricamento.",
   },
 };

@@ -99,6 +99,7 @@ export function StudioShell(props: StudioShellProps) {
     busy = false,
     focusModeDisabled = false,
     focusModeDisabledReason,
+    scoreDraftPending = false,
     onOpenMidi,
     onOpenBuiltinMelodies,
     onCreateBlankScore,
@@ -984,6 +985,7 @@ export function StudioShell(props: StudioShellProps) {
         <StatusIcon kind={status.kind} />
         <button type="button" className="studio-status-message" title={status.message} aria-label={`Open diagnostics: ${status.message}`} onClick={openDiagnostics}>{status.message}</button>
         <span className="studio-sr-only" role="status" aria-live="polite" aria-atomic="true">{status.message}</span>
+        {scoreDraftPending && <span className="studio-sr-only" aria-live="polite" aria-atomic="true">{dict.scoreEditor.draftNotAppliedStatus}</span>}
         {typeof status.progress === "number" && Number.isFinite(status.progress) && (status.kind === "loading" || status.kind === "calculating") && (
           <div className="studio-status-progress" role="progressbar" aria-label={status.details || status.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent}>
             <span style={{ width: `${progressPercent}%` }} />
@@ -992,7 +994,10 @@ export function StudioShell(props: StudioShellProps) {
         {status.details && <button type="button" className="studio-status-details" title={status.details} aria-label={`Open diagnostics: ${status.details}`} onClick={openDiagnostics}>{status.details}</button>}
         {preferenceSaveError && <span className="studio-preference-warning" title={dict.shell.layoutNotSavedTitle}>{dict.shell.layoutNotSaved}</span>}
         <span className="studio-status-spacer" />
-        <span className="studio-status-label">{status.kind === "saved" ? dict.shell.allChangesSaved : status.kind === "modified" ? dict.shell.unsavedChanges : status.kind === "error" ? dict.shell.needsAttention : "PianoMotion Studio"}</span>
+        <span className="studio-status-label" data-testid={scoreDraftPending && status.kind === "saved" ? "score-draft-status" : undefined}>{scoreDraftPending && status.kind === "saved"
+          ? dict.scoreEditor.draftNotAppliedStatus
+          : status.kind === "saved" ? dict.shell.allChangesSaved : status.kind === "modified" ? dict.shell.unsavedChanges : status.kind === "error" ? dict.shell.needsAttention : "PianoMotion Studio"}</span>
+        {scoreDraftPending && status.kind !== "saved" && <span className="studio-status-draft" data-testid="score-draft-status">{dict.scoreEditor.draftNotAppliedStatus}</span>}
         {footerAddon && <div className="studio-footer-addon">{footerAddon}</div>}
       </footer>
       {dialogs && <div className="studio-fullscreen-screen">{dialogs}</div>}

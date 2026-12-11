@@ -85,6 +85,8 @@ export interface StudioShellProps {
   /** Focus is unavailable while a workspace interaction needs visible editing controls. */
   focusModeDisabled?: boolean;
   focusModeDisabledReason?: string;
+  /** View-only local Score draft state; this does not change project persistence state. */
+  scoreDraftPending?: boolean;
   onOpenMidi: () => void;
   onOpenBuiltinMelodies?: () => void;
   onCreateBlankScore?: () => void;

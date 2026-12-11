@@ -693,6 +693,7 @@ export function PianoPlayer({
   const [isVideoExportOpen, setIsVideoExportOpen] = useState(false);
   const [scoreEditorMounted, setScoreEditorMounted] = useState(() => normalizeStudioView(initialViewMode ?? initialSession?.viewMode) === "score");
   const [scoreBlankNonce, setScoreBlankNonce] = useState(0);
+  const [scoreDraftPending, setScoreDraftPending] = useState(false);
   const [capturedExportViewport, setCapturedExportViewport] = useState<{
     camera3D: Camera3DViewState | null;
     staffLiveContentWidthPx?: number;
@@ -4418,7 +4419,10 @@ export function PianoPlayer({
     }
   }, []);
 
+  const getScorePreviewOutput = useCallback(() => transportRef.current?.getOutput(), []);
+
   const handleStartBlankScore = useCallback(() => {
+    setScoreDraftPending(false);
     setScoreBlankNonce((n) => n + 1);
     setScoreEditorMounted(true);
     handleViewModeChange("score");
@@ -4437,9 +4441,13 @@ export function PianoPlayer({
             initialMusicXml={scoreEditorSeedXml}
             projectTitle={projectName}
             projectBpm={pieceBpm}
+            staffZoom={staffZoom}
+            onStaffZoomChange={(zoom) => updateStaffPreference({ staffZoom: zoom })}
             midiInputStatus={midiInputStatus}
             onConnectMidi={() => { void getSharedWebMidiInputManager().requestPermissionFromUserGesture(); }}
             onAuditionNote={handleScoreAuditionNote}
+            getPreviewOutput={getScorePreviewOutput}
+            onDraftChange={setScoreDraftPending}
             onApplyEditedScore={(compiled, opts) => {
               if (onApplyEditedScore) {
                 return onApplyEditedScore(compiled, {
@@ -4898,6 +4906,7 @@ export function PianoPlayer({
     camera3DPreset={camera3DPreset}
     onCamera3DPresetChange={handleCamera3DPresetChange}
     status={status.kind === "error" ? status : needsReplan && rebuildMessage ? { kind: "calculating", message: rebuildMessage } : status}
+    scoreDraftPending={scoreDraftPending}
     busy={busy || needsReplan}
     onOpenMidi={onOpenMidi}
     onOpenBuiltinMelodies={onOpenBuiltinMelodies}

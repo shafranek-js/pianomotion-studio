@@ -603,6 +603,13 @@ export const en: TranslationDictionary = {
     insertRest: "Rest",
     lastMidiEntry: "Last MIDI",
     importWarningsPrefix: "Score editor note:",
+    lossyImportBlocked: "This score has multiple voices on one staff. The editor keeps one voice per staff, so applying changes is disabled to protect the original project. Open a supported score or choose New blank score.",
+    draftNotAppliedStatus: "Score changes not applied",
+    playScore: "Play score preview",
+    stopScore: "Stop score preview",
+    scorePreviewPlaying: "Preview playing",
+    scorePreviewStarting: "Preparing score preview…",
+    scorePreviewUnavailable: "Score preview is unavailable.",
     editorNotReady: "Score editor is still loading. Try again in a moment.",
   },
 };

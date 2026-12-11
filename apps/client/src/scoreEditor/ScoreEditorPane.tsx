@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RiffScore, parseMusicXML, type MusicEditorAPI } from "riffscore";
+import { RiffScore, parseMusicXML, type MusicEditorAPI, type Score } from "riffscore";
 import "riffscore/styles.css";
-import { Check, FilePlus2, Keyboard, RotateCcw, Usb } from "lucide-react";
+import { Check, FilePlus2, Keyboard, Play, RotateCcw, Square, Usb } from "lucide-react";
+import type { PerformanceOutput } from "../audio";
 import { useI18n } from "../i18n";
 import { getSharedWebMidiInputManager, type WebMidiInputStatus } from "../midi";
+import { StaffZoomControls } from "../notation/StaffZoomControls";
+import { getScoreZoomScale } from "../notation/staffZoom";
+import { loadStudioLayoutPreferences, patchStudioLayoutPreferences } from "../studio/layoutPreferences";
+import type { StaffZoomSetting } from "../studio/types";
 import {
   DEFAULT_MIDI_STEP_INPUT_CONFIG,
   MidiStepInputController,
@@ -12,6 +17,9 @@ import {
   type StepInputEditorApi,
 } from "./midiStepInput";
 import { setScoreAuditionHandler } from "./riffscoreToneBridge";
+import { createScorePreviewEvents, type ScorePreviewEvent, type ScorePreviewTransport } from "./scorePreview";
+import { startScorePreview } from "./scorePreviewScheduler";
+import { ScorePlaybackOverlay } from "./ScorePlaybackOverlay";
 import {
   compileEditedScoreToMidi,
   createBlankPianoScoreXml,
@@ -47,8 +55,15 @@ export interface ScoreEditorPaneProps {
   onConnectMidi: () => void;
   /** Plays a single audition note through the active studio SoundFont/Synth output. */
   onAuditionNote?: (pitch: number, durationSeconds: number) => void;
+  /** Uses the studio's selected output when a project is open. */
+  getPreviewOutput?: () => PerformanceOutput | undefined;
+  /** Shared with Performance when supplied; otherwise loaded and saved by this pane. */
+  staffZoom?: StaffZoomSetting;
+  onStaffZoomChange?: (zoom: StaffZoomSetting) => void;
   /** Applies the compiled MusicXML + MIDI back to the studio project. */
   onApplyEditedScore: (compiled: CompiledScoreResult, options: { asNewProject: boolean }) => Promise<void> | void;
+  /** Reports local draft changes without marking the studio project dirty. */
+  onDraftChange?: (hasChanges: boolean) => void;
   /** Whether the studio is currently busy recomputing/saving. */
   busy?: boolean;
 }
@@ -61,6 +76,36 @@ function getRiffScoreApi(): MusicEditorAPI | null {
   return registry?.get(RIFFSCORE_INSTANCE_ID) ?? null;
 }
 
+function hasLossyVoiceWarning(warnings: readonly string[]): boolean {
+  return warnings.some((warning) =>
+    /\bextra\s+voices?\b.*\bstaff\b/i.test(warning) ||
+    /\bmultiple\s+voices?\b.*\bstaff\b/i.test(warning) ||
+    /\bmore than one voice\b/i.test(warning),
+  );
+}
+
+function getImportWarnings(result: { details?: Record<string, unknown> }): string[] {
+  const warnings = result.details?.warnings;
+  return Array.isArray(warnings) ? warnings.filter((warning): warning is string => typeof warning === "string") : [];
+}
+
+function ScoreDraftObserver({ score, onChange }: { score: Score; onChange(): void }) {
+  const previousScoreRef = useRef<string | null>(null);
+  const currentScore = useMemo(() => JSON.stringify(score) ?? "", [score]);
+
+  useEffect(() => {
+    if (previousScoreRef.current === null) {
+      previousScoreRef.current = currentScore;
+      return;
+    }
+    if (previousScoreRef.current === currentScore) return;
+    previousScoreRef.current = currentScore;
+    onChange();
+  }, [currentScore, onChange]);
+
+  return null;
+}
+
 export function ScoreEditorPane({
   isActive,
   sourceKey,
@@ -70,7 +115,11 @@ export function ScoreEditorPane({
   midiInputStatus,
   onConnectMidi,
   onAuditionNote,
+  getPreviewOutput,
+  staffZoom: controlledStaffZoom,
+  onStaffZoomChange,
   onApplyEditedScore,
+  onDraftChange,
   busy = false,
 }: ScoreEditorPaneProps) {
   const { dict } = useI18n();
@@ -93,8 +142,13 @@ export function ScoreEditorPane({
   const [hasUnappliedChanges, setHasUnappliedChanges] = useState(false);
   const [warnings, setWarnings] = useState<string[]>(initialWarnings);
   const [warningsDismissed, setWarningsDismissed] = useState(false);
+  const [hasLossyImport, setHasLossyImport] = useState(() => hasLossyVoiceWarning(initialWarnings));
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
+  const [previewState, setPreviewState] = useState<"idle" | "starting" | "playing">("idle");
+  const [previewEvents, setPreviewEvents] = useState<ScorePreviewEvent[] | null>(null);
+  const [previewTransport, setPreviewTransport] = useState<ScorePreviewTransport | null>(null);
+  const [localStaffZoom, setLocalStaffZoom] = useState<StaffZoomSetting>("auto");
 
   const [midiStepEnabled, setMidiStepEnabled] = useState(DEFAULT_MIDI_STEP_INPUT_CONFIG.enabled);
   const [handRouting, setHandRouting] = useState<MidiHandRouting>(DEFAULT_MIDI_STEP_INPUT_CONFIG.handRouting);
@@ -105,24 +159,155 @@ export function ScoreEditorPane({
   const lastLoadedSourceKeyRef = useRef(sourceKey);
   const suppressBridgeAuditionUntilRef = useRef(0);
   const stepControllerRef = useRef<MidiStepInputController | null>(null);
+  const editorHostRef = useRef<HTMLDivElement>(null);
+  const localStaffZoomTouchedRef = useRef(false);
+  const staffZoom = controlledStaffZoom ?? localStaffZoom;
+  const scoreZoomScale = getScoreZoomScale(staffZoom);
+  const handleStaffZoomChange = useCallback((zoom: StaffZoomSetting) => {
+    if (controlledStaffZoom !== undefined) {
+      onStaffZoomChange?.(zoom);
+      return;
+    }
+    localStaffZoomTouchedRef.current = true;
+    setLocalStaffZoom(zoom);
+    void patchStudioLayoutPreferences({ staffZoom: zoom }).catch(() => {
+      // Keep local zoom responsive if preference persistence is unavailable.
+    });
+  }, [controlledStaffZoom, onStaffZoomChange]);
 
-  // Sync editor when the user opens a different studio project while no unapplied draft is held
+  useEffect(() => {
+    if (controlledStaffZoom !== undefined) return;
+    let cancelled = false;
+    void loadStudioLayoutPreferences()
+      .then((preferences) => {
+        if (!cancelled && !localStaffZoomTouchedRef.current) setLocalStaffZoom(preferences.staffZoom);
+      })
+      .catch(() => {
+        // Keep the readable natural scale if preference loading is unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [controlledStaffZoom]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const handleFullscreenEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable)) return;
+
+      const exitButton = editorHostRef.current?.querySelector<HTMLButtonElement>(
+        '.riff-ScoreEditor--fullscreen button[aria-label="Exit Fullscreen"]',
+      );
+      if (!exitButton) return;
+      if (Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]'))
+        .some((dialog) => dialog.getClientRects().length > 0)) return;
+
+      // Use the editor's existing toggle so Escape and the toolbar share one state.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      exitButton.click();
+    };
+
+    document.addEventListener("keydown", handleFullscreenEscape, true);
+    return () => document.removeEventListener("keydown", handleFullscreenEscape, true);
+  }, [isActive]);
+
+  const reportDraftChange = useCallback((hasChanges: boolean) => {
+    setHasUnappliedChanges(hasChanges);
+    onDraftChange?.(hasChanges);
+  }, [onDraftChange]);
+  const previewAbortControllerRef = useRef<AbortController | null>(null);
+  const previewFollowStopRef = useRef<((resetScroll?: boolean) => void) | null>(null);
+  const handleFollowControllerChange = useCallback((stop: ((resetScroll?: boolean) => void) | null) => {
+    previewFollowStopRef.current = stop;
+  }, []);
+
+  const handleStopPreview = useCallback(() => {
+    previewAbortControllerRef.current?.abort();
+  }, []);
+
+  const handleRiffScoreChanged = useCallback(() => {
+    handleStopPreview();
+    reportDraftChange(true);
+    setErrorMessage(null);
+  }, [handleStopPreview, reportDraftChange]);
+
+  const handlePlayPreview = useCallback(async () => {
+    if (!isActive || applying || busy || previewAbortControllerRef.current) return;
+    setErrorMessage(null);
+    setPreviewState("starting");
+    const abortController = new AbortController();
+    previewAbortControllerRef.current = abortController;
+    const finish = (error?: unknown, completedNaturally = false) => {
+      if (previewAbortControllerRef.current !== abortController) return;
+      if (completedNaturally) previewFollowStopRef.current?.(true);
+      previewAbortControllerRef.current = null;
+      abortController.signal.removeEventListener("abort", onAbort);
+      setPreviewState("idle");
+      setPreviewEvents(null);
+      setPreviewTransport(null);
+      if (error) setErrorMessage(`${labels.scorePreviewUnavailable} ${error instanceof Error ? error.message : String(error)}`);
+    };
+    const onAbort = () => finish();
+    abortController.signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      const api = getRiffScoreApi();
+      if (!api) throw new Error(labels.editorNotReady);
+      const exportedXml = api.export("musicxml");
+      const compiled = compileEditedScoreToMidi(
+        exportedXml,
+        isNewBlankDraft ? labels.newStudyTitle : projectTitle,
+      );
+      const events = createScorePreviewEvents(compiled.canonicalScore, api.getScore());
+      setPreviewEvents(events);
+      await startScorePreview({
+        events,
+        getOutput: getPreviewOutput,
+        signal: abortController.signal,
+        onComplete: () => finish(undefined, true),
+        onError: finish,
+        onTransportStart: (transport) => {
+          if (previewAbortControllerRef.current !== abortController || abortController.signal.aborted) return;
+          setPreviewTransport(transport);
+        },
+      });
+      if (previewAbortControllerRef.current === abortController) setPreviewState("playing");
+    } catch (error: unknown) {
+      finish(error);
+    }
+  }, [applying, busy, getPreviewOutput, isActive, isNewBlankDraft, labels.editorNotReady, labels.newStudyTitle, labels.scorePreviewUnavailable, projectTitle]);
+
+  useEffect(() => {
+    if (!isActive) handleStopPreview();
+  }, [handleStopPreview, isActive]);
+
+  useEffect(() => () => {
+    const pendingPreview = previewAbortControllerRef.current;
+    previewAbortControllerRef.current = null;
+    pendingPreview?.abort();
+  }, []);
+
+  // Reset the local draft only after the parent commits a different score session.
   useEffect(() => {
     if (lastLoadedSourceKeyRef.current === sourceKey) return;
     lastLoadedSourceKeyRef.current = sourceKey;
+    handleStopPreview();
     setSeedXml(preparedXml);
     setIsNewBlankDraft(false);
-    setHasUnappliedChanges(false);
+    reportDraftChange(false);
     setWarnings(initialWarnings);
     setWarningsDismissed(false);
+    setHasLossyImport(hasLossyVoiceWarning(initialWarnings));
     setErrorMessage(null);
     setLastEnteredText(null);
     setSessionNonce((n) => n + 1);
-  }, [sourceKey, preparedXml, initialWarnings]);
+  }, [sourceKey, preparedXml, initialWarnings, reportDraftChange, handleStopPreview]);
 
   // Route RiffScore's Tone bridge audition to our studio piano output, suppressing echo during physical MIDI input
   useEffect(() => {
-    if (!onAuditionNote) {
+    if (!onAuditionNote || !isActive) {
       setScoreAuditionHandler(null);
       return;
     }
@@ -133,9 +318,9 @@ export function ScoreEditorPane({
     return () => {
       setScoreAuditionHandler(null);
     };
-  }, [onAuditionNote]);
+  }, [isActive, onAuditionNote]);
 
-  // Track edits made inside RiffScore so the Apply button reflects dirty state
+  // Track import warnings here; ScoreDraftObserver reports reactive score edits.
   useEffect(() => {
     let unsub: (() => void) | null = null;
     let disposed = false;
@@ -146,14 +331,12 @@ export function ScoreEditorPane({
         timer = window.setTimeout(attach, 80);
         return;
       }
-      let seenInitial = false;
-      unsub = api.on("score", () => {
-        if (!seenInitial) {
-          seenInitial = true;
-          return;
-        }
-        setHasUnappliedChanges(true);
-        setErrorMessage(null);
+      unsub = api.on("operation", (result) => {
+        if (result.method !== "import" || !result.ok) return;
+        const importWarnings = getImportWarnings(result);
+        setWarnings(importWarnings);
+        setWarningsDismissed(false);
+        setHasLossyImport(hasLossyVoiceWarning(importWarnings));
       });
     };
     let timer = window.setTimeout(attach, 40);
@@ -176,7 +359,7 @@ export function ScoreEditorPane({
       },
       onCommitted: ({ pitches }) => {
         suppressBridgeAuditionUntilRef.current = performance.now() + 80;
-        setHasUnappliedChanges(true);
+        reportDraftChange(true);
         setErrorMessage(null);
         setLastEnteredText(pitches.join(" + "));
       },
@@ -188,7 +371,7 @@ export function ScoreEditorPane({
         stepControllerRef.current = null;
       }
     };
-  }, [isActive, midiStepEnabled, handRouting, stepDuration, stepDotted]);
+  }, [isActive, midiStepEnabled, handRouting, stepDuration, stepDotted, reportDraftChange]);
 
   useEffect(() => {
     if (!isActive || !midiStepEnabled) return;
@@ -204,6 +387,7 @@ export function ScoreEditorPane({
   }, [isActive, midiStepEnabled]);
 
   const handleCreateBlank = useCallback(() => {
+    handleStopPreview();
     const blankXml = createBlankPianoScoreXml({
       title: labels.newStudyTitle,
       bpm: 100,
@@ -213,24 +397,27 @@ export function ScoreEditorPane({
     });
     setSeedXml(blankXml);
     setIsNewBlankDraft(true);
-    setHasUnappliedChanges(true);
+    reportDraftChange(true);
     setWarnings([]);
     setWarningsDismissed(true);
+    setHasLossyImport(false);
     setErrorMessage(null);
     setLastEnteredText(null);
     setSessionNonce((n) => n + 1);
-  }, [labels.newStudyTitle]);
+  }, [handleStopPreview, labels.newStudyTitle, reportDraftChange]);
 
   const handleResetToProject = useCallback(() => {
+    handleStopPreview();
     setSeedXml(preparedXml);
     setIsNewBlankDraft(false);
-    setHasUnappliedChanges(false);
+    reportDraftChange(false);
     setWarnings(initialWarnings);
     setWarningsDismissed(false);
+    setHasLossyImport(hasLossyVoiceWarning(initialWarnings));
     setErrorMessage(null);
     setLastEnteredText(null);
     setSessionNonce((n) => n + 1);
-  }, [preparedXml, initialWarnings]);
+  }, [handleStopPreview, preparedXml, initialWarnings, reportDraftChange]);
 
   const handleApply = useCallback(async () => {
     if (applying || busy) return;
@@ -239,6 +426,12 @@ export function ScoreEditorPane({
       setErrorMessage(labels.editorNotReady);
       return;
     }
+    if (hasLossyImport || (api.result.method === "import" && hasLossyVoiceWarning(getImportWarnings(api.result)))) {
+      setHasLossyImport(true);
+      setErrorMessage(labels.lossyImportBlocked);
+      return;
+    }
+    handleStopPreview();
     setErrorMessage(null);
     setApplying(true);
     try {
@@ -248,19 +441,17 @@ export function ScoreEditorPane({
         isNewBlankDraft ? labels.newStudyTitle : projectTitle,
       );
       await onApplyEditedScore(compiled, { asNewProject: isNewBlankDraft });
-      setHasUnappliedChanges(false);
-      setIsNewBlankDraft(false);
     } catch (error: unknown) {
       setErrorMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setApplying(false);
     }
-  }, [applying, busy, isNewBlankDraft, labels.editorNotReady, labels.newStudyTitle, onApplyEditedScore, projectTitle]);
+  }, [applying, busy, handleStopPreview, hasLossyImport, isNewBlankDraft, labels.editorNotReady, labels.lossyImportBlocked, labels.newStudyTitle, onApplyEditedScore, projectTitle]);
 
   const handleInsertRest = useCallback(() => {
     stepControllerRef.current?.insertRest();
-    setHasUnappliedChanges(true);
-  }, []);
+    reportDraftChange(true);
+  }, [reportDraftChange]);
 
   const riffConfig = useMemo(
     () => ({
@@ -269,7 +460,7 @@ export function ScoreEditorPane({
         showFooter: true,
         showScoreTitle: true,
         showBackground: true,
-        scale: 1,
+        scale: scoreZoomScale,
         theme: "DARK" as const,
         themeOverrides: {
           accent: "#73d4bc",
@@ -311,7 +502,7 @@ export function ScoreEditorPane({
             measureCount: 4,
           },
     }),
-    [isActive, isNewBlankDraft, labels.newStudyTitle, projectBpm, projectTitle, seedXml],
+    [isActive, isNewBlankDraft, labels.newStudyTitle, projectBpm, projectTitle, scoreZoomScale, seedXml],
   );
 
   const midiConnected = Boolean(
@@ -330,6 +521,7 @@ export function ScoreEditorPane({
     <section
       className={styles.root}
       data-testid="score-editor-pane"
+      data-score-editor-active={isActive ? "true" : "false"}
       aria-label={labels.title}
     >
       <div className={styles.studioBar} role="toolbar" aria-label={labels.toolbarLabel}>
@@ -339,12 +531,39 @@ export function ScoreEditorPane({
             id="score-editor-apply-btn"
             className={styles.btnPrimary}
             onClick={() => void handleApply()}
-            disabled={applying || busy}
+            disabled={applying || busy || hasLossyImport}
           >
             <Check size={14} aria-hidden="true" />
             <span>{applying ? labels.applying : labels.applyToStudio}</span>
             {hasUnappliedChanges && <span className={styles.dirtyDot} aria-hidden="true" />}
           </button>
+          <button
+            type="button"
+            id="score-editor-play-btn"
+            data-testid="score-editor-play-btn"
+            className={styles.btn}
+            onClick={() => void handlePlayPreview()}
+            disabled={!isActive || applying || busy || previewState !== "idle"}
+            aria-label={labels.playScore}
+          >
+            <Play size={14} aria-hidden="true" />
+            <span>{labels.playScore}</span>
+          </button>
+          <button
+            type="button"
+            id="score-editor-stop-btn"
+            data-testid="score-editor-stop-btn"
+            className={styles.btn}
+            onClick={handleStopPreview}
+            disabled={previewState === "idle"}
+            aria-label={labels.stopScore}
+          >
+            <Square size={13} aria-hidden="true" />
+            <span>{labels.stopScore}</span>
+          </button>
+          <span className={styles.previewStatus} aria-live="polite" data-testid="score-editor-playback-status">
+            {previewState === "starting" ? labels.scorePreviewStarting : previewState === "playing" ? labels.scorePreviewPlaying : ""}
+          </span>
           <button
             type="button"
             id="score-editor-new-btn"
@@ -365,6 +584,12 @@ export function ScoreEditorPane({
             <RotateCcw size={14} aria-hidden="true" />
             <span>{labels.resetToProject}</span>
           </button>
+          <StaffZoomControls
+            zoom={staffZoom}
+            effectiveZoom={scoreZoomScale}
+            onZoomChange={handleStaffZoomChange}
+            standaloneDark
+          />
         </div>
 
         <span className={styles.divider} aria-hidden="true" />
@@ -470,6 +695,12 @@ export function ScoreEditorPane({
         </div>
       )}
 
+      {hasLossyImport && (
+        <div className={styles.bannerWarn} role="alert" data-testid="score-editor-lossy-import-warning">
+          {labels.lossyImportBlocked}
+        </div>
+      )}
+
       {warnings.length > 0 && !warningsDismissed && (
         <div className={styles.bannerWarn} role="status" data-testid="score-editor-warnings">
           <span>
@@ -486,11 +717,20 @@ export function ScoreEditorPane({
         </div>
       )}
 
-      <div className={styles.editorHost} data-testid="score-editor-host">
+      <div ref={editorHostRef} className={styles.editorHost} data-testid="score-editor-host">
         <RiffScore
           key={`${sourceKey}:${sessionNonce}`}
           id={RIFFSCORE_INSTANCE_ID}
           config={riffConfig}
+          renderOverlay={(context) => previewEvents && previewTransport
+            ? <ScorePlaybackOverlay
+              events={previewEvents}
+              transport={previewTransport}
+              onFollowControllerChange={handleFollowControllerChange}
+              {...context}
+            />
+            : null}
+          renderControls={(controls) => <ScoreDraftObserver score={controls.score} onChange={handleRiffScoreChanged} />}
         />
       </div>
     </section>

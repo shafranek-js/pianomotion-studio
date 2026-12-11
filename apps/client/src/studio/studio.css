@@ -645,6 +645,9 @@ body:has(.studio-shell) {
   background: var(--studio-bg);
 }
 
+/* RiffScore fullscreen is fixed inside this stacking context; lift it above the header only while active. */
+.studio-main:has([data-score-editor-active="true"] .riff-ScoreEditor--fullscreen) { z-index: 20; }
+
 .studio-workspace {
   min-width: 0;
   min-height: 0;
@@ -926,6 +929,7 @@ body:has(.studio-shell) {
 .studio-preference-warning { color: #e7ba7b; white-space: nowrap; }
 .studio-status-spacer { flex: 1 1 auto; }
 .studio-status-label { color: #66717d; white-space: nowrap; }
+.studio-status-draft { color: #e3bd7d; white-space: nowrap; }
 .studio-footer-addon { display: flex; min-width: 0; align-items: center; }
 
 .studio-release-disclosure { position: relative; display: flex; align-items: center; }
