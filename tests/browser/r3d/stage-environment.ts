@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { PianoScene3D, type Camera3DPreset } from "../../../apps/client/src/render3d/pianoScene3d";
+import { PianoScene3D, type Camera3DPreset, type Camera3DViewState } from "../../../apps/client/src/render3d/pianoScene3d";
 import type { Keyboard3DView } from "../../../apps/client/src/render3d/keyboard3dView";
 import type { StageAppearance } from "../../../apps/client/src/settings/stageAppearance";
 
@@ -34,6 +34,7 @@ declare global {
       canvasSize(): { width: number; height: number };
       webgl(): { version: string; contextLost: boolean };
       keyCount(): number;
+      cameraView(): Camera3DViewState;
       keyboardBounds(): { x: number; y: number; width: number; height: number; insideViewport: boolean };
       setAppearance(appearance: StageAppearance): StageDiagnostics;
       setView(view: Camera3DPreset | "overview" | "room"): void;
@@ -111,7 +112,11 @@ async function initialize(): Promise<void> {
   canvas.setAttribute("aria-label", "Fixed viewport real 3D stage environment");
   host.append(canvas);
 
-  const scene = new PianoScene3D(host, { canvas, fixedViewport: { width, height, resolution: 1 } });
+  const interactive = new URLSearchParams(location.search).has("interactive");
+  const scene = new PianoScene3D(host, interactive ? { canvas } : {
+    canvas, fixedViewport: { width, height, resolution: 1 },
+  });
+  if (interactive) scene.setVisible(true);
   const internals = scene as unknown as SceneInternals;
   const sampleCanvas = document.createElement("canvas");
   sampleCanvas.width = width;
@@ -140,6 +145,7 @@ async function initialize(): Promise<void> {
       };
     },
     keyCount: () => internals.keyboard3D.keysByPitch.size,
+    cameraView: () => scene.getCameraViewState(),
     keyboardBounds() {
       const box = new THREE.Box3().setFromObject(internals.keyboard3D.group);
       assert(!box.isEmpty(), "The production keyboard geometry should have visible bounds");

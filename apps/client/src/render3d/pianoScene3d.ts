@@ -1951,6 +1951,39 @@ export class PianoScene3D {
   }
 
   private setupPointerEvents(): void {
+    const controls = this.controls;
+    let savedAzimuthLimits: { min: number; max: number } | null = null;
+    const restorePitchOnlyRightDragAzimuth = () => {
+      if (!controls || !savedAzimuthLimits) return;
+      controls.minAzimuthAngle = savedAzimuthLimits.min;
+      controls.maxAzimuthAngle = savedAzimuthLimits.max;
+      savedAzimuthLimits = null;
+    };
+    const beginPitchOnlyRightDrag = (event: PointerEvent) => {
+      if (
+        !controls ||
+        !controls.enabled ||
+        savedAzimuthLimits ||
+        event.pointerType !== "mouse" ||
+        event.button !== 2 ||
+        !event.shiftKey
+      ) return;
+
+      savedAzimuthLimits = {
+        min: controls.minAzimuthAngle,
+        max: controls.maxAzimuthAngle,
+      };
+      const azimuth = controls.getAzimuthalAngle();
+      controls.minAzimuthAngle = azimuth;
+      controls.maxAzimuthAngle = azimuth;
+    };
+    if (controls) {
+      // OrbitControls maps Shift + right-drag to rotation. Pin only its
+      // azimuth for this gesture so vertical motion still changes pitch.
+      this.canvas.addEventListener("pointerdown", beginPitchOnlyRightDrag, true);
+      controls.addEventListener("end", restorePitchOnlyRightDragAzimuth);
+    }
+
     const poseMarkerPointerDown = (e: PointerEvent) => {
       if (!this.poseEditActive || e.button !== 0 || this.poseMarkers.size === 0) return;
       const rect = this.canvas.getBoundingClientRect();
@@ -2055,6 +2088,11 @@ export class PianoScene3D {
     ];
     this.pointerListenerCleanup = () => {
       this.canvas.removeEventListener("pointerdown", poseMarkerPointerDown, true);
+      if (controls) {
+        this.canvas.removeEventListener("pointerdown", beginPitchOnlyRightDrag, true);
+        controls.removeEventListener("end", restorePitchOnlyRightDragAzimuth);
+        restorePitchOnlyRightDragAzimuth();
+      }
       for (const [type, listener] of listeners) this.canvas.removeEventListener(type, listener);
       if (typeof window !== "undefined") window.removeEventListener("blur", releaseAllPointers);
       this.pointerListenerCleanup = null;

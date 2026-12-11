@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { resolve } from "node:path";
+import type { Camera3DViewState } from "../../apps/client/src/render3d/pianoScene3d";
 import {
   committedStudioSettings,
   loadStudioSong,
@@ -38,6 +39,7 @@ declare global {
       canvasSize(): { width: number; height: number };
       webgl(): { version: string; contextLost: boolean };
       keyCount(): number;
+      cameraView(): Camera3DViewState;
       keyboardBounds(): { x: number; y: number; width: number; height: number; insideViewport: boolean };
       setAppearance(appearance: StageAppearance): StageDiagnostics;
       setView(view: "concert" | "overhead" | "pov" | "side_arch" | "overview" | "room"): void;
@@ -63,6 +65,66 @@ type PlayerSnapshotProbe = {
 };
 
 const harnessFile = resolve(process.cwd(), "tests/browser/r3d/stage-environment.html").replaceAll("\\", "/");
+
+test("Shift and right drag tilt the 3D camera without turning it sideways", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/@fs/${harnessFile}?interactive`);
+  await page.waitForFunction(() => Boolean(window.__stageEnvironment || window.__stageEnvironmentError));
+  expect(await page.evaluate(() => window.__stageEnvironmentError ?? null)).toBeNull();
+  const canvas = page.locator("#stage-scene-host canvas");
+  await expect(canvas).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height * 0.4;
+  const readCamera = () => page.evaluate(() => {
+    const { position, target } = window.__stageEnvironment!.cameraView();
+    const x = position[0] - target[0];
+    const y = position[1] - target[1];
+    const z = position[2] - target[2];
+    return { target, azimuth: Math.atan2(x, z), tilt: Math.atan2(y, Math.hypot(x, z)) };
+  });
+  const start = await readCamera();
+  await canvas.screenshot({ path: info.outputPath("camera-before.png") });
+  await page.mouse.move(centerX, centerY);
+  await page.keyboard.down("Shift");
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(centerX + 90, centerY);
+  const horizontal = await readCamera();
+  expect(horizontal.azimuth).toBeCloseTo(start.azimuth, 6);
+  expect(horizontal.tilt).toBeCloseTo(start.tilt, 6);
+
+  await page.mouse.move(centerX + 135, centerY + 45);
+  const tilted = await readCamera();
+  expect(tilted.azimuth).toBeCloseTo(start.azimuth, 6);
+  expect(tilted.tilt).toBeGreaterThan(start.tilt + 0.1);
+  expect(tilted.target).toEqual(start.target);
+  await canvas.screenshot({ path: info.outputPath("camera-tilted.png") });
+
+  await page.mouse.move(centerX + 160, centerY);
+  const reversed = await readCamera();
+  expect(reversed.azimuth).toBeCloseTo(start.azimuth, 6);
+  expect(reversed.tilt).toBeCloseTo(start.tilt, 6);
+  await page.mouse.up({ button: "right" });
+  await page.keyboard.up("Shift");
+
+  await page.mouse.move(centerX, centerY);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(centerX + 90, centerY);
+  await page.mouse.up({ button: "right" });
+  const panned = await readCamera();
+  expect(panned.target).not.toEqual(start.target);
+  expect(panned.azimuth).toBeCloseTo(start.azimuth, 6);
+  expect(panned.tilt).toBeCloseTo(start.tilt, 6);
+
+  await page.mouse.move(centerX, centerY);
+  await page.keyboard.down("Control");
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(centerX + 90, centerY);
+  await page.mouse.up({ button: "right" });
+  await page.keyboard.up("Control");
+  const rotated = await readCamera();
+  expect(Math.abs(rotated.azimuth - panned.azimuth)).toBeGreaterThan(0.1);
+});
 
 test("active 3D notes glow only during their timed intervals and recover after seek", async ({ page }, info) => {
   test.setTimeout(90_000);
