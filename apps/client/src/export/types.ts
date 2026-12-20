@@ -1,4 +1,5 @@
 import type { PerformancePlan, SongDocument, M1KeyStyle, MotionPlan, FingeringPlan, M1RawBaseline, ProjectSourceContext, ResourceDescriptor } from "@handthesia/contracts";
+import type { AccompanimentPlan } from "../audio/accompaniment";
 import type { DecodedAudioRecording } from "../audio";
 import type { AppSettings } from "../settings";
 import type { PianistProfile } from "../profiles";
@@ -23,8 +24,13 @@ export interface VideoExportOptions {
   speed: number;
   format?: "mp4" | "webm";
   includeAudio: boolean;
-  audioSource: "synth" | "soundfont" | "recording" | "none";
-  tailSeconds?: number; // default 1.5s VIDEO_TAIL_S
+  audioFormat?: "wav" | "flac";
+  audioBits?: 16 | 24;
+  audioRate?: 44100 | 48000;
+  loudness?: "normalize" | "playback" | "custom";
+  gainDb?: number;
+  audioSource: "lune" | "synth" | "soundfont" | "recording" | "none";
+  tailSeconds?: number; // Explicit fixed tail. Synthesized mixes default to measured decay.
   /** Tests may force the bounded in-memory output. Normal exports use a save-file stream when available. */
   outputMode?: "auto" | "file" | "bounded-blob";
   /** Override the normal 128 MiB Blob cap for focused unit tests only. */
@@ -115,6 +121,9 @@ export interface ExportSceneDataSource {
   keyStyle: M1KeyStyle;
   profile: PianistProfile;
   settings: AppSettings;
+  accompanimentPlan?: AccompanimentPlan | null;
+  accompanimentEnabled?: boolean;
+  accompanimentVolume?: number;
   audioRecording?: DecodedAudioRecording | null;
   audioOffset?: number;
 }
@@ -128,7 +137,8 @@ export interface ExportSourceIdentity {
   rawBaseline: M1RawBaseline;
   sourceContext: ProjectSourceContext;
   resource: ResourceDescriptor;
-  activeOutputId: "synth" | "soundfont" | "webmidi";
+  activeLuneQuality?: "compact" | "full" | null;
+  activeOutputId: "lune" | "synth" | "soundfont" | "webmidi";
   soundFontAssetId: string | null;
   /** Immutable loaded SF2 file retained by reference for this export; never written to a project package. */
   soundFontAssetBlob?: Blob | null;

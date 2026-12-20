@@ -51,11 +51,17 @@ export interface RestoredPianoVoice {
   heldBySostenuto: boolean;
   sustainedBySustain: boolean;
   softPedalAtPress: boolean;
+  /** Age of the held sample at the restored playhead, when available. */
+  elapsedSeconds?: number;
+  pressTimeSeconds?: number;
 }
+
+export type PedalValueState = Readonly<Record<64 | 66 | 67, number>>;
 
 export interface PianoSamplerRestoreState {
   voices: readonly RestoredPianoVoice[];
   pedals: Readonly<PedalState>;
+  pedalValues?: PedalValueState;
 }
 
 export type PianoTimbre = "acoustic" | "bright" | "warm";

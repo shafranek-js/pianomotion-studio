@@ -2,7 +2,7 @@ import { useMemo, type ReactNode, type ChangeEvent } from "react";
 import { checkPianoPlayability } from "@handthesia/engine-ts";
 import type { M1AnalyzeMidiResult, M1KeyStyle } from "@handthesia/contracts";
 import type { PianistProfile } from "../profiles";
-import type { AppSettings, CalculationEngine, SkinStyleSetting } from "../settings";
+import type { AppSettings, CalculationEngine, PlaybackOverrides, SkinStyleSetting } from "../settings/types";
 import { normalizeStageAppearance, type StageAppearance, type StagePreset, type StageQuality } from "../settings/stageAppearance";
 import { useI18n } from "../i18n";
 import type { DecodedAudioRecording } from "../audio/recording/audioDecoder";
@@ -27,6 +27,9 @@ export interface StudioInspectorProps {
   audioRecording: DecodedAudioRecording | null;
   audioOffset: number;
   audioOutputLabel?: string;
+  playbackOverrides?: PlaybackOverrides;
+  onPlaybackOverridesChange?(patch: PlaybackOverrides): void;
+  onHallChange?(patch: Partial<Pick<AppSettings, "hallEnabled" | "pianoHall" | "backingHall">>): void;
   midiInputStatus?: WebMidiInputStatus | null;
   onConnectMidi?(): void;
   onMidiInputDeviceChange?(deviceId: string | null): void;
@@ -231,6 +234,65 @@ export function StudioInspector(props: StudioInspectorProps) {
     <section className={styles.content} aria-label={dict.inspector.audioSettings}>
       <h2 className={styles.heading}>{dict.inspector.audioTitle}</h2>
       {props.audioOutputLabel && <p role="status" className={styles.hint}>{props.audioOutputLabel}</p>}
+      {props.onHallChange && (
+        <section className={styles.stageAppearance} aria-label="Acoustics">
+          <label className={styles.checkboxRow}>
+            <span>Concert Hall</span>
+            <input type="checkbox" checked={props.settings.hallEnabled}
+              onChange={event => props.onHallChange?.({ hallEnabled: event.currentTarget.checked })} />
+          </label>
+          {(["pianoHall", "backingHall"] as const).map(key => {
+            const percent = Math.round(props.settings[key] * 100);
+            const label = key === "pianoHall" ? "Piano reverb" : "Backing reverb";
+            return (
+              <label key={key} className={styles.field}>
+                <span className={styles.rangeHeading}><span>{label}</span><output>{percent}%</output></span>
+                <input type="range" min={0} max={100} value={percent} aria-label={label}
+                  disabled={!props.settings.hallEnabled}
+                  onChange={event => props.onHallChange?.({ [key]: event.currentTarget.valueAsNumber / 100 })} />
+              </label>
+            );
+          })}
+        </section>
+      )}
+      {props.onPlaybackOverridesChange && (
+        <section className={styles.stageAppearance} aria-label="Project piano playback">
+          <h3 className={styles.subheading}>Project piano playback</h3>
+          <label className={styles.field}>
+            <span>Hammer voicing</span>
+            <select aria-label="Project hammer voicing"
+              value={props.playbackOverrides?.hammerVoicing ?? "global"}
+              onChange={event => props.onPlaybackOverridesChange?.({
+                hammerVoicing: event.currentTarget.value === "global" ? undefined : event.currentTarget.value as AppSettings["hammerVoicing"],
+              })}>
+              <option value="global">Use global ({props.settings.hammerVoicing})</option>
+              <option value="warm">Warm</option>
+              <option value="natural">Natural</option>
+              <option value="bright">Bright</option>
+              <option value="brilliant">Brilliant</option>
+            </select>
+          </label>
+          <label className={styles.field}>
+            <span>Continuous sustain pedal</span>
+            <select aria-label="Project continuous sustain pedal"
+              value={props.playbackOverrides?.continuousPedal === undefined
+                ? "global" : props.playbackOverrides.continuousPedal ? "on" : "off"}
+              onChange={event => props.onPlaybackOverridesChange?.({
+                continuousPedal: event.currentTarget.value === "global" ? undefined : event.currentTarget.value === "on",
+              })}>
+              <option value="global">Use global ({props.settings.continuousPedal ? "on" : "off"})</option>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+          {(props.playbackOverrides?.hammerVoicing !== undefined || props.playbackOverrides?.continuousPedal !== undefined) && (
+            <button type="button" className={styles.secondaryButton}
+              onClick={() => props.onPlaybackOverridesChange?.({ hammerVoicing: undefined, continuousPedal: undefined })}>
+              Reset to global preferences
+            </button>
+          )}
+        </section>
+      )}
       {props.onConnectMidi && (
         <section className={styles.stageAppearance} aria-label="MIDI input">
           <h3 className={styles.subheading}>MIDI input</h3>

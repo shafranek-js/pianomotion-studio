@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FingeringPlan, M1RawBaseline, M1ReplanDocumentResult, PerformancePlan, ResourceDescriptor, SongDocument } from "@handthesia/contracts";
+import { computeSha256Hex } from "../audio/soundfont/soundfontAssetStore";
 import { DEFAULT_PROFILE } from "../profiles";
 import { getSettings } from "../settings";
 import { BoundedBlobAccumulator, MAX_VIDEO_BLOB_BYTES, createFileVideoSink, type SaveFileHandleLike } from "./videoExportSink";
@@ -100,7 +101,8 @@ describe("video export foundations", () => {
 
   it("freezes DTOs, MIDI, SoundFont, recording channels, and options before asynchronous work", () => {
     const source = makeSource();
-    const snapshot = freezeVideoExportSnapshot(source, options);
+    expect(freezeVideoExportSnapshot(source, options).audioRecording).toBeNull();
+    const snapshot = freezeVideoExportSnapshot(source, { ...options, audioSource: "recording" });
     const originalBytes = new Uint8Array(source.sourceIdentity!.originalMidiBytes);
     const originalSoundFont = new Uint8Array(source.sourceIdentity!.soundFontAssetBytes!);
     originalBytes[0] = 99;
@@ -114,7 +116,7 @@ describe("video export foundations", () => {
     expect(new Uint8Array(snapshot.sourceIdentity.soundFontAssetBytes!)[0]).toBe(8);
     expect(snapshot.audioRecording!.buffer.getChannelData(0)[0]).toBe(0.25);
     expect(snapshot.audioRecording!.peaks[0]).toBeCloseTo(0.1, 6);
-    expect(snapshot.options).toEqual(options);
+    expect(snapshot.options).toEqual({ ...options, audioSource: "recording" });
     expect(snapshot.sourceIdentity.originalMidiBytes).not.toBe(source.sourceIdentity!.originalMidiBytes);
     expect(snapshot.performancePlan).not.toBe(source.performancePlan);
     expect(snapshot.performancePlan.events).not.toBe(source.performancePlan.events);
@@ -145,6 +147,37 @@ describe("video export foundations", () => {
     expect(() => freezeVideoExportSnapshot(source, options)).toThrow(/saved project revision/i);
   });
 
+  it("exports a frozen stereo WAV without video codecs, and reports mismatched engines and cancellation", async () => {
+    const source = makeSource();
+    const identity = source.sourceIdentity!;
+    identity.originalMidiBytes = new Uint8Array([
+      77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224, 77, 84, 114, 107,
+      0, 0, 0, 12, 0, 0x90, 60, 90, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0,
+    ]).buffer;
+    identity.resource.byteLength = identity.originalMidiBytes.byteLength;
+    const sha = await computeSha256Hex(identity.originalMidiBytes);
+    identity.resource.sha256 = sha;
+    identity.rawBaseline.inputSha256 = sha;
+    source.settings = { ...source.settings, leadInSeconds: -2, hallEnabled: false };
+    const exporter = new VideoExporter();
+    const request = { ...options, audioSource: "synth" as const, tailSeconds: undefined };
+    const pending = exporter.exportAudio(source, request);
+    source.document.title = "Renamed";
+    request.speed = 2;
+    const result = await pending;
+    expect(result.filename).toBe("Frozen_source.wav");
+    expect(result.mimeType).toBe("audio/wav");
+    expect(result.boundedBlob?.size).toBe(44 + 44100 * 4 * (2 + 1 + 1.5));
+    const data = new DataView(await result.boundedBlob!.arrayBuffer());
+    expect(data.getUint16(22, true)).toBe(2);
+    expect(data.getUint32(24, true)).toBe(44100);
+    await expect(exporter.exportAudio(source, { ...request, audioSource: "lune" })).rejects.toThrow(/no longer active/);
+    const cancelled = exporter.exportAudio(source, request);
+    exporter.cancel();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    expect(exporter.isRunning()).toBe(false);
+  });
+
   it("requires a real WebCodecs video encoder and never selects MediaRecorder", async () => {
     expect(getSupportedVideoMimeType("mp4")).toBe("video/mp4");
     expect(getSupportedVideoMimeType("webm")).toBe("video/webm");
@@ -161,6 +194,8 @@ describe("video export foundations", () => {
     output.write(4, new Uint8Array([5, 6, 7, 8]));
     output.write(0, new Uint8Array([1, 2, 3, 4]));
     const blob = output.finalize();
+    expect(output.finalize()).toBe(blob);
+    expect(() => output.write(0, new Uint8Array([9]))).toThrow(/finalized/);
     expect(blob.size).toBe(8);
     expect(Array.from(new Uint8Array(await blob.arrayBuffer()))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(output.size).toBe(8);

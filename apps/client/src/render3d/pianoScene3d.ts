@@ -84,6 +84,8 @@ interface CameraPose {
 export interface PianoScene3DOptions {
   canvas?: HTMLCanvasElement;
   fixedViewport?: { width: number; height: number; resolution: 1 };
+  /** Release the WebGL context on teardown even when the canvas is caller-owned. */
+  releaseContextOnDestroy?: boolean;
   onContextLost?: (error: Error) => void;
   onContextRestored?: () => void;
   /** Select the initial visible model before constructing either hand rig. */
@@ -386,6 +388,7 @@ export class PianoScene3D {
   private stage3D: PianoStage3D | null = null;
   private readonly fixedViewport: PianoScene3DOptions["fixedViewport"];
   private readonly ownsCanvas: boolean;
+  private readonly releaseContextOnDestroy: boolean;
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
   private readonly noteTimeIndex = new NoteTimeIndex();
@@ -467,6 +470,7 @@ export class PianoScene3D {
       : 2;
     this.fixedViewport = options.fixedViewport;
     this.ownsCanvas = options.canvas === undefined;
+    this.releaseContextOnDestroy = this.ownsCanvas || options.releaseContextOnDestroy === true;
     this.onContextLost = options.onContextLost;
     this.onContextRestored = options.onContextRestored;
     if (this.fixedViewport && (
@@ -606,10 +610,10 @@ export class PianoScene3D {
     }
     this.envMapRenderTarget = null;
     this.envMapTexture = null;
-    if (this.ownsCanvas && typeof this.renderer.forceContextLoss === "function") {
+    this.renderer.dispose();
+    if (this.releaseContextOnDestroy && typeof this.renderer.forceContextLoss === "function") {
       this.renderer.forceContextLoss();
     }
-    this.renderer.dispose();
     if (this.ownsCanvas) this.renderer.domElement.remove();
   }
 
@@ -2133,10 +2137,10 @@ export class PianoScene3D {
     }
     this.envMapRenderTarget = null;
     this.envMapTexture = null;
-    if (this.ownsCanvas && typeof this.renderer.forceContextLoss === "function") {
+    this.renderer.dispose();
+    if (this.releaseContextOnDestroy && typeof this.renderer.forceContextLoss === "function") {
       this.renderer.forceContextLoss();
     }
-    this.renderer.dispose();
     if (this.ownsCanvas) this.canvas.remove();
   }
 }

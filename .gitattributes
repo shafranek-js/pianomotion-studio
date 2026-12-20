@@ -8,3 +8,7 @@ tests/fixtures/midi/synthetic-invalid-non-midi.mid -text
 builtin_melodies/midi/** -text
 
 assets/soundfonts/*.sf3 -text
+# Lune II asset hashes are byte-exact across Windows and Linux checkouts.
+apps/client/public/lune/*.mp3 -text
+apps/client/public/lune/*.wav -text
+apps/client/public/lune/layers.json -text

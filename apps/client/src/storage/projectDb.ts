@@ -20,6 +20,8 @@ import {
   validatePracticeStateForProject,
   type PracticeState,
   MAX_SOURCE_MUSICXML_CHARS,
+  PlaybackOverridesSchema,
+  type PlaybackOverrides,
 } from "@handthesia/contracts";
 
 export const DB_NAME = "handthesia_db";
@@ -103,6 +105,7 @@ export interface SavedProject {
   resourcePayloads?: Record<string, ArrayBuffer>;
   sourceContext?: ProjectSourceContext;
   practiceState?: PracticeState;
+  playbackOverrides?: PlaybackOverrides;
   /** Original MusicXML text when the project was imported from MusicXML/MXL. */
   sourceMusicXml?: string;
 }
@@ -139,6 +142,7 @@ export const SavedProjectSchema = z.object({
   ).optional(),
   sourceContext: ProjectSourceContextSchema.optional(),
   practiceState: PracticeStateSchema.optional(),
+  playbackOverrides: PlaybackOverridesSchema.optional(),
   sourceMusicXml: z
     .string()
     .max(MAX_SOURCE_MUSICXML_CHARS, "Saved sourceMusicXml exceeds the 10 MiB limit.")

@@ -113,6 +113,13 @@ describe("WebMidiInputManager", () => {
 
     const events: unknown[] = [];
     manager.subscribeInput((event) => events.push(event));
+    const pedals: number[][] = [];
+    manager.subscribePedals((cc, value) => pedals.push([cc, value]));
+    for (const value of [0, 32, 89, 127, 0]) {
+      mockInput.onmidimessage?.({ data: new Uint8Array([0xb2, 64, value]), timeStamp: 1100 });
+    }
+    expect(pedals).toEqual([[64, 0], [64, 32], [64, 89], [64, 127], [64, 0]]);
+    expect(events).toHaveLength(0);
 
     // Send Note On: status 0x90 (channel 0), pitch 60 (C4), velocity 100
     mockInput.onmidimessage?.({

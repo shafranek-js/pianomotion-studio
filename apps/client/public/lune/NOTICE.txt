@@ -1,0 +1,74 @@
+PianoMotion Studio · Lune II Live
+
+Adapted from Open Grand, Lune II
+https://github.com/o-zhu/open_grand/tree/fa0481332bf08d9f4278b6103f5c77fa1865254d
+
+The five keys MP3 files, layers.json and hall.wav are unchanged. PianoMotion
+adapts sample selection, scheduling, pedal handling, playback and room mixing.
+Compact mode uses three of five velocity layers. No performances are included
+in this bank. The CC BY 4.0 credits below cover the piano samples and the hall
+impulse. The MIT notice covers the Open Grand software.
+
+Open Grand · Third-party credits and notices
+
+The authors are independent of the instrument makers, studios, recording
+teams and software projects cited in the study. No rights in third-party
+names, logos or marks are granted.
+
+Acoustic reference and calibration
+
+The bitKlavier Grand, September 2021, Taplin Auditorium, Princeton.
+https://bitklavier.com/the-bitklavier-grand/
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Matt Wang played the piano. Andrés Villalta recorded it and Dan Trueman
+produced the collection. Jeff Gordon, Katie Chou, Christien Ayers, Matt Wang
+and Dan Trueman edited and denoised it. The Department of Music and the
+Council for the Humanities at Princeton supported the recording.
+
+Changes in this project include spectral and decay analysis, numerical
+fitting, reduction to synthesis parameters and comparisons to generated
+tones. Keep this credit, source and change notice with the calibration
+results, including the fitted parameters. Lune II uses edited and
+revoiced bitKlavier recordings. Changes include key and velocity selection,
+overtone shaping, decay, stereo processing, room convolution and encoding.
+
+Concert hall
+
+Open Database of Spatial Room Impulse Responses at Detmold University
+of Music, v0.2, Set C (2020). Sebastia Vicenc Amengual Gari, Banu Sahin,
+Dusty Eddy and Malte Kob, Detmold University of Music.
+https://doi.org/10.5281/zenodo.4116247
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+The hall impulse used by Lune II is adapted
+from these measurements and carries the same license. Changes include
+time alignment, stereo decoding, removal of the direct arrival, level
+normalization, filtering, scaling the delay times, mixing multiple
+seating positions and resampling. No endorsement is implied.
+
+
+MIT License
+
+Copyright (c) 2026 Open Grand contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+

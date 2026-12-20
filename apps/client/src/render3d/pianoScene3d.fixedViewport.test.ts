@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => {
     setSize: vi.fn(),
     render: vi.fn(),
     rendererDispose: vi.fn(),
+    rendererForceContextLoss: vi.fn(),
     resizeObserver: vi.fn(),
     setSizeCalls: 0,
     throwOnSetSizeCall: 0,
@@ -70,6 +71,10 @@ vi.mock("three", async (importOriginal) => {
 
     public dispose(): void {
       mocks.rendererDispose();
+    }
+
+    public forceContextLoss(): void {
+      mocks.rendererForceContextLoss();
     }
   }
 
@@ -338,6 +343,7 @@ describe("PianoScene3D fixed viewport", () => {
     scene.destroy();
     scene.destroy();
     expect(mocks.rendererDispose).toHaveBeenCalledOnce();
+    expect(mocks.rendererForceContextLoss).not.toHaveBeenCalled();
     expect(mocks.canvas.remove).not.toHaveBeenCalled();
   });
 
@@ -353,6 +359,22 @@ describe("PianoScene3D fixed viewport", () => {
     expect(handDispose).toHaveBeenCalledTimes(2);
     expect(mocks.rendererDispose).toHaveBeenCalledOnce();
     expect(mocks.canvas.remove).not.toHaveBeenCalled();
+  });
+
+  it("disposes renderer resources before releasing a borrowed export context", () => {
+    const teardownOrder: string[] = [];
+    mocks.rendererDispose.mockImplementationOnce(() => teardownOrder.push("dispose"));
+    mocks.rendererForceContextLoss.mockImplementationOnce(() => teardownOrder.push("force-context-loss"));
+    const target = { clientWidth: 480, clientHeight: 270 } as HTMLElement;
+    const scene = new PianoScene3D(target, {
+      canvas: mocks.canvas as unknown as HTMLCanvasElement,
+      fixedViewport: viewports,
+      releaseContextOnDestroy: true,
+    });
+
+    scene.destroy();
+
+    expect(teardownOrder).toEqual(["dispose", "force-context-loss"]);
   });
 
   it("keeps an empty plan authoritative while explicit score pitches and physical pitches stay separate", () => {

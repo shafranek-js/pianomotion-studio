@@ -21,7 +21,7 @@ interface ProgramRoute {
 
 /** Selected bank -> built-in GM bank -> oscillator, with exact bank-zero programs. */
 export class SoundFontAccompanimentSampler implements AccompanimentBackend {
-  private readonly context: AudioContext;
+  private readonly context: AudioContext | OfflineAudioContext;
   private readonly bus: GainNode;
   private readonly fallback: AccompanimentSampler;
   private readonly synths = new Map<number, SoundFontSynth>();

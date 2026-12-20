@@ -1,4 +1,10 @@
 import type { PerformancePlan, SongDocument } from "@handthesia/contracts";
+import type { AccompanimentBackend, AccompanimentPlan } from "../audio/accompaniment";
+import type { PerformanceOutput } from "../audio/output/performanceOutput";
+import { loadLuneBank, LunePerformanceOutput } from "../audio/lune/index";
+import { createHallMix } from "../audio/hallMix";
+import { createOfflineBacking } from "./offlineBacking";
+import { audibleBacking, MAX_TAIL_SECONDS, mixEndSeconds, trimMixTail } from "./audioTail";
 import type { DecodedAudioRecording } from "../audio";
 import { derivePerformanceStateAt, extractPerformanceNotes } from "../audio/performancePlan.ts";
 import { renderRecordingWithSignalsmith } from "../audio/recording/timeStretch.ts";
@@ -16,6 +22,15 @@ export interface OfflineAudioRenderOptions {
   document: SongDocument;
   performancePlan?: PerformancePlan | null;
   soundFont?: Sf2SoundFont | null;
+  luneQuality?: "compact" | "full" | "auto";
+  hall?: Parameters<typeof createHallMix>[2];
+  accompanimentPlan?: AccompanimentPlan | null;
+  accompanimentEnabled?: boolean;
+  accompanimentVolume?: number;
+  hammerVoicing?: "warm" | "natural" | "bright" | "brilliant";
+  continuousPedal?: boolean;
+  /** Measure the normalized mix after the final release, overriding fixed duration. */
+  autoTail?: boolean;
   audioRecording?: DecodedAudioRecording | null;
   audioOffset?: number; // seconds where MIDI 0 falls in recording
   speed: number;
@@ -155,142 +170,243 @@ function applyMasterVolume(buffer: AudioBufferLike, volume: number): void {
   }
 }
 
-async function renderSoundFontPlan(options: OfflineAudioRenderOptions, sampleRate: number): Promise<AudioBufferLike> {
-  const { soundFont, performancePlan, startTime, durationSeconds, speed } = options;
-  if (!soundFont) return synthesizeNotesToBuffer(
-    options.document,
-    performancePlan,
-    startTime,
-    speed,
-    durationSeconds,
-    sampleRate,
-    options.volume ?? 0.8,
+function checkAbort(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new DOMException("Offline audio rendering aborted", "AbortError");
+}
+
+async function renderMix(options: OfflineAudioRenderOptions, sampleRate: number): Promise<AudioBufferLike> {
+  const { soundFont, performancePlan, startTime, durationSeconds, speed, cancelSignal, luneQuality, hall } = options;
+  const backingPlan = audibleBacking(options);
+  const endSongTime = startTime + durationSeconds * speed;
+  const releaseSongTime = options.autoTail ? mixEndSeconds(options) : endSongTime;
+  const synthesize = () => synthesizeRawNotes(
+    performancePlan, startTime, speed, durationSeconds, sampleRate, releaseSongTime,
   );
+  if (!soundFont && !luneQuality && !backingPlan && !hall?.hallEnabled) return synthesize();
   if (typeof OfflineAudioContext === "undefined") {
-    throw new Error("SoundFont video rendering requires OfflineAudioContext support.");
+    throw new Error("Rendering the selected mix requires OfflineAudioContext support.");
   }
 
-  const frameCount = Math.max(1, Math.round(durationSeconds * sampleRate));
-  const context = new OfflineAudioContext(2, frameCount, sampleRate);
-  const synth = new SoundFontSynth({ audioContext: context, destinationNode: context.destination });
-  const initialState = derivePerformanceStateAt(performancePlan, startTime);
-  const endSongTime = startTime + durationSeconds * speed;
-  const scheduledEvents = (performancePlan?.events ?? [])
-    .filter((event) => event.timeSeconds > startTime && event.timeSeconds < endSongTime)
-    .map((event) => ({ event, audioTime: (event.timeSeconds - startTime) / speed }))
-    .filter(({ audioTime }) => audioTime >= 0 && audioTime < durationSeconds);
-  let eventIndex = 0;
-  const scheduleThrough = (horizon: number) => {
-    while (eventIndex < scheduledEvents.length && scheduledEvents[eventIndex]!.audioTime <= horizon) {
-      const { event, audioTime } = scheduledEvents[eventIndex]!;
-      if (event.type === "press") synth.noteOn(event.pitch, event.velocity, event.noteId, audioTime);
-      else if (event.type === "release") synth.noteOff(event.noteId, undefined, audioTime);
-      else synth.pedalChange(event.controller, event.value, audioTime);
-      eventIndex++;
-    }
-  };
-  const lookahead = Math.min(0.1, OFFLINE_SF2_PREFETCH_WINDOW_SONG_SECONDS / Math.max(speed, Number.EPSILON));
-  let rendering: Promise<AudioBuffer> | null = null;
-  let rendered: AudioBuffer;
+  const context = new OfflineAudioContext(2, Math.max(1, Math.round(durationSeconds * sampleRate)), sampleRate);
+  const renderEndSeconds = Math.max(1, Math.round(durationSeconds * sampleRate)) / sampleRate;
+  // OfflineAudioContext suspend() can round a request in the final render
+  // quantum to the end of the context and never resolve it.
+  const finalSuspendBoundary = renderEndSeconds - 128 / sampleRate;
+  const mix = hall?.hallEnabled ? await createHallMix(context, context.destination, hall, cancelSignal) : null;
+  let synth: SoundFontSynth | undefined;
+  let lune: PerformanceOutput | undefined;
+  let backing: AccompanimentBackend | undefined;
+  let pianoSource: AudioBufferSourceNode | undefined;
+  let rendering: Promise<AudioBuffer> | undefined;
   try {
-    synth.loadSoundFont(soundFont);
-    const initialNotes = initialState.voices.map(({ pitch, velocity }) => ({ pitch, velocity }));
-    if (initialNotes.length) {
-      await synth.prepareNotes(initialNotes, options.cancelSignal);
-      if (options.cancelSignal?.aborted) throw new Error("Offline audio rendering aborted");
-      if (!synth.areNotesPrepared(initialNotes)) {
-        throw new Error("SoundFont samples for the restored notes were not prepared.");
-      }
-    }
-    // Restore held/sustained voices only after their samples are resident. This
-    // avoids noteOn silently skipping file-backed SF2 samples during lead-in.
-    synth.restoreState(initialState);
-
-    const prepareUpcomingThroughAudioTime = (audioTime: number): Promise<void> | null => {
-      if (options.cancelSignal?.aborted) throw new Error("Offline audio rendering aborted");
-      const horizon = Math.min(durationSeconds, audioTime, context.currentTime + lookahead);
-      const notes = scheduledEvents
-        .slice(eventIndex)
-        .flatMap(({ event, audioTime: eventAudioTime }) =>
-          event.type === "press" && eventAudioTime <= horizon
-            ? [{ pitch: event.pitch, velocity: event.velocity }]
-            : [],
-        );
-      if (!notes.length) return null;
-      return (async () => {
-        await synth.prepareNotes(notes, options.cancelSignal);
-        if (options.cancelSignal?.aborted) throw new Error("Offline audio rendering aborted");
-        if (!synth.areNotesPrepared(notes)) {
-          throw new Error("SoundFont samples for an upcoming note window were not prepared.");
+    checkAbort(cancelSignal);
+    const destinationNode = mix?.piano ?? context.destination;
+    const initialState = derivePerformanceStateAt(performancePlan, startTime);
+    for (const voice of initialState.voices) voice.elapsedSeconds = (voice.elapsedSeconds ?? 0) / speed;
+    if (luneQuality) {
+      const bank = await loadLuneBank(luneQuality, cancelSignal);
+      checkAbort(cancelSignal);
+      const luneOutput = new LunePerformanceOutput(bank, { audioContext: context, destinationNode });
+      if (options.hammerVoicing) luneOutput.setHammerVoicing(options.hammerVoicing);
+      lune = luneOutput;
+      const luneState = options.continuousPedal === false
+        ? { ...initialState, pedalValues: { ...initialState.pedalValues, 64: initialState.pedals.sustain ? 127 : 0 } }
+        : initialState;
+      lune.restoreState(luneState);
+    } else if (soundFont) {
+      synth = new SoundFontSynth({ audioContext: context, destinationNode });
+      synth.loadSoundFont(soundFont);
+      const initialNotes = initialState.voices.map(({ pitch, velocity }) => ({ pitch, velocity }));
+      if (initialNotes.length) {
+        await synth.prepareNotes(initialNotes, cancelSignal);
+        checkAbort(cancelSignal);
+        if (!synth.areNotesPrepared(initialNotes)) {
+          throw new Error("SoundFont samples for the restored notes were not prepared.");
         }
+      }
+      synth.restoreState(initialState);
+    } else {
+      const dry = synthesize();
+      const native = context.createBuffer(2, dry.length, sampleRate);
+      for (let ch = 0; ch < 2; ch++) native.getChannelData(ch).set(dry.getChannelData(ch));
+      pianoSource = context.createBufferSource();
+      pianoSource.buffer = native;
+      pianoSource.connect(destinationNode);
+      pianoSource.start(0);
+    }
+    if (backingPlan) {
+      backing = await createOfflineBacking(context, mix?.backing ?? context.destination, backingPlan,
+        options.accompanimentVolume, soundFont, Boolean(lune), cancelSignal);
+      checkAbort(cancelSignal);
+    }
+
+    const pianoEvents = (lune || synth ? performancePlan?.events ?? [] : []).filter(e => e.timeSeconds > startTime && e.timeSeconds < endSongTime);
+    const backingEvents = (backingPlan?.events ?? []).filter(e => e.timeSeconds > startTime && e.timeSeconds < endSongTime);
+    const audioTime = (time: number) => (time - startTime) / speed;
+    let pianoIndex = 0;
+    let backingIndex = 0;
+    let released = !lune && !synth;
+    const lookahead = Math.min(0.1, OFFLINE_SF2_PREFETCH_WINDOW_SONG_SECONDS / speed);
+
+    // Advance both event cursors on the same offline clock. Only replace sample
+    // leases once every note in the previous window has been scheduled.
+    function scheduleWindow(initial: boolean, final = false): Promise<void> | null {
+      checkAbort(cancelSignal);
+      const horizon = final ? durationSeconds : Math.min(context.currentTime + lookahead, durationSeconds);
+      let pianoEnd = pianoIndex;
+      let backingEnd = backingIndex;
+      while (pianoEnd < pianoEvents.length && audioTime(pianoEvents[pianoEnd]!.timeSeconds) <= horizon) pianoEnd++;
+      while (backingEnd < backingEvents.length && audioTime(backingEvents[backingEnd]!.timeSeconds) <= horizon) backingEnd++;
+      const notes = synth ? pianoEvents.slice(pianoIndex, pianoEnd).flatMap(event =>
+        event.type === "press" ? [{ pitch: event.pitch, velocity: event.velocity }] : []) : [];
+      const restore = initial && backingPlan ? backingPlan.notes.filter(n =>
+        n.startSeconds <= startTime && n.endSeconds > startTime) : [];
+      const needsBacking = restore.length || backingEvents.slice(backingIndex, backingEnd).some(e => e.type === "press");
+      const schedule = () => {
+        for (; pianoIndex < pianoEnd; pianoIndex++) {
+          const event = pianoEvents[pianoIndex]!;
+          const time = audioTime(event.timeSeconds);
+          if (event.type === "press") {
+            synth?.noteOn(event.pitch, event.velocity, event.noteId, time);
+            lune?.noteOn(event.noteId, event.pitch, event.velocity, time);
+          } else if (event.type === "release") {
+            synth?.noteOff(event.noteId, undefined, time);
+            lune?.noteOff(event.noteId, undefined, time);
+          } else {
+            const value = event.controller === 64 && options.continuousPedal === false
+              ? (event.value >= 64 ? 127 : 0)
+              : event.depth ?? event.value;
+            synth?.pedalChange(event.controller, value, time);
+            lune?.pedal(event.controller, value, time);
+          }
+        }
+        for (const note of restore) backing?.noteOn(note.noteId, note.pitch, note.velocity, note.program, 0);
+        for (; backingIndex < backingEnd; backingIndex++) {
+          const event = backingEvents[backingIndex]!;
+          const time = audioTime(event.timeSeconds);
+          if (event.type === "press") backing?.noteOn(event.noteId, event.pitch, event.velocity, event.program, time);
+          else backing?.noteOff(event.noteId, time);
+        }
+        const releaseAt = audioTime(releaseSongTime);
+        if (options.autoTail && !released && releaseAt <= horizon) {
+          // A MIDI can end with a held pedal or key. Release them at the
+          // performance boundary so the measured tail contains only decay.
+          const finalState = derivePerformanceStateAt(performancePlan, releaseSongTime);
+          for (const voice of finalState.voices) {
+            if (voice.keyState !== "down") continue;
+            synth?.noteOff(voice.noteId, voice.pitch, releaseAt);
+            lune?.noteOff(voice.noteId, voice.pitch, releaseAt);
+          }
+          for (const controller of [64, 66] as const) {
+            synth?.pedalChange(controller, 0, releaseAt);
+            lune?.pedal(controller, 0, releaseAt);
+          }
+          released = true;
+        }
+      };
+      if (!notes.length && !needsBacking) {
+        schedule();
+        return null;
+      }
+      return (async () => {
+        if (synth && notes.length) {
+          await synth.prepareNotes(notes, cancelSignal);
+          checkAbort(cancelSignal);
+          if (!synth.areNotesPrepared(notes)) throw new Error("SoundFont samples for an upcoming note window were not prepared.");
+        }
+        if (needsBacking && backing?.prepareWindows && backingPlan) {
+          const windows = [{
+            startSeconds: Math.max(0, startTime + context.currentTime * speed),
+            endSeconds: Math.max(0, startTime + horizon * speed + 1e-8),
+          }];
+          await backing.prepareWindows(backingPlan, windows, cancelSignal);
+          checkAbort(cancelSignal);
+          if (backing.isWindowsPrepared?.(backingPlan, windows) === false) {
+            throw new Error("Backing samples for an upcoming note window were not prepared.");
+          }
+        }
+        schedule();
       })();
-    };
+    }
 
     const queueNextSuspend = (): Promise<void> | null => {
-      const earliestSuspend = context.currentTime + 0.001;
-      const nextEventTime = scheduledEvents[eventIndex]?.audioTime ?? Number.POSITIVE_INFINITY;
-      const nextEventBoundary = Number.isFinite(nextEventTime)
-        ? Math.max(earliestSuspend, nextEventTime - 0.01)
-        : Number.POSITIVE_INFINITY;
-      const abortCheckBoundary = context.currentTime + Math.min(
-        OFFLINE_SF2_ABORT_CHECK_SECONDS,
-        OFFLINE_SF2_PREFETCH_WINDOW_SONG_SECONDS / Math.max(speed, Number.EPSILON),
+      const next = Math.min(
+        pianoEvents[pianoIndex]?.timeSeconds ?? Infinity,
+        backingEvents[backingIndex]?.timeSeconds ?? Infinity,
+        options.autoTail && !released ? releaseSongTime : Infinity,
       );
-      // The abort cadence is also capped in song time so a high-speed export
-      // cannot cross more than one four-song-second preparation window.
-      const suspendAt = Math.min(durationSeconds, nextEventBoundary, abortCheckBoundary);
-      return suspendAt > context.currentTime && suspendAt < durationSeconds
-        ? context.suspend(suspendAt)
-        : null;
+      const suspendAt = Math.min(
+        audioTime(next) - 0.01,
+        context.currentTime + Math.min(OFFLINE_SF2_ABORT_CHECK_SECONDS, OFFLINE_SF2_PREFETCH_WINDOW_SONG_SECONDS / speed),
+      );
+      return suspendAt > context.currentTime && suspendAt < finalSuspendBoundary ? context.suspend(suspendAt) : null;
     };
-
-    const initialPreparation = prepareUpcomingThroughAudioTime(Math.min(durationSeconds, lookahead));
+    const initialPreparation = scheduleWindow(true);
     if (initialPreparation) await initialPreparation;
-    scheduleThrough(Math.min(durationSeconds, lookahead));
-    // Queue bounded suspensions before starting an OfflineAudioContext. They
-    // let us observe cancellation even when a plan has no events to schedule.
     let pendingSuspend = queueNextSuspend();
+    if (!pendingSuspend && (pianoIndex < pianoEvents.length || backingIndex < backingEvents.length || (options.autoTail && !released))) {
+      const remainingPreparation = scheduleWindow(false, true);
+      if (remainingPreparation) await remainingPreparation;
+    }
     rendering = context.startRendering();
     while (pendingSuspend) {
       await pendingSuspend;
-      if (options.cancelSignal?.aborted) {
-        throw new Error("Offline audio rendering aborted");
-      }
-      const eventPreparation = prepareUpcomingThroughAudioTime(Math.min(durationSeconds, context.currentTime + lookahead));
-      if (eventPreparation) await eventPreparation;
-      scheduleThrough(Math.min(durationSeconds, context.currentTime + lookahead));
-      // Register the next suspension while the context is still suspended,
-      // then resume so offline rendering advances to the requested boundary.
+      checkAbort(cancelSignal);
+      const preparation = scheduleWindow(false);
+      if (preparation) await preparation;
       pendingSuspend = queueNextSuspend();
+      if (!pendingSuspend && (pianoIndex < pianoEvents.length || backingIndex < backingEvents.length || (options.autoTail && !released))) {
+        const remainingPreparation = scheduleWindow(false, true);
+        if (remainingPreparation) await remainingPreparation;
+      }
       if (context.state === "suspended") await context.resume();
     }
-    if (eventIndex < scheduledEvents.length) {
-      throw new Error("Offline SoundFont scheduling ended before every note was prepared.");
+    if (pianoIndex < pianoEvents.length || backingIndex < backingEvents.length) {
+      throw new Error("Offline scheduling ended before every note was prepared.");
     }
     if (context.state === "suspended") await context.resume();
-    rendered = await rendering;
+    return await rendering;
   } finally {
     try {
-      synth.dispose();
+      pianoSource?.disconnect();
+      synth?.dispose();
+      lune?.dispose();
+      backing?.dispose();
+      mix?.dispose();
     } finally {
+      // OfflineAudioContext cannot be closed. Settle a suspended render even
+      // when a preparation failed or the user cancelled the export.
       if (rendering) {
-        // OfflineAudioContext has no close/cancel method. If an error or abort
-        // interrupts scheduling, silence the synth, let the context settle,
-        // and observe its promise instead of leaving rendering work detached.
-        if (context.state === "suspended") {
-          try {
-            await context.resume();
-          } catch {
-            // Keep the original render or cancellation error.
-          }
-        }
+        if (context.state === "suspended") await context.resume().catch(() => undefined);
         await rendering.catch(() => undefined);
       }
     }
   }
-  normalizeAudioBuffer(rendered);
-  applyMasterVolume(rendered, options.volume ?? 0.8);
-  return rendered;
+}
+
+/**
+ * Renders one bounded, unnormalized PCM window for blockAudio. The caller owns
+ * global peak measurement and master gain so blocks never get independent
+ * normalization. Windows should include a little history before their kept
+ * range to preserve recorder stretch, instrument release, and reverb state.
+ */
+export async function renderOfflineAudioBlock(
+  options: OfflineAudioRenderOptions,
+): Promise<AudioBufferLike> {
+  const sampleRate = options.sampleRate || AUDIO_RATE;
+  checkAbort(options.cancelSignal);
+  if (options.audioRecording) {
+    return renderRecordingWithSignalsmith({
+      recording: options.audioRecording,
+      startTimeSeconds: options.startTime,
+      offsetSeconds: options.audioOffset ?? 0,
+      speed: options.speed,
+      durationSeconds: options.durationSeconds,
+      sampleRate,
+      cancelSignal: options.cancelSignal,
+    });
+  }
+  return renderMix(options, sampleRate);
 }
 
 /**
@@ -305,13 +421,26 @@ export function synthesizeNotesToBuffer(
   sampleRate = AUDIO_RATE,
   volume = 0.8,
 ): AudioBufferLike {
+  void document;
+  const buffer = synthesizeRawNotes(performancePlan, startTime, speed, durationSeconds, sampleRate, startTime + durationSeconds * speed);
+  normalizeAudioBuffer(buffer);
+  applyMasterVolume(buffer, volume);
+  return buffer;
+}
+
+function synthesizeRawNotes(
+  performancePlan: PerformancePlan | null | undefined,
+  startTime: number,
+  speed: number,
+  durationSeconds: number,
+  sampleRate: number,
+  exportedSongEnd: number,
+): AudioBufferLike {
   const totalFrames = Math.max(1, Math.round(durationSeconds * sampleRate));
   const buffer = new MemoryAudioBuffer(2, totalFrames, sampleRate);
   const left = buffer.getChannelData(0);
   const right = buffer.getChannelData(1);
 
-  void document;
-  const exportedSongEnd = startTime + durationSeconds * speed;
   const notesToRender: SoundingNote[] = extractPerformanceNotes(
     performancePlan,
     exportedSongEnd,
@@ -374,10 +503,6 @@ export function synthesizeNotesToBuffer(
     }
   }
 
-  // Normalize first, then apply master volume so changing volume changes the WAV.
-  normalizeAudioBuffer(buffer);
-  applyMasterVolume(buffer, volume);
-
   return buffer;
 }
 
@@ -396,11 +521,9 @@ export async function renderOfflineAudio(
   const sampleRate = options.sampleRate || AUDIO_RATE;
   let audioBuffer: AudioBufferLike;
 
-  if (options.cancelSignal?.aborted) {
-    throw new Error("Offline audio rendering aborted");
-  }
-
+  checkAbort(options.cancelSignal);
   options.onProgress?.(0.1);
+  checkAbort(options.cancelSignal);
 
   if (options.audioRecording) {
     const rendered = await renderRecordingWithSignalsmith({
@@ -414,16 +537,20 @@ export async function renderOfflineAudio(
     });
     audioBuffer = rendered;
     normalizeAudioBuffer(audioBuffer);
-    applyMasterVolume(audioBuffer, options.volume ?? 0.8);
   } else {
-    audioBuffer = await renderSoundFontPlan(options, sampleRate);
+    const releaseSeconds = options.autoTail ? Math.max(0, (mixEndSeconds(options) - options.startTime) / options.speed) : 0;
+    audioBuffer = await renderMix(options.autoTail
+      ? { ...options, durationSeconds: releaseSeconds + MAX_TAIL_SECONDS }
+      : options, sampleRate);
+    checkAbort(options.cancelSignal);
+    normalizeAudioBuffer(audioBuffer);
+    if (options.autoTail) audioBuffer = trimMixTail(audioBuffer, releaseSeconds);
   }
-
-  if (options.cancelSignal?.aborted) {
-    throw new Error("Offline audio rendering aborted");
-  }
+  checkAbort(options.cancelSignal);
+  applyMasterVolume(audioBuffer, options.volume ?? 0.8);
 
   options.onProgress?.(0.8);
+  checkAbort(options.cancelSignal);
 
   const wavBytes = options.createWav === false ? undefined : encodeAudioBufferToWav(audioBuffer);
   const wavBlob = wavBytes ? new Blob([wavBytes as Uint8Array<ArrayBuffer>], { type: "audio/wav" }) : undefined;

@@ -11,6 +11,9 @@ export interface FrozenVideoExportSnapshot {
   keyStyle: ExportSceneDataSource["keyStyle"];
   profile: ExportSceneDataSource["profile"];
   settings: ExportSceneDataSource["settings"];
+  accompanimentPlan?: ExportSceneDataSource["accompanimentPlan"];
+  accompanimentEnabled?: boolean;
+  accompanimentVolume?: number;
   audioRecording: DecodedAudioRecording | null;
   audioOffset: number;
   options: VideoExportOptions;
@@ -103,6 +106,7 @@ export function freezeVideoExportSnapshot(
       sourceContext: identity.sourceContext,
       resource: identity.resource,
       activeOutputId: identity.activeOutputId,
+      activeLuneQuality: identity.activeLuneQuality,
       soundFontAssetId: identity.soundFontAssetId,
     }),
     originalMidiBytes: identity.originalMidiBytes.slice(0),
@@ -153,7 +157,11 @@ export function freezeVideoExportSnapshot(
     keyStyle: source.keyStyle,
     profile: cloneDto(source.profile),
     settings: cloneDto(source.settings),
-    audioRecording: cloneRecording(source.audioRecording),
+    accompanimentPlan: source.accompanimentPlan ? cloneDto(source.accompanimentPlan) : null,
+    accompanimentEnabled: source.accompanimentEnabled,
+    accompanimentVolume: source.accompanimentVolume,
+    audioRecording: options.includeAudio && options.audioSource === "recording"
+      ? cloneRecording(source.audioRecording) : null,
     audioOffset: Number.isFinite(source.audioOffset) ? source.audioOffset! : 0,
     options: { ...options },
   };

@@ -37,7 +37,11 @@ export async function generateOfflineManifest({ distRoot, buildId }) {
 
   const shellFiles = await collectFiles(absoluteDistRoot)
     .then((files) => files.filter((file) => file.relPath === "index.html"));
-  const releaseFiles = await collectFiles(releaseRoot).then((files) => files.map((file) => ({
+  // Lune's versioned bank and room are verified and cached on demand. Keep
+  // their credits available even when the optional download is never started.
+  const releaseFiles = await collectFiles(releaseRoot).then((files) => files.filter((file) =>
+    !file.relPath.startsWith("lune/") || file.relPath === "lune/NOTICE.txt",
+  ).map((file) => ({
     ...file,
     relPath: path.posix.join("releases", buildId, file.relPath),
   })));

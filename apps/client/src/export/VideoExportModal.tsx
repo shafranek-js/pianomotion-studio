@@ -1,3 +1,4 @@
+import { releaseAssetUrl } from "../pwa/urls";
 import React, { useState, useRef, useEffect } from "react";
 import {
   getVideoDimensions,
@@ -27,7 +28,7 @@ function idleProgress(): VideoExportProgress {
   return {
     phase: "idle", doneFrames: 0, totalFrames: 0, frameProgress: 0,
     audioProgress: 0, muxProgress: 0, overallProgress: 0,
-    statusText: "Ready to export video.", etaSeconds: null,
+    statusText: "Ready to export.", etaSeconds: null,
   };
 }
 
@@ -36,8 +37,18 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
   const [preset, setPreset] = useState<ExportResolutionPreset>("1080p");
   const [fps, setFps] = useState<30 | 60>(30);
   const [format, setFormat] = useState<"mp4" | "webm">("mp4");
+  const [audioOnly, setAudioOnly] = useState(false);
+  const [encoding, setEncoding] = useState<"wav16" | "wav24" | "flac24">("wav16");
+  const [audioRate, setAudioRate] = useState<44100 | 48000>(48000);
+  const [loudness, setLoudness] = useState<"normalize" | "playback" | "custom">("normalize");
+  const [gainDb, setGainDb] = useState(0);
+  const audioFormat = encoding === "flac24" ? "flac" : "wav";
+  const audioBits = encoding === "wav16" ? 16 : 24;
+  const [exportSpeed, setExportSpeed] = useState(1);
+  const directSave = audioOnly && (dataSource?.document.durationSeconds ?? 0) / exportSpeed >= 60 &&
+    typeof window !== "undefined" && "showSaveFilePicker" in window;
   const [includeAudio, setIncludeAudio] = useState(true);
-  const [audioSource, setAudioSource] = useState<"synth" | "soundfont" | "recording">("synth");
+  const [audioSource, setAudioSource] = useState<Exclude<VideoExportOptions["audioSource"], "none">>("synth");
   const [progress, setProgress] = useState<VideoExportProgress>(idleProgress);
   const [exportResult, setExportResult] = useState<VideoExportResult | null>(null);
   const [codecCapabilities, setCodecCapabilities] = useState<Record<"mp4" | "webm", VideoCodecCapability> | null>(null);
@@ -50,6 +61,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  const hasLune = dataSource?.sourceIdentity?.activeOutputId === "lune";
   const hasRecording = Boolean(dataSource?.audioRecording);
   const hasSoundFont = Boolean(
     dataSource?.sourceIdentity?.activeOutputId === "soundfont" &&
@@ -63,9 +75,9 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
   // Set default audio source depending on whether recorded audio is loaded
   useEffect(() => {
     if (isOpen) {
-      setAudioSource(hasSoundFont ? "soundfont" : hasRecording ? "recording" : "synth");
+      setAudioSource(hasLune ? "lune" : hasSoundFont ? "soundfont" : hasRecording ? "recording" : "synth");
     }
-  }, [isOpen, hasRecording, hasSoundFont]);
+  }, [isOpen, hasRecording, hasSoundFont, hasLune]);
 
   // Mirror preview canvas frames onto thumbnail
   useEffect(() => {
@@ -80,7 +92,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
   }, [progress.previewCanvas, progress.doneFrames]);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || audioOnly) {
       setCodecCapabilities(null);
       return;
     }
@@ -95,7 +107,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
           : capabilities.mp4.supported ? "mp4" : "webm");
       });
     return () => { current = false; };
-  }, [isOpen, dims.width, dims.height, fps, includeAudio]);
+  }, [isOpen, audioOnly, dims.width, dims.height, fps, includeAudio]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -169,17 +181,21 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
       width: dims.width,
       height: dims.height,
       fps,
-      speed: 1.0,
+      speed: exportSpeed,
       format,
-      includeAudio,
-      audioSource: includeAudio ? audioSource : "none",
-      tailSeconds: 1.5,
+      audioFormat, audioBits, audioRate, loudness, gainDb,
+      outputMode: audioOnly && !directSave ? "bounded-blob" : "auto",
+      includeAudio: audioOnly || includeAudio,
+      audioSource: audioOnly || includeAudio ? audioSource : "none",
     };
 
     try {
-      const result = await exporter.exportVideo(dataSource, options, (p) => {
+      const update = (p: VideoExportProgress) => {
         if (exporterRef.current === exporter) setProgress(p);
-      });
+      };
+      const result = audioOnly
+        ? await exporter.exportAudio(dataSource, options, update)
+        : await exporter.exportVideo(dataSource, options, update);
       if (exporterRef.current === exporter) setExportResult(result);
     } catch (err: unknown) {
       if (exporterRef.current !== exporter) return;
@@ -238,7 +254,8 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
 
   const selectedCapability = codecCapabilities?.[format] ?? null;
   const capabilityContext = `${dims.width} × ${dims.height} at ${fps} FPS${includeAudio ? " with audio" : " without audio"}`;
-  const canStart = Boolean(dataSource && selectedCapability?.supported && !isRunning);
+  const canStart = Boolean(dataSource && (audioOnly || selectedCapability?.supported) && !isRunning);
+  const hasMix = (audioOnly || includeAudio) && audioSource !== "recording";
 
   return (
     <div
@@ -327,7 +344,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "1fr 1fr",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))",
               gap: "0.75rem",
               background: "var(--panel-raised, #202b25)",
               padding: "1rem",
@@ -335,6 +352,39 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
               border: "1px solid var(--border, #33423a)",
             }}
           >
+            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", gridColumn: "1 / -1" }}>
+              <input
+                id="export-audio-only"
+                type="checkbox"
+                checked={audioOnly}
+                disabled={isRunning}
+                onChange={(e) => {
+                  setAudioOnly(e.target.checked);
+                  setProgress(idleProgress());
+                  setExportResult(null);
+                }}
+              />
+              Audio only (WAV / FLAC)
+            </label>
+            {audioOnly && <>
+              <label>Audio format
+                <select id="export-audio-format" style={{ display: "block", width: "100%", marginTop: 5, padding: "7px 10px", color: "inherit", background: "var(--bg, #121815)", border: "1px solid var(--border, #33423a)", borderRadius: 6 }} value={encoding} disabled={isRunning}
+                  onChange={e => setEncoding(e.target.value as typeof encoding)}>
+                  <option value="wav16">WAV · 16-bit PCM</option>
+                  <option value="wav24">WAV · 24-bit PCM</option>
+                  <option value="flac24">FLAC · 24-bit</option>
+                </select>
+              </label>
+              <label>Sample rate
+                <select id="export-audio-rate" style={{ display: "block", width: "100%", marginTop: 5, padding: "7px 10px", color: "inherit", background: "var(--bg, #121815)", border: "1px solid var(--border, #33423a)", borderRadius: 6 }} value={audioRate} disabled={isRunning}
+                  onChange={e => setAudioRate(Number(e.target.value) as typeof audioRate)}>
+                  <option value={44100}>44.1 kHz</option>
+                  <option value={48000}>48 kHz</option>
+                </select>
+              </label>
+              {directSave && <small style={{ gridColumn: "1 / -1" }}>Choose a file when you start. Audio will be written directly to disk.</small>}
+            </>}
+            {!audioOnly && <>
             {/* Resolution */}
             <div style={{ display: "flex", flexDirection: "column", gap: "0.3rem" }}>
               <label htmlFor="export-resolution-select" style={{ fontSize: "0.85rem", color: "var(--muted, #9fac9f)" }}>
@@ -439,14 +489,16 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
               </label>
             </div>
 
+            </>}
             {/* Audio Source */}
-            {includeAudio && (
+            {(audioOnly || includeAudio) && (
               <div style={{ display: "flex", flexDirection: "column", gap: "0.3rem", marginTop: "0.2rem" }}>
                 <select
                   id="export-audio-source-select"
+                  aria-label="Audio source"
                   disabled={isRunning}
                   value={audioSource}
-                  onChange={(e) => setAudioSource(e.target.value as "synth" | "soundfont" | "recording")}
+                  onChange={(e) => setAudioSource(e.target.value as typeof audioSource)}
                   style={{
                     background: "var(--bg, #121815)",
                     color: "#edf2ed",
@@ -457,6 +509,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
                   }}
                 >
                   <option value="synth">{dict.settings.synth} (Pianist Voice)</option>
+                  {hasLune && <option value="lune">Lune II Live ({dataSource?.sourceIdentity?.activeLuneQuality ?? dataSource?.settings.luneQuality})</option>}
                   {hasSoundFont && <option value="soundfont">{dict.settings.soundfont}</option>}
                   {dataSource?.audioRecording && (
                     <option value="recording">Synchronized Audio Recording</option>
@@ -464,15 +517,49 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
                 </select>
               </div>
             )}
+            <label>Export speed
+              <select id="export-speed" disabled={isRunning} value={exportSpeed}
+                style={{ display: "block", width: "100%", marginTop: 5, padding: "7px 10px", color: "inherit", background: "var(--bg, #121815)", border: "1px solid var(--border, #33423a)", borderRadius: 6 }}
+                onChange={e => setExportSpeed(Number(e.target.value))}>
+                {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map(speed =>
+                  <option key={speed} value={speed}>{speed}×</option>)}
+              </select>
+            </label>
+            {(audioOnly || includeAudio) && <>
+              <label>Export level
+                <select id="export-loudness" style={{ display: "block", width: "100%", marginTop: 5, padding: "7px 10px", color: "inherit", background: "var(--bg, #121815)", border: "1px solid var(--border, #33423a)", borderRadius: 6 }} disabled={isRunning} value={loudness}
+                  onChange={e => setLoudness(e.target.value as typeof loudness)}>
+                  <option value="normalize">Normalize peak (−1 dBFS)</option>
+                  <option value="playback">Use playback volume</option>
+                  <option value="custom">Custom gain</option>
+                </select>
+              </label>
+              {loudness === "custom" && <label>Gain · {gainDb} dB
+                <input type="range" min={-60} max={12} step={0.5} disabled={isRunning}
+                  value={gainDb} onChange={e => setGainDb(Number(e.target.value))} />
+                <small>Unnormalized audio may clip.</small>
+              </label>}
+            </>}
           </div>
 
           {/* Export Dimensions & Viewport Summary Badge */}
           <div style={{ fontSize: "0.8rem", color: "var(--muted, #9fac9f)", display: "flex", flexWrap: "wrap", gap: "0.5rem 1rem" }}>
-            <span>Target Size: <strong>{dims.width} × {dims.height}</strong></span>
-            <span>{dict.export.format}: <strong>{format.toUpperCase()}</strong></span>
-            <span>Speed: <strong>1.0x</strong></span>
-            <span>Tail Lead-out: <strong>1.5s</strong></span>
-            {dataSource?.sceneView && (
+            {!audioOnly && <span>Target Size: <strong>{dims.width} × {dims.height}</strong></span>}
+            <span>{dict.export.format}: <strong>{audioOnly ? `${audioFormat.toUpperCase()} · ${audioBits}-bit · ${audioRate / 1000} kHz` : format.toUpperCase()}</strong></span>
+            <span>Speed: <strong>{exportSpeed}×</strong></span>
+            <span>Tail <strong>{hasMix ? "Auto (1.5–10 s)" : "1.5 s"}</strong></span>
+            {hasMix && dataSource && <>
+              {Boolean(dataSource.accompanimentPlan?.notes.length) && <span>Backing <strong>
+                {dataSource.accompanimentEnabled === false ? "Muted" : `${Math.round((dataSource.accompanimentVolume ?? 0.65) * 100)}%`}
+              </strong></span>}
+              {(audioSource === "lune" || dataSource.settings.hallEnabled) && (
+                <a href={releaseAssetUrl("lune/NOTICE.txt").href} download="PianoMotion-credits.txt">
+                  Download piano and room credits (CC BY 4.0)
+                </a>
+              )}
+              <span>Hall <strong>{dataSource.settings.hallEnabled ? "On" : "Off"}</strong></span>
+            </>}
+            {!audioOnly && dataSource?.sceneView && (
               <span id="export-viewport-summary">
                 Viewport: <strong>
                   {dataSource.viewport?.staff?.enabled && dataSource.viewport.staff.layout === "sheet"
@@ -528,7 +615,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
             />
 
             {/* Live frame thumbnail */}
-            <div style={{ display: "flex", justifyContent: "center" }}>
+            {!audioOnly && <div style={{ display: "flex", justifyContent: "center" }}>
               <canvas
                 id="export-preview-canvas"
                 ref={previewCanvasRef}
@@ -542,7 +629,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
                   border: "1px solid var(--border, #33423a)",
                 }}
               />
-            </div>
+            </div>}
           </div>
         </div>
 
@@ -646,7 +733,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
                   fontWeight: 600,
                 }}
               >
-                🎥 {dict.export.exportButton}
+                {audioOnly ? audioFormat.toUpperCase() : "🎥"} {dict.export.exportButton}
               </button>
             </>
           )}

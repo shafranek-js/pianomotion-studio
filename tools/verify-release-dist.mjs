@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -126,6 +126,16 @@ export async function verifyReleaseDist(distRoot) {
   for (const required of requiredReleaseEntries) {
     if (!seen.has(required)) problems.push(`required release entry missing: ${required}`);
   }
+  if (releasePaths.some((entry) => entry.startsWith(`${releasePrefix}lune/`) && entry !== `${releasePrefix}lune/NOTICE.txt`)) {
+    problems.push("Lune audio and metadata must stay outside the offline manifest");
+  }
+  if (seen.has(`${releasePrefix}lune/NOTICE.txt`) && BUILD_ID.test(buildId)) {
+    try {
+      await verifyLuneAssets(path.join(root, "releases", buildId));
+    } catch (error) {
+      problems.push(error.message);
+    }
+  }
   if (releasePaths.some((entry) => entry.startsWith(`${releasePrefix}pyodide/`))) {
     problems.push(`unexpected pyodide runtime files packaged under ${releasePrefix}pyodide/`);
   }
@@ -210,6 +220,20 @@ export async function verifyReleaseDist(distRoot) {
 
   console.log(`Verified dist ${buildId}: ${manifest.files.length} files, ${totalBytes} bytes, shell/runtime/CSP/service-worker invariants present.`);
   return manifest;
+}
+
+export async function verifyLuneAssets(root) {
+  const { assets } = JSON.parse(await readText(new URL("../apps/client/src/audio/lune/manifest.json", import.meta.url)));
+  const dir = path.join(root, "lune");
+  const files = await readdir(dir);
+  if (!files.includes("NOTICE.txt") || files.length !== Object.keys(assets).length + 1) {
+    throw new Error("Unexpected or missing Lune files. Package only the bank, room and credits.");
+  }
+  for (const [name, asset] of Object.entries(assets)) {
+    if (!files.includes(name) || await sha256(path.join(dir, name)) !== asset.sha256) {
+      throw new Error(`Missing or invalid Lune asset: ${name}`);
+    }
+  }
 }
 
 const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

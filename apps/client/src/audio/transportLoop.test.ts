@@ -189,6 +189,93 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("Transport display timing", () => {
+  it("uses only the selected MIDI offset and never reverses an advanced display on slowdown", async () => {
+    const { transport, clock, output } = createTransport({ plan: makePlan([]), duration: 5 });
+    try {
+      Object.assign(output, { id: "webmidi" });
+      clock.outputLatency = 0.2;
+      transport.setAudioSync({ selectedProfile: "", offsetsMs: {
+        "audio:": 250, "midi:port": -200, "midi:other": 100,
+      } }, "port");
+      await transport.play();
+      clock.currentTime = 1;
+      expect(transport.getVisualTime()).toBeCloseTo(1.2);
+      transport.setSpeed(0.5);
+      clock.currentTime = 1.05;
+      expect(transport.getVisualTime()).toBeCloseTo(1.2);
+      clock.currentTime = 1.4;
+      expect(transport.getVisualTime()).toBeCloseTo(1.3);
+      expect(transport.getCurrentTime()).toBeCloseTo(1.2);
+    } finally { transport.dispose(); }
+  });
+
+  it("wraps at the audible boundary while scheduler events and listeners retain raw time", async () => {
+    const { transport, clock, output } = createTransport({ plan: makePlan([
+      { type: "press", timeSeconds: 1.05, noteId: "key", pitch: 60, velocity: 90 },
+      { type: "release", timeSeconds: 1.07, noteId: "key" },
+    ]), duration: 3 });
+    try {
+      clock.outputLatency = 0.094;
+      const onWrap = vi.fn();
+      transport.subscribeLoop(onWrap);
+      transport.setAudioSync({ selectedProfile: "", offsetsMs: { "audio:": 50 } });
+      transport.setLoop({ startSeconds: 1, endSeconds: 1.4 });
+      await transport.play();
+      expect(transport.getVisualTime()).toBeCloseTo(1);
+      expect(output.calls.find(call => call.type === "on")?.time).toBeCloseTo(0.05);
+      clock.currentTime = 0.42;
+      tick(transport);
+      expect(onWrap).toHaveBeenCalledOnce();
+      expect(transport.getCurrentTime()).toBeCloseTo(1.02);
+      expect(transport.getVisualTime()).toBeCloseTo(1.27);
+      expect(transport.getVisualLoopIteration()).toBe(0);
+      clock.currentTime = 0.56;
+      expect(transport.getVisualTime()).toBeCloseTo(1.01);
+      expect(transport.getVisualLoopIteration()).toBe(1);
+      clock.outputLatency = 0.15;
+      expect(transport.getVisualTime()).toBeCloseTo(1.01);
+      transport.seek(1.25);
+      expect(transport.getVisualTime()).toBeCloseTo(1.25);
+      expect(transport.getVisualLoopIteration()).toBe(0);
+    } finally { transport.dispose(); }
+  });
+
+  it("retains queued playback rates and reanchors on seek, pause, replay and stop", async () => {
+    const { transport, clock } = createTransport({ plan: makePlan([]), duration: 3, leadIn: 1 });
+    try {
+      clock.outputLatency = 0.094;
+      await transport.play();
+      clock.currentTime = 1;
+      expect(transport.getVisualTime()).toBeCloseTo(-0.1);
+      transport.setSpeed(2);
+      clock.currentTime = 1.05;
+      expect(transport.getVisualTime()).toBeCloseTo(-0.05);
+      clock.currentTime = 1.2;
+      expect(transport.getVisualTime()).toBeCloseTo(0.2);
+      expect(transport.getCurrentTime()).toBeCloseTo(0.4);
+      transport.pause();
+      clock.currentTime = 2;
+      expect(transport.getVisualTime()).toBeCloseTo(0.4);
+      await transport.play();
+      expect(transport.getVisualTime()).toBeCloseTo(0.4);
+      transport.seek(-0.5);
+      expect(transport.getVisualTime()).toBeCloseTo(-0.5);
+      clock.currentTime = 3.75;
+      expect(transport.getCurrentTime()).toBe(3);
+      expect(transport.getVisualTime()).toBeCloseTo(2.8);
+      clock.currentTime = 4;
+      expect(transport.getVisualTime()).toBe(3);
+      clock.currentTime = 6;
+      tick(transport);
+      expect(transport.getState()).toBe("idle");
+      expect(transport.getVisualTime()).toBe(3);
+      transport.stop();
+      expect(transport.getVisualTime()).toBe(-1);
+    } finally { transport.dispose(); }
+  });
+});
+
 describe("Transport A–B loop", () => {
   it("wraps repeatedly at the audio-clock boundary, respects speed, and excludes B events", async () => {
     const plan = makePlan([

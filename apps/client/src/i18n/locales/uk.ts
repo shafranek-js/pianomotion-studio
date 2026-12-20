@@ -550,7 +550,7 @@ export const uk: TranslationDictionary = {
     exportProject: "Експортувати проєкт",
     exportFingeredMidi: "MIDI з аплікатурою (.mid)",
     exportProjectPackage: "Пакет проєкту (.json)",
-    exportPerformanceVideo: "Відео виконання (.mp4 / .webm)",
+    exportPerformanceVideo: "Відео виконання (.wav / .flac / .mp4 / .webm)",
     profile: "Профіль",
     focusExitHint: "Esc — вийти з фокусу",
     focusExit: "Вийти з фокусу",

@@ -1,9 +1,24 @@
-import type { PerformancePlan } from "@handthesia/contracts";
-import type { PedalState, RestoredPianoVoice } from "./sampler.ts";
+import { EVENT_PRIORITY, type PerformancePlan, type SongDocument } from "@handthesia/contracts";
+
+// Saved analysis plans deliberately contain only switch transitions. Rebuild
+// the audio timeline from the raw controller lane without changing plan IDs.
+export function withPedalDepth(plan: PerformancePlan, song: Pick<SongDocument, "pedalControls">): PerformancePlan {
+  if (!song.pedalControls?.some(c => c.controller === 64 && c.value !== 0 && c.value !== 127)) return plan;
+  const events: PerformancePlan["events"] = plan.events.filter(e => e.type !== "pedal" || e.controller !== 64);
+  for (const control of song.pedalControls) {
+    if (control.controller !== 64) continue;
+    events.push({ type: "pedal", controller: 64, timeSeconds: control.timeSeconds,
+      value: control.value >= 64 ? 127 : 0, depth: control.value });
+  }
+  events.sort((a, b) => a.timeSeconds - b.timeSeconds || EVENT_PRIORITY[a.type] - EVENT_PRIORITY[b.type]);
+  return { ...plan, events };
+}
+import type { PedalState, PedalValueState, RestoredPianoVoice } from "./sampler.ts";
 
 export interface PerformancePlaybackState {
   voices: RestoredPianoVoice[];
   pedals: PedalState;
+  pedalValues: PedalValueState;
 }
 
 export interface PerformanceNoteInterval {
@@ -25,8 +40,9 @@ export function derivePerformanceStateAt(
   songTimeSeconds: number,
 ): PerformancePlaybackState {
   const pedals = initialPedals();
+  const pedalValues: { 64: number; 66: number; 67: number } = { 64: 0, 66: 0, 67: 0 };
   const voices = new Map<string, RestoredPianoVoice>();
-  if (!plan || !Number.isFinite(songTimeSeconds)) return { voices: [], pedals };
+  if (!plan || !Number.isFinite(songTimeSeconds)) return { voices: [], pedals, pedalValues };
 
   for (const event of plan.events) {
     if (event.timeSeconds > songTimeSeconds) break;
@@ -40,6 +56,7 @@ export function derivePerformanceStateAt(
         heldBySostenuto: false,
         sustainedBySustain: false,
         softPedalAtPress: pedals.soft,
+        pressTimeSeconds: event.timeSeconds,
       });
       continue;
     }
@@ -57,6 +74,7 @@ export function derivePerformanceStateAt(
     }
 
     const engaged = event.value >= 64;
+    pedalValues[event.controller] = event.depth ?? event.value;
     if (event.controller === 64) {
       const wasEngaged = pedals.sustain;
       pedals.sustain = engaged;
@@ -89,7 +107,11 @@ export function derivePerformanceStateAt(
     }
   }
 
-  return { voices: [...voices.values()], pedals };
+  const restoredVoices = [...voices.values()];
+  for (const voice of restoredVoices) {
+    voice.elapsedSeconds = Math.max(0, songTimeSeconds - (voice.pressTimeSeconds ?? songTimeSeconds));
+  }
+  return { voices: restoredVoices, pedals, pedalValues };
 }
 
 /**

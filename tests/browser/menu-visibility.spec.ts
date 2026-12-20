@@ -29,7 +29,7 @@ const exportMenu: MenuDefinition = {
   items: [
     { name: "Fingered MIDI (.mid)", enabled: false },
     { name: "Project package (.json)", enabled: false },
-    { name: "Performance video (.mp4 / .webm)", enabled: false },
+    { name: "Performance audio & video (.wav / .flac / .mp4 / .webm)", enabled: false },
   ],
 };
 

@@ -12,6 +12,9 @@ import type { SyncedAudioSource } from "./recording/syncedAudioSource.ts";
 import type { PerformanceOutput, PerformanceOutputId, PerformanceOutputWindow } from "./output/index.ts";
 import { SynthPerformanceOutput } from "./output/index.ts";
 import { recordDiagnostic } from "../diagnostics/eventLog";
+import { DEFAULT_AUDIO_SYNC, syncOutputKey, visualAudioTime, VisualClock, type AudioSync } from "./audioSync.ts";
+import type { HammerVoicing } from "../settings/types.ts";
+import { normalizePedalValue } from "./pedalValues.ts";
 
 export type TransportState = "idle" | "playing" | "paused";
 
@@ -24,6 +27,9 @@ export const MIN_LOOP_SPAN_SECONDS = 0.1;
 const LOOP_SPAN_TOLERANCE_SECONDS = 1e-9;
 
 export interface TransportOptions {
+  pianoDestination?: AudioNode;
+  backingDestination?: AudioNode;
+  resetRoom?: () => void;
   audioContext?: AudioContext;
   sampler?: PianoSampler;
   leadInSeconds?: number;
@@ -88,6 +94,11 @@ export class Transport {
   // When playing, songTime = songStartTime + (audioContext.currentTime - audioStartTime) * speed
   private audioStartTime = 0;
   private songStartTime: number;
+  private readonly visualClock = new VisualClock();
+  private audioSync = DEFAULT_AUDIO_SYNC;
+  private midiDeviceId?: string | null;
+  private hammerVoicing: HammerVoicing = "natural";
+  private continuousPedal = true;
 
   private nextEventIndex = 0;
   private nextAccompanimentEventIndex = 0;
@@ -114,20 +125,23 @@ export class Transport {
   private readonly outputErrorListeners = new Set<(error: Error) => void>();
   private readonly loopListeners = new Set<(timeSeconds: number) => void>();
 
+  private readonly resetRoom?: () => void;
+
   constructor(options: TransportOptions = {}) {
+    this.resetRoom = options.resetRoom;
     this.audioContext = options.audioContext ?? getAudioContext();
     if (options.sampler) {
       this.sampler = options.sampler;
       this.ownsSampler = false;
     } else {
-      this.sampler = new PianoSampler({ audioContext: this.audioContext });
+      this.sampler = new PianoSampler({ audioContext: this.audioContext, destinationNode: options.pianoDestination });
       this.ownsSampler = true;
     }
     this.defaultSynthOutput = new SynthPerformanceOutput(this.sampler);
     this.output = this.defaultSynthOutput;
     this.defaultAccompanimentSampler = new AccompanimentSampler({
       audioContext: this.audioContext,
-      destinationNode: options.audioContext ? options.audioContext.destination : getMasterGain(),
+      destinationNode: options.backingDestination ?? (options.audioContext ? options.audioContext.destination : getMasterGain()),
     });
     this.accompanimentSampler = this.defaultAccompanimentSampler;
 
@@ -166,6 +180,7 @@ export class Transport {
     if (prevOutput !== nextOutput && prevOutput !== this.defaultSynthOutput) prevOutput.dispose();
 
     this.output = nextOutput;
+    this.output.setHammerVoicing?.(this.hammerVoicing);
     this.loopAliases.clear();
     this.fatalOutputError = null;
     this.unsubscribeOutputUnavailable = this.output.subscribeUnavailable?.((error) => {
@@ -358,6 +373,7 @@ export class Transport {
     if (this.loopRange && !this.isLoopRangeValid(this.loopRange)) this.loopRange = null;
     this.songStartTime = this.currentTime;
     this.audioStartTime = this.audioContext.currentTime;
+    this.visualClock.reset(this.audioStartTime, this.songStartTime, this.speed);
     this.updateNextEventIndex(this.currentTime);
 
     if (wasPlaying) {
@@ -461,6 +477,7 @@ export class Transport {
       this.currentTime = target;
       this.songStartTime = target;
       this.audioStartTime = now;
+      this.visualClock.reset(now, target, this.speed);
       if (wasPlaying) {
         this.anchorLoopScheduler(target, now, 0, true);
         if (this.loopOutputWindowReady(target)) {
@@ -486,6 +503,7 @@ export class Transport {
       this.currentTime = position;
       this.songStartTime = position;
       this.audioStartTime = now;
+      this.visualClock.reset(now, position, this.speed);
       this.updateNextEventIndex(position);
       if (wasPlaying) {
         this.restoreAccompanimentStateAt(position);
@@ -525,6 +543,47 @@ export class Transport {
       return songTime;
     }
     return this.currentTime;
+  }
+
+  public setAudioSync(sync: AudioSync, midiDeviceId?: string | null): void {
+    this.audioSync = sync;
+    this.midiDeviceId = midiDeviceId;
+  }
+
+  public setHammerVoicing(voicing: HammerVoicing): void {
+    this.hammerVoicing = voicing;
+    this.output.setHammerVoicing?.(voicing);
+  }
+
+  public setContinuousPedal(enabled: boolean): void {
+    if (this.continuousPedal === enabled) return;
+    this.continuousPedal = enabled;
+    if (this.state !== "playing" || !this.plan) return;
+    const time = this.getCurrentTime();
+    const now = this.audioContext.currentTime;
+    this.output.cancelScheduledFutureEvents(now);
+    if (this.loopRange) this.anchorLoopScheduler(time, now, this.currentLoopIteration(now), false);
+    else this.updateNextEventIndex(time);
+    this.restorePlaybackStateAt(time);
+    this.tickScheduler();
+  }
+
+  /** Display only. Scheduling, input judgment and recording stay on getCurrentTime(). */
+  public getVisualTime(): number {
+    if (this.state !== "playing") return this.currentTime;
+    const midi = this.output.id === "webmidi";
+    const key = syncOutputKey(this.audioSync, this.audioContext, midi, this.midiDeviceId);
+    const audio = visualAudioTime(this.audioContext, midi, this.audioSync.offsetsMs[key] ?? 0);
+    const song = this.visualClock.read(audio);
+    if (this.loopRange) return this.wrapLoopTime(song);
+    return this.durationSeconds > 0 ? Math.min(song, this.durationSeconds) : song;
+  }
+
+  /** Iteration of the last displayed sample, independent of scheduler lookahead. */
+  public getVisualLoopIteration(): number {
+    if (!this.loopRange || this.state !== "playing") return 0;
+    const { startSeconds, endSeconds } = this.loopRange;
+    return Math.floor((this.visualClock.position - startSeconds) / (endSeconds - startSeconds));
   }
 
   /**
@@ -588,6 +647,7 @@ export class Transport {
 
     this.songStartTime = this.currentTime;
     this.audioStartTime = now;
+    this.visualClock.reset(now, this.currentTime, this.speed);
     if (this.loopRange) this.anchorLoopScheduler(this.currentTime, now, 0, true);
     else this.updateNextEventIndex(this.currentTime);
     this.restorePlaybackStateAt(this.currentTime);
@@ -636,6 +696,7 @@ export class Transport {
    * Stops playback and resets playhead to start (-leadInSeconds).
    */
   public stop(): void {
+    this.resetRoom?.();
     recordDiagnostic("transport.stop", { state: this.state, timeSeconds: this.getCurrentTime() });
     this.playRequestGeneration += 1;
     this.cancelSamplePreparation();
@@ -662,6 +723,7 @@ export class Transport {
   public seek(timeSeconds: number): void {
     recordDiagnostic("transport.seek", { fromTimeSeconds: this.getCurrentTime(), toTimeSeconds: timeSeconds, state: this.state });
     if (!Number.isFinite(timeSeconds)) return;
+    this.resetRoom?.();
     const clampedTime = this.clampSongTime(timeSeconds);
     const resumePreparation = this.preparingOutput;
     this.playRequestGeneration += 1;
@@ -674,6 +736,7 @@ export class Transport {
         : clampedTime;
       this.songStartTime = targetTime;
       this.audioStartTime = now;
+      this.visualClock.reset(now, targetTime, this.speed);
       this.currentTime = targetTime;
       if (this.loopRange) this.anchorLoopScheduler(targetTime, now, 0, true);
       else this.updateNextEventIndex(targetTime);
@@ -718,6 +781,7 @@ export class Transport {
       this.songStartTime = currentSongTime;
       this.audioStartTime = now;
       this.speed = clampedSpeed;
+      this.visualClock.changeSpeed(now, this.speed);
 
       // Reschedule future events at new speed without silencing or re-triggering active notes (A15)
       if (this.loopRange) this.anchorLoopScheduler(currentSongTime, now, currentIteration, false);
@@ -1154,7 +1218,7 @@ export class Transport {
           }
           break;
         case "pedal":
-          this.output.pedal(event.controller, event.value, clampedAudioTime);
+          this.outputPedal(event.controller, event.depth ?? event.value, clampedAudioTime);
           break;
       }
 
@@ -1268,7 +1332,7 @@ export class Transport {
               break;
             }
             case "pedal":
-              this.output.pedal(event.controller, event.value, scheduledTime);
+              this.outputPedal(event.controller, event.depth ?? event.value, scheduledTime);
               break;
           }
           this.loopNextEventIndex += 1;
@@ -1328,26 +1392,31 @@ export class Transport {
     for (const voice of endState.voices) {
       this.output.noteOff(this.loopVoiceId(voice.noteId, iteration), voice.pitch, audioTime);
     }
-    this.output.pedal(64, 0, audioTime);
-    this.output.pedal(66, 0, audioTime);
-    this.output.pedal(67, 0, audioTime);
+    this.outputPedal(64, 0, audioTime);
+    this.outputPedal(66, 0, audioTime);
+    this.outputPedal(67, 0, audioTime);
 
     let soft = false;
     const setSoft = (enabled: boolean) => {
       if (soft === enabled) return;
       soft = enabled;
-      this.output.pedal(67, enabled ? 127 : 0, audioTime);
+      this.outputPedal(67, enabled ? 127 : 0, audioTime);
     };
     const nextIteration = iteration + 1;
     const noteOn = (voice: (typeof startState.voices)[number]) => {
       setSoft(voice.softPedalAtPress);
-      this.output.noteOn(this.loopVoiceId(voice.noteId, nextIteration), voice.pitch, voice.velocity, audioTime);
+      const id = this.loopVoiceId(voice.noteId, nextIteration);
+      if (this.output.resumeNote && voice.elapsedSeconds) {
+        this.output.resumeNote(id, voice.pitch, voice.velocity, audioTime, voice.elapsedSeconds / this.speed);
+      } else {
+        this.output.noteOn(id, voice.pitch, voice.velocity, audioTime);
+      }
     };
 
     for (const voice of startState.voices) {
       if (voice.heldBySostenuto) noteOn(voice);
     }
-    if (startState.pedals.sostenuto) this.output.pedal(66, 127, audioTime);
+    if (startState.pedals.sostenuto) this.outputPedal(66, 127, audioTime);
     for (const voice of startState.voices) {
       if (!voice.heldBySostenuto) noteOn(voice);
     }
@@ -1356,7 +1425,7 @@ export class Transport {
         this.output.noteOff(this.loopVoiceId(voice.noteId, nextIteration), voice.pitch, audioTime);
       }
     }
-    if (startState.pedals.sustain) this.output.pedal(64, 127, audioTime);
+    if (startState.pedalValues[64]) this.outputPedal(64, startState.pedalValues[64], audioTime);
     for (const voice of startState.voices) {
       if (voice.keyState === "up" && voice.sustainedBySustain) {
         this.output.noteOff(this.loopVoiceId(voice.noteId, nextIteration), voice.pitch, audioTime);
@@ -1478,7 +1547,16 @@ export class Transport {
    * preserves equal-time release → pedal → press ordering from PerformancePlan.
    */
   private restorePlaybackStateAt(songTime: number): void {
-    const state = derivePerformanceStateAt(this.plan, songTime);
+    const derived = derivePerformanceStateAt(this.plan, songTime);
+    for (const voice of derived.voices) voice.elapsedSeconds = (voice.elapsedSeconds ?? 0) / this.speed;
+    const state = this.continuousPedal ? derived : {
+      ...derived,
+      pedalValues: {
+        64: normalizePedalValue(64, derived.pedalValues[64], false),
+        66: derived.pedalValues[66],
+        67: derived.pedalValues[67],
+      },
+    };
     if (this.loopRange) {
       const iteration = this.currentLoopIteration(this.audioContext.currentTime);
       for (const voice of state.voices) voice.noteId = this.loopVoiceId(voice.noteId, iteration);
@@ -1495,14 +1573,23 @@ export class Transport {
     for (const event of this.plan.events) {
       if (event.timeSeconds > songTime) break;
       if (event.type !== "pedal") continue;
-      if (event.controller === 64) sustain = event.value;
+      if (event.controller === 64) sustain = event.depth ?? event.value;
       else if (event.controller === 66) sostenuto = event.value;
       else soft = event.value;
     }
     const now = this.audioContext.currentTime;
-    this.output.pedal(64, sustain, now);
-    this.output.pedal(66, sostenuto, now);
-    this.output.pedal(67, soft, now);
+    this.outputPedal(64, sustain, now);
+    this.outputPedal(66, sostenuto, now);
+    this.outputPedal(67, soft, now);
+  }
+
+  public livePedal(controller: 64 | 66 | 67, value: number): void {
+    this.outputPedal(controller, value, this.audioContext.currentTime);
+  }
+
+  private outputPedal(controller: 64 | 66 | 67, value: number, time: number): void {
+    const outputValue = normalizePedalValue(controller, value, this.continuousPedal);
+    this.output.pedal(controller, outputValue, time);
   }
 
   private resolveDuration(plan: PerformancePlan, explicitDurationSeconds?: number): number {

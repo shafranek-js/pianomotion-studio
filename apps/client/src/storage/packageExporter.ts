@@ -313,6 +313,7 @@ export async function buildProjectPackage(
     performancePlan: validated.performancePlan ?? null,
     motionPlan: validated.motionPlan ?? null,
     ...(validated.practiceState ? { practiceState: validated.practiceState } : {}),
+    ...(validated.playbackOverrides ? { playbackOverrides: validated.playbackOverrides } : {}),
     resourcePayloads: encodedPayloads,
   };
   return validateProjectPackage(pkg);
@@ -367,6 +368,7 @@ export function buildProjectPackageSync(
     performancePlan: validated.performancePlan ?? null,
     motionPlan: validated.motionPlan ?? null,
     ...(validated.practiceState ? { practiceState: validated.practiceState } : {}),
+    ...(validated.playbackOverrides ? { playbackOverrides: validated.playbackOverrides } : {}),
     resourcePayloads: encodedPayloads,
   };
 
@@ -591,6 +593,7 @@ export function projectPackageToSavedProject(
     sourceContext: pkg.sourceContext,
     ...(pkg.sourceMusicXml !== undefined ? { sourceMusicXml: pkg.sourceMusicXml } : {}),
     ...(pkg.practiceState ? { practiceState: pkg.practiceState } : {}),
+    ...(pkg.playbackOverrides ? { playbackOverrides: pkg.playbackOverrides } : {}),
   };
 }
 

@@ -47,7 +47,7 @@ export async function installOpfsSavePicker(page: Page, failClose = false): Prom
 
 export async function openVideoExportModal(page: Page, preset: "1080p" | "720p" = "1080p"): Promise<void> {
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  const item = page.getByRole("menuitem", { name: "Performance video (.mp4 / .webm)", exact: true });
+  const item = page.getByRole("menuitem", { name: "Performance audio & video (.wav / .flac / .mp4 / .webm)", exact: true });
   await expect(item).toBeEnabled();
   await item.click();
   await expect(page.getByRole("dialog", { name: /Export Performance Video/ })).toBeVisible();

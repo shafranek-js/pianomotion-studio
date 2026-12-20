@@ -24,7 +24,7 @@ export interface VideoOutputSink {
 }
 
 export class BoundedBlobAccumulator {
-  private bytes: Uint8Array;
+  private bytes: Uint8Array<ArrayBuffer>;
   private sizeBytes = 0;
   private blob: Blob | null = null;
   private aborted = false;
@@ -41,6 +41,7 @@ export class BoundedBlobAccumulator {
     const end = position + data.byteLength;
     if (!Number.isSafeInteger(end) || position < 0) throw new RangeError("Video muxer wrote an invalid output range.");
     if (end > this.maxBytes) throw new RangeError(`Video exceeds the ${this.maxBytes}-byte in-memory output limit.`);
+    if (this.blob) throw new Error("Video Blob output already finalized.");
     if (end > this.bytes.byteLength) {
       let capacity = this.bytes.byteLength;
       while (capacity < end) capacity = Math.min(this.maxBytes, Math.max(end, capacity * 2));
@@ -54,7 +55,9 @@ export class BoundedBlobAccumulator {
 
   public finalize(): Blob {
     if (this.aborted) throw new DOMException("Video export canceled", "AbortError");
-    this.blob = new Blob([this.bytes.slice(0, this.sizeBytes)], { type: this.mimeType });
+    if (this.blob) return this.blob;
+    this.blob = new Blob([this.bytes.subarray(0, this.sizeBytes)], { type: this.mimeType });
+    this.bytes = new Uint8Array(0);
     return this.blob;
   }
 
@@ -78,8 +81,8 @@ export function beginSaveFilePicker(filename: string, mimeType: string): Promise
   return picker.call(window, {
     suggestedName: filename,
     types: [{
-      description: mimeType === "video/mp4" ? "MP4 video" : "WebM video",
-      accept: { [mimeType]: [mimeType === "video/mp4" ? ".mp4" : ".webm"] },
+      description: mimeType.startsWith("audio/") ? mimeType.slice(6).toUpperCase() + " audio" : mimeType === "video/mp4" ? "MP4 video" : "WebM video",
+      accept: { [mimeType]: ["." + mimeType.split("/")[1]!.split(";")[0]] },
     }],
   });
 }

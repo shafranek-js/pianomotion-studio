@@ -35,6 +35,8 @@ import {
 import { BUILTIN_SOUNDFONT_ID, BUILTIN_SOUNDFONT_NAME } from "../audio/soundfont/builtinSoundfont.ts";
 import { releaseAssetUrl } from "../pwa/urls";
 import { WebMidiOutputManager, getSharedWebMidiOutputManager } from "../midi/webMidiOutput.ts";
+import { LuneBankControls } from "../audio/lune/LuneBankControls.tsx";
+import { AudioSyncControls } from "./AudioSyncControls.tsx";
 import type { WebMidiStatus } from "../midi/types.ts";
 import { useI18n, SUPPORTED_LANGUAGES, type AppLanguage } from "../i18n";
 
@@ -545,7 +547,7 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
                   id="settings-sound-output"
                   aria-describedby="settings-sound-output-note"
                   value={settings.soundOutput}
-                  onChange={(e) => handleChange("soundOutput", e.target.value as "synth" | "soundfont" | "webmidi")}
+                  onChange={(e) => handleChange("soundOutput", e.target.value as AppSettings["soundOutput"])}
                   style={{
                     width: "100%",
                     background: "#19211d",
@@ -558,14 +560,46 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
                 >
                   <option value="synth">{dict.settings.synth}</option>
                   <option value="soundfont">{dict.settings.soundfont}</option>
+                  <option value="lune">Lune II Live</option>
                   <option value="webmidi">{dict.settings.webMidi}</option>
                 </select>
                 <p id="settings-sound-output-note" style={{ margin: "0.35rem 0 0", color: "var(--muted, #9fac9f)", fontSize: "0.74rem" }}>
                   {settings.soundOutput === "synth" && "Built-in polyphonic synthesis running directly in the browser via Web Audio."}
+                  {settings.soundOutput === "lune" && "Sampled grand piano. Choose Compact to reduce download size and memory use."}
                   {settings.soundOutput === "soundfont" && "MuseScore General is included. You can also load your own SF2 or SF3 bank; user banks stay on this device."}
                   {settings.soundOutput === "webmidi" && "Sends sub-millisecond hardware MIDI events to connected digital pianos and synthesizers."}
                 </p>
               </div>
+
+              {settings.soundOutput === "lune" && (
+                <div style={{ display: "grid", gap: "0.4rem", minWidth: 0 }}>
+                  <label htmlFor="settings-lune-quality">Lune II Live quality</label>
+                  <select id="settings-lune-quality" value={settings.luneQuality}
+                    onChange={event => void handleChange("luneQuality", event.target.value as AppSettings["luneQuality"])}>
+                    <option value="auto">Auto</option>
+                    <option value="compact">Compact · 3 layers</option>
+                    <option value="full">Full · 5 layers</option>
+                  </select>
+                  <LuneBankControls quality={settings.luneQuality} onRemove={() => void handleChange("soundOutput", "synth")} />
+                </div>
+              )}
+
+              <label htmlFor="settings-hammer-voicing" style={{ display: "grid", gap: "0.3rem", alignContent: "start" }}>
+                <span style={{ fontSize: "0.8rem", color: "var(--muted, #9fac9f)" }}>Hammer voicing</span>
+                <select id="settings-hammer-voicing" value={settings.hammerVoicing}
+                  onChange={event => void handleChange("hammerVoicing", event.target.value as AppSettings["hammerVoicing"])}>
+                  <option value="warm">Warm</option>
+                  <option value="natural">Natural</option>
+                  <option value="bright">Bright</option>
+                  <option value="brilliant">Brilliant</option>
+                </select>
+              </label>
+
+              <label htmlFor="settings-continuous-pedal" style={{ display: "flex", alignItems: "center", gap: "0.55rem", alignSelf: "start", paddingTop: "1.35rem" }}>
+                <input id="settings-continuous-pedal" type="checkbox" checked={settings.continuousPedal}
+                  onChange={event => void handleChange("continuousPedal", event.currentTarget.checked)} />
+                <span style={{ fontSize: "0.8rem", color: "var(--muted, #9fac9f)" }}>Continuous sustain pedal depth</span>
+              </label>
 
               {settings.soundOutput === "synth" && (
                 <div>
@@ -880,6 +914,9 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
               </div>
             </div>
           </div>
+
+          <AudioSyncControls settings={settings} midiStatus={midiStatus}
+            onChange={value => void handleChange("audioSync", value)} />
 
           {/* Section 3: Performance & Rendering */}
           <div

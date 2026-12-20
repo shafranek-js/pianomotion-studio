@@ -190,6 +190,7 @@ export async function analyzeSavedProjectCandidate(
     keyStyle: sourceContext.keyStyle,
     sourceContext,
     sourceDescriptor: settledResult.resource,
+    ...(project.playbackOverrides ? { playbackOverrides: project.playbackOverrides } : {}),
     ...(project.practiceState ? { practiceState: project.practiceState } : {}),
     ...(project.sourceMusicXml ? { sourceMusicXml: project.sourceMusicXml } : {}),
   };

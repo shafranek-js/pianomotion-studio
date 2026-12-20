@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { DEFAULT_AUDIO_SYNC, sanitizeAudioSync, type AudioSync } from "../audio/audioSync.ts";
 import { BUILTIN_SOUNDFONT_ID } from "../audio/soundfont/builtinSoundfont.ts";
-import { M1KeyStyleSchema, type M1KeyStyle } from "@handthesia/contracts";
+import { HammerVoicingSchema, M1KeyStyleSchema, type HammerVoicing, type M1KeyStyle, type PlaybackOverrides } from "@handthesia/contracts";
 import { normalizeStageAppearance, type StageAppearance } from "./stageAppearance";
 
 export const SETTINGS_STORAGE_KEY = "handthesia:settings";
@@ -43,8 +44,13 @@ export const SkinStyleSchema = z.enum([
 ]);
 export type SkinStyleSetting = z.infer<typeof SkinStyleSchema>;
 
-export const SoundOutputSchema = z.enum(["synth", "soundfont", "webmidi"]);
+export const SoundOutputSchema = z.enum(["synth", "soundfont", "webmidi", "lune"]);
 export type SoundOutputSetting = z.infer<typeof SoundOutputSchema>;
+export const LuneQualitySchema = z.enum(["auto", "compact", "full"]);
+export type LuneQuality = z.infer<typeof LuneQualitySchema>;
+export { HammerVoicingSchema };
+export type { HammerVoicing };
+export type { PlaybackOverrides };
 
 export const CalculationEngineSchema = z.enum(["python", "typescript"]);
 export type CalculationEngine = z.infer<typeof CalculationEngineSchema>;
@@ -117,7 +123,14 @@ export interface Settings {
   testingKeyContact: boolean;
   testingShowBindAlignment: boolean;
   showHandShadow: boolean;
-  soundOutput: "synth" | "soundfont" | "webmidi";
+  hammerVoicing: HammerVoicing;
+  continuousPedal: boolean;
+  soundOutput: SoundOutputSetting;
+  audioSync: AudioSync;
+  luneQuality: LuneQuality;
+  hallEnabled: boolean;
+  pianoHall: number;
+  backingHall: number;
   soundfontAssetId?: string | null;
   webMidiDeviceId?: string | null;
   /** MIDI wire channel 0..15; the UI displays 1..16. */
@@ -134,6 +147,16 @@ export interface Settings {
   micLatencyOffsetMs?: number;
 }
 export type AppSettings = Settings;
+
+export function resolvePlaybackSettings(
+  settings: Pick<Settings, "hammerVoicing" | "continuousPedal">,
+  overrides?: PlaybackOverrides,
+): Pick<Settings, "hammerVoicing" | "continuousPedal"> {
+  return {
+    hammerVoicing: overrides?.hammerVoicing ?? settings.hammerVoicing,
+    continuousPedal: overrides?.continuousPedal ?? settings.continuousPedal,
+  };
+}
 
 export const SettingsSchema = z.object({
   stageAppearance: z.unknown().transform(normalizeStageAppearance).default(() => normalizeStageAppearance(undefined)),
@@ -161,7 +184,14 @@ export const SettingsSchema = z.object({
   testingKeyContact: z.boolean().default(true),
   testingShowBindAlignment: z.boolean().default(false),
   showHandShadow: z.boolean().default(true),
+  hammerVoicing: HammerVoicingSchema.default("natural"),
+  continuousPedal: z.boolean().default(true),
   soundOutput: SoundOutputSchema.default("soundfont"),
+  audioSync: z.unknown().transform(sanitizeAudioSync).default(DEFAULT_AUDIO_SYNC),
+  luneQuality: LuneQualitySchema.default("auto"),
+  hallEnabled: z.boolean().default(false),
+  pianoHall: z.number().min(0).max(1).default(0.25),
+  backingHall: z.number().min(0).max(1).default(0.25),
   soundfontAssetId: z.string().nullable().default(BUILTIN_SOUNDFONT_ID),
   webMidiDeviceId: z.string().nullable().optional(),
   webMidiChannel: z.number().int().min(0).max(15).default(0),
@@ -193,7 +223,14 @@ export const DEFAULT_SETTINGS: Settings = {
   testingKeyContact: true,
   testingShowBindAlignment: false,
   showHandShadow: true,
+  hammerVoicing: "natural",
+  continuousPedal: true,
   soundOutput: "soundfont",
+  audioSync: DEFAULT_AUDIO_SYNC,
+  luneQuality: "auto",
+  hallEnabled: false,
+  pianoHall: 0.25,
+  backingHall: 0.25,
   soundfontAssetId: BUILTIN_SOUNDFONT_ID,
   webMidiDeviceId: null,
   webMidiChannel: 0,
@@ -312,10 +349,9 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
       ? raw.showHandShadow
       : DEFAULT_SETTINGS.showHandShadow;
 
-  const soundOutput: "synth" | "soundfont" | "webmidi" =
-    raw.soundOutput === "synth" || raw.soundOutput === "soundfont" || raw.soundOutput === "webmidi"
-      ? raw.soundOutput
-      : DEFAULT_SETTINGS.soundOutput;
+  const soundOutput = SoundOutputSchema.safeParse(raw.soundOutput).data ?? DEFAULT_SETTINGS.soundOutput;
+  const hallAmount = (value: unknown, fallback: number) =>
+    typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
 
   const soundfontAssetId =
     typeof raw.soundfontAssetId === "string" && raw.soundfontAssetId.trim().length > 0
@@ -353,7 +389,14 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
     testingKeyContact,
     testingShowBindAlignment,
     showHandShadow,
+    hammerVoicing: HammerVoicingSchema.safeParse(raw.hammerVoicing).data ?? DEFAULT_SETTINGS.hammerVoicing,
+    continuousPedal: typeof raw.continuousPedal === "boolean" ? raw.continuousPedal : DEFAULT_SETTINGS.continuousPedal,
     soundOutput,
+    audioSync: sanitizeAudioSync(raw.audioSync),
+    luneQuality: LuneQualitySchema.safeParse(raw.luneQuality).data ?? DEFAULT_SETTINGS.luneQuality,
+    hallEnabled: raw.hallEnabled === true,
+    pianoHall: hallAmount(raw.pianoHall, DEFAULT_SETTINGS.pianoHall),
+    backingHall: hallAmount(raw.backingHall, DEFAULT_SETTINGS.backingHall),
     soundfontAssetId,
     webMidiDeviceId,
     webMidiChannel: typeof raw.webMidiChannel === "number" && Number.isInteger(raw.webMidiChannel)

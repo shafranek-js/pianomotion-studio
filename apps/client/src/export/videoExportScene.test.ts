@@ -35,6 +35,7 @@ describe("isolated video frame scene", () => {
       canvas, fixedViewport: { width: 1920, height: 1080, resolution: 1 },
       initialHandModel: "anatomical-improved",
       leadInDurationSeconds: 2,
+      releaseContextOnDestroy: true,
     });
     expect(mocks.settings).toHaveBeenCalledWith(expect.objectContaining({
       handModel: "anatomical-improved",

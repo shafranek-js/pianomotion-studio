@@ -47,6 +47,29 @@ function makeSource(soundFontAssetBlob?: Blob, soundFontAssetBytes?: ArrayBuffer
 }
 
 describe("freezeVideoExportSnapshot SoundFont retention", () => {
+  it("freezes the Lune tier, backing program, gain, mute and both room sends", () => {
+    const source = makeSource();
+    source.sourceIdentity!.activeOutputId = "lune";
+    source.sourceIdentity!.activeLuneQuality = "compact";
+    const note = { noteId: "viola", pitch: 60, velocity: 90, trackId: "s", program: 41, startSeconds: 0, endSeconds: 1 };
+    source.accompanimentPlan = { notes: [note], events: [], tracks: [] };
+    source.accompanimentEnabled = true;
+    source.accompanimentVolume = 0.33;
+    source.settings = { ...source.settings, luneQuality: "auto", hallEnabled: true, pianoHall: 0.2, backingHall: 0.9 };
+    const snapshot = freezeVideoExportSnapshot(source, { ...exportOptions, audioSource: "lune" });
+    source.sourceIdentity!.activeLuneQuality = "full";
+    source.accompanimentVolume = 0.8;
+    source.accompanimentEnabled = false;
+    note.program = 99;
+    source.settings.pianoHall = 0;
+    source.settings.backingHall = 0;
+    expect(snapshot.sourceIdentity.activeLuneQuality).toBe("compact");
+    expect(snapshot.accompanimentPlan?.notes[0]?.program).toBe(41);
+    expect(snapshot.accompanimentEnabled).toBe(true);
+    expect(snapshot.accompanimentVolume).toBe(0.33);
+    expect(snapshot.settings).toMatchObject({ luneQuality: "auto", hallEnabled: true, pianoHall: 0.2, backingHall: 0.9 });
+  });
+
   it("freezes the selected 3D camera independently of later live view changes", () => {
     const source = makeSource();
     source.sceneView = {

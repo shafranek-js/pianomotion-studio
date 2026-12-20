@@ -14,6 +14,27 @@ export class WebMidiInputManager {
   private activeDeviceId: string | null = null;
   private readonly statusListeners = new Set<WebMidiInputStatusListener>();
   private readonly inputListeners = new Set<MidiInputEventListener>();
+  private readonly pedalListeners = new Set<(controller: 64 | 66 | 67, value: number) => void>();
+  private readonly pedalDepths = new Map<string, Map<64 | 66 | 67, number>>();
+
+  public subscribePedals(listener: (controller: 64 | 66 | 67, value: number) => void): () => void {
+    this.pedalListeners.add(listener);
+    return () => this.pedalListeners.delete(listener);
+  }
+
+  private sendPedal(controller: 64 | 66 | 67): void {
+    let value = 0;
+    for (const depths of this.pedalDepths.values()) value = Math.max(value, depths.get(controller) ?? 0);
+    for (const listener of this.pedalListeners) listener(controller, value);
+  }
+
+  private releaseMissingPedals(): void {
+    for (const [device, depths] of this.pedalDepths) {
+      if (this.boundInputs.has(device)) continue;
+      this.pedalDepths.delete(device);
+      for (const [controller, value] of depths) if (value) this.sendPedal(controller);
+    }
+  }
   private boundInputs = new Map<string, MIDIInput>();
   private readonly handleStateChange = () => {
     this.refreshDevices();
@@ -170,6 +191,7 @@ export class WebMidiInputManager {
       input.onmidimessage = null;
     }
     this.boundInputs.clear();
+    this.releaseMissingPedals();
     if (this.midiAccess) {
       this.midiAccess.removeEventListener("statechange", this.handleStateChange);
       this.midiAccess = null;
@@ -217,6 +239,7 @@ export class WebMidiInputManager {
       input.onmidimessage = handler;
       this.boundInputs.set(input.id, input);
     }
+    this.releaseMissingPedals();
   }
 
   private handleMidiMessage(event: MIDIMessageEvent, deviceId: string): void {
@@ -227,7 +250,12 @@ export class WebMidiInputManager {
     const velocity = event.data.length > 2 ? event.data[2]! : 0;
     const timestampMs = event.timeStamp || performance.now();
 
-    if (messageType === 0x90) {
+    if (messageType === 0xb0 && event.data.length >= 3 && (pitch === 64 || pitch === 66 || pitch === 67)) {
+      const depths = this.pedalDepths.get(deviceId) ?? new Map<64 | 66 | 67, number>();
+      depths.set(pitch, velocity);
+      this.pedalDepths.set(deviceId, depths);
+      this.sendPedal(pitch);
+    } else if (messageType === 0x90) {
       // Note On
       if (velocity > 0) {
         this.notifyInput({ type: "noteOn", pitch, velocity, timestampMs, deviceId });

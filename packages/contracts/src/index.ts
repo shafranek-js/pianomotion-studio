@@ -564,7 +564,7 @@ export const EVENT_PRIORITY = { release: 0, pedal: 1, press: 2 } as const;
 export type PerformanceEventType = keyof typeof EVENT_PRIORITY;
 export const PerformanceEventSchema = z.discriminatedUnion("type", [
   object({ type: z.literal("release"), timeSeconds: sourceTime, noteId: id }),
-  object({ type: z.literal("pedal"), timeSeconds: sourceTime, controller: z.union([z.literal(64), z.literal(66), z.literal(67)]), value: z.union([z.literal(0), z.literal(127)]) }),
+  object({ type: z.literal("pedal"), timeSeconds: sourceTime, controller: z.union([z.literal(64), z.literal(66), z.literal(67)]), value: z.union([z.literal(0), z.literal(127)]), depth: z.number().int().min(0).max(127).optional() }),
   object({ type: z.literal("press"), timeSeconds: sourceTime, noteId: id, pitch: z.number().int().min(21).max(108), velocity: z.number().int().min(1).max(127) }),
 ]);
 export type PerformanceEvent = z.infer<typeof PerformanceEventSchema>;
@@ -651,6 +651,15 @@ export const ProjectSourceContextSchema = object({
 });
 export type ProjectSourceContext = z.infer<typeof ProjectSourceContextSchema>;
 
+export const HammerVoicingSchema = z.enum(["warm", "natural", "bright", "brilliant"]);
+export type HammerVoicing = z.infer<typeof HammerVoicingSchema>;
+/** Project-local playback settings. Missing keys inherit the user's global preference. */
+export const PlaybackOverridesSchema = object({
+  hammerVoicing: HammerVoicingSchema.optional(),
+  continuousPedal: z.boolean().optional(),
+});
+export type PlaybackOverrides = z.infer<typeof PlaybackOverridesSchema>;
+
 const projectPackageFields = {
   projectId: id,
   document: SongDocumentSchema,
@@ -669,6 +678,7 @@ const projectPackageFields = {
   performancePlan: PerformancePlanSchema.nullable().optional(),
   motionPlan: MotionPlanSchema.nullable().optional(),
   practiceState: PracticeStateSchema.optional(),
+  playbackOverrides: PlaybackOverridesSchema.optional(),
 };
 type ProjectPackageFields = z.infer<ReturnType<typeof object<typeof projectPackageFields>>>;
 

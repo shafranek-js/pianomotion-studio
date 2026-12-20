@@ -10,8 +10,10 @@ import {
 import { computeSha256Hex } from "../audio/soundfont/soundfontAssetStore";
 import { parseSf2Async } from "../audio/soundfont/sf2Parser";
 import { createVideoFrameScene, type VideoFrameScene } from "./videoExportScene";
-import { renderOfflineAudio, type OfflineAudioRenderResult } from "./offlineAudioRenderer";
-import { calculateExportTiming } from "./videoDimensions";
+import { prepareBlockAudio } from "./blockAudio";
+import { writeAudioFile } from "./audioFile";
+import { type OfflineAudioRenderOptions } from "./offlineAudioRenderer";
+import { alignVideoToAudio, calculateExportTiming, VIDEO_TAIL_S } from "./videoDimensions";
 import {
   createBoundedBlobVideoSink,
   createFileVideoSink,
@@ -21,8 +23,10 @@ import {
   type VideoOutputSink,
 } from "./videoExportSink";
 import { VideoExportAnalysisWorker, type VideoExportMotionProvider } from "./videoExportAnalysisWorker";
-import { freezeVideoExportSnapshot } from "./videoExportSnapshot";
-import type { AudioBufferLike } from "./wavEncoder";
+import { mixEndSeconds } from "./audioTail";
+import { withPedalDepth } from "../audio/performancePlan";
+import { freezeVideoExportSnapshot, type FrozenVideoExportSnapshot } from "./videoExportSnapshot";
+
 import type {
   ExportSceneDataSource,
   ExportSourceIdentity,
@@ -138,24 +142,26 @@ function createCanvas(width: number, height: number): HTMLCanvasElement {
   return canvas;
 }
 
-function createNativeAudioBufferSlice(buffer: AudioBufferLike, start: number, end: number): AudioBuffer {
-  if (typeof AudioBuffer === "undefined") throw new Error("Video export requires Web Audio AudioBuffer support.");
-  const length = end - start;
-  if (length <= 0) throw new RangeError("Audio encoder chunk must contain at least one sample.");
-  const native = new AudioBuffer({
-    numberOfChannels: Math.min(2, buffer.numberOfChannels),
-    length,
-    sampleRate: buffer.sampleRate,
-  });
-  for (let channel = 0; channel < native.numberOfChannels; channel += 1) {
-    native.copyToChannel(new Float32Array(buffer.getChannelData(channel).subarray(start, end)), channel);
+function prepareMix(audio: OfflineAudioRenderOptions, options: VideoExportOptions) {
+  switch (options.loudness) {
+    case "normalize":
+      return prepareBlockAudio({ ...audio, volume: 1 }, 10 ** (-1 / 20));
+    case "custom": {
+      const gain = options.gainDb ?? 0;
+      if (!Number.isFinite(gain) || gain < -60 || gain > 12) throw new RangeError("Invalid export gain.");
+      return prepareBlockAudio({ ...audio, volume: 10 ** (gain / 20) }, null);
+    }
+    default:
+      return prepareBlockAudio(audio);
   }
-  return native;
 }
 
 function makeFilename(title: string, preset: string, fps: number, format: "mp4" | "webm"): string {
-  const safeTitle = (title || "performance").trim().replace(/[^a-zA-Z0-9_\u0400-\u04FF-]/g, "_") || "performance";
-  return `${safeTitle}_${preset}_${fps}fps.${format}`;
+  return `${safeTitle(title)}_${preset}_${fps}fps.${format}`;
+}
+
+function safeTitle(title: string): string {
+  return (title || "performance").trim().replace(/[^a-zA-Z0-9_\u0400-\u04FF-]/g, "_") || "performance";
 }
 
 function canonicalJson(value: unknown): string {
@@ -226,6 +232,59 @@ function throwIfCancelled(signal: AbortSignal): void {
   if (signal.aborted) throw new DOMException("Video export canceled", "AbortError");
 }
 
+async function resolveAudioOptions(
+  snapshot: FrozenVideoExportSnapshot,
+  durationSeconds: number,
+  signal: AbortSignal,
+): Promise<OfflineAudioRenderOptions> {
+  const { options, settings, sourceIdentity } = snapshot;
+  if (options.audioSource === "lune" && sourceIdentity.activeOutputId !== "lune") {
+    throw new Error("Lune II Live is no longer active for this performance.");
+  }
+  let soundFont: Awaited<ReturnType<typeof parseSf2Async>> | null = null;
+  if (options.includeAudio && options.audioSource === "soundfont") {
+    const identity = snapshot.sourceIdentity;
+    const frozenAsset = identity.soundFontAssetBlob ?? identity.soundFontAssetBytes ?? null;
+    const frozenAssetSize = frozenAsset instanceof Blob ? frozenAsset.size : frozenAsset?.byteLength ?? 0;
+    if (identity.activeOutputId !== "soundfont" || !identity.soundFontAssetId ||
+        !frozenAsset || frozenAssetSize === 0) {
+      throw new Error("The selected SoundFont is no longer loaded for this exact source identity.");
+    }
+    const frozenAssetHash = await computeSha256Hex(frozenAsset, { signal });
+    if (frozenAssetHash !== identity.soundFontAssetId) {
+      throw new Error("The frozen SoundFont bytes do not match the active source asset identity.");
+    }
+    throwIfCancelled(signal);
+    soundFont = await parseSf2Async(frozenAsset, { signal });
+    if (soundFont.sampleSource) soundFont.sampleSource.assetId = identity.soundFontAssetId;
+  }
+  if (options.includeAudio && options.audioSource === "recording" && !snapshot.audioRecording) {
+    throw new Error("The selected synchronized recording is not available in the export snapshot.");
+  }
+  throwIfCancelled(signal);
+
+  return {
+    document: snapshot.document,
+    performancePlan: withPedalDepth(snapshot.performancePlan, snapshot.document),
+    soundFont,
+    luneQuality: options.audioSource === "lune" ? sourceIdentity.activeLuneQuality ?? settings.luneQuality : undefined,
+    hall: settings,
+    hammerVoicing: settings.hammerVoicing,
+    continuousPedal: settings.continuousPedal,
+    accompanimentPlan: snapshot.accompanimentPlan,
+    accompanimentEnabled: snapshot.accompanimentEnabled,
+    accompanimentVolume: snapshot.accompanimentVolume,
+    audioRecording: options.audioSource === "recording" ? snapshot.audioRecording : null,
+    audioOffset: snapshot.audioOffset,
+    speed: options.speed,
+    startTime: settings.leadInSeconds ?? -2,
+    durationSeconds,
+    autoTail: options.audioSource !== "recording" && options.tailSeconds === undefined,
+    volume: settings.masterVolume ?? 0.8,
+    cancelSignal: signal,
+  };
+}
+
 /** Headless WebCodecs video exporter with a dedicated planning Worker and backpressured output. */
 export class VideoExporter {
   private cancelled = false;
@@ -241,6 +300,76 @@ export class VideoExporter {
   public isCancelled(): boolean { return this.cancelled; }
   public isRunning(): boolean { return this.running; }
   public getExportCanvas(): HTMLCanvasElement | null { return this.exportCanvas; }
+
+  /** Audio uses the same frozen performance as video and needs no WebCodecs or canvas. */
+  public async exportAudio(
+    source: ExportSceneDataSource,
+    options: VideoExportOptions,
+    onProgress?: (progress: VideoExportProgress) => void,
+  ): Promise<VideoExportResult> {
+    if (this.running) throw new Error("An export is already running.");
+    const snapshot = freezeVideoExportSnapshot(source, options);
+    if (!options.includeAudio || options.audioSource === "none") throw new Error("Select an audio source for audio export.");
+    if (!Number.isFinite(options.speed) || options.speed < 0.25 || options.speed > 2) throw new RangeError("Invalid export speed.");
+    this.cancelled = false;
+    this.running = true;
+    this.abortController = new AbortController();
+    const signal = this.abortController.signal;
+    const frozen = snapshot.options;
+    const format = frozen.audioFormat ?? "wav";
+    const bits = format === "flac" ? 24 : frozen.audioBits ?? 16;
+    const sampleRate = frozen.audioRate ?? (frozen.audioFormat ? 48000 : 44100);
+    const filename = safeTitle(snapshot.document.title) + "." + format;
+    const mimeType = "audio/" + format;
+    let writer: Awaited<ReturnType<SaveFileHandleLike["createWritable"]>> | undefined;
+    let mix: Awaited<ReturnType<typeof prepareBlockAudio>> | undefined;
+    const report = (progress: number) => onProgress?.({
+      phase: progress === 1 ? "completed" : "rendering_audio",
+      doneFrames: 0, totalFrames: 0, frameProgress: 0, muxProgress: 0,
+      audioProgress: progress, overallProgress: progress, etaSeconds: null,
+      statusText: progress === 1 ? "Audio export completed." : `Rendering ${format.toUpperCase()} (${Math.round(progress * 100)}%)…`,
+    });
+    try {
+      const handle = await openOutputSink(frozen.outputMode ?? "bounded-blob", filename, mimeType);
+      if (!handle && frozen.outputMode === "file") throw new Error("File saving is unavailable.");
+      throwIfCancelled(signal);
+      report(0);
+      const identity = snapshot.sourceIdentity;
+      const hash = await computeSha256Hex(identity.originalMidiBytes, { signal });
+      if (hash !== identity.resource.sha256) throw new Error("The frozen original MIDI bytes no longer match the saved source resource hash.");
+      const timing = calculateExportTiming(snapshot.settings.leadInSeconds ?? -2,
+        snapshot.options.audioSource === "recording" ? snapshot.document.durationSeconds : mixEndSeconds(snapshot),
+        snapshot.options.speed, snapshot.options.tailSeconds);
+      const audio = await resolveAudioOptions(snapshot, timing.durationSeconds, signal);
+      if (handle) writer = await handle.createWritable();
+      mix = await prepareMix({ ...audio, sampleRate, onProgress: value => report(value * 0.65) }, frozen);
+      const parts: BlobPart[] = [];
+      let sizeBytes = 0;
+      const limit = Math.min(frozen.blobLimitBytes ?? MAX_VIDEO_BLOB_BYTES, MAX_VIDEO_BLOB_BYTES);
+      await writeAudioFile(mix, format, bits, async data => {
+        throwIfCancelled(signal);
+        if (writer) await writer.write({ type: "write", position: sizeBytes, data: new Uint8Array(data) });
+        else {
+          if (sizeBytes + data.byteLength > limit) throw new RangeError("Audio exceeds the download limit. Use a browser with direct file saving.");
+          parts.push(new Uint8Array(data));
+        }
+        sizeBytes += data.byteLength;
+      }, signal, value => report(0.65 + 0.34 * value));
+      throwIfCancelled(signal);
+      if (!sizeBytes) throw new Error("Audio export produced an empty file.");
+      if (writer) {
+        await writer.close();
+        writer = undefined;
+      }
+      const result = { filename: handle?.name ?? filename, mimeType, sizeBytes };
+      report(1);
+      return handle ? { ...result, savedFile: { name: result.filename, mimeType, sizeBytes } } : { ...result, boundedBlob: new Blob(parts, { type: mimeType }) };
+    } finally {
+      if (writer) await writer.abort().catch(() => {});
+      if (mix) await mix.dispose().catch(() => {});
+      this.running = false;
+    }
+  }
 
   public async exportVideo(
     source: ExportSceneDataSource,
@@ -260,6 +389,7 @@ export class VideoExporter {
     const initialMimeType = getSupportedVideoMimeType(format);
     const filename = makeFilename(snapshot.document.title, options.preset, options.fps, format);
     let pickerPromise: Promise<SaveFileHandleLike> | null;
+    let spool: Awaited<ReturnType<typeof prepareBlockAudio>> | null = null;
     let scene: VideoFrameScene | null = null;
     let analysisWorker: VideoExportAnalysisWorker | null = null;
     let motionProvider: VideoExportMotionProvider;
@@ -285,13 +415,14 @@ export class VideoExporter {
       const leadIn = snapshot.settings.leadInSeconds ?? -2;
       const rawTiming = calculateExportTiming(
         leadIn,
-        snapshot.document.durationSeconds,
+        options.includeAudio && options.audioSource !== "recording" && options.audioSource !== "none"
+          ? mixEndSeconds(snapshot) : snapshot.document.durationSeconds,
         options.speed,
         options.tailSeconds,
         options.fps,
       );
       totalFrames = rawTiming.totalFrames;
-      const timing: ExportTiming = {
+      let timing: ExportTiming = {
         ...rawTiming,
         durationSeconds: rawTiming.totalFrames / rawTiming.fps,
       };
@@ -313,7 +444,7 @@ export class VideoExporter {
         etaSeconds: null, previewCanvas: canvas,
       });
 
-      const actualMidiHash = await computeSha256Hex(snapshot.sourceIdentity.originalMidiBytes);
+      const actualMidiHash = await computeSha256Hex(snapshot.sourceIdentity.originalMidiBytes, { signal });
       if (actualMidiHash !== snapshot.sourceIdentity.resource.sha256) {
         throw new Error("The frozen original MIDI bytes no longer match the saved source resource hash.");
       }
@@ -337,44 +468,14 @@ export class VideoExporter {
         });
       });
       throwIfCancelled(signal);
-      scene = await createVideoFrameScene(canvas, snapshot, motionProvider.buffer, replanned.keyStyle);
-
-      let soundFont: Awaited<ReturnType<typeof parseSf2Async>> | null = null;
-      if (options.includeAudio && options.audioSource === "soundfont") {
-        const identity = snapshot.sourceIdentity;
-        const frozenAsset = identity.soundFontAssetBlob ?? identity.soundFontAssetBytes ?? null;
-        const frozenAssetSize = frozenAsset instanceof Blob ? frozenAsset.size : frozenAsset?.byteLength ?? 0;
-        if (identity.activeOutputId !== "soundfont" || !identity.soundFontAssetId ||
-            !frozenAsset || frozenAssetSize === 0) {
-          throw new Error("The selected SoundFont is no longer loaded for this exact source identity.");
-        }
-        const frozenAssetHash = await computeSha256Hex(frozenAsset, { signal });
-        if (frozenAssetHash !== identity.soundFontAssetId) {
-          throw new Error("The frozen SoundFont bytes do not match the active source asset identity.");
-        }
-        throwIfCancelled(signal);
-        soundFont = await parseSf2Async(frozenAsset, { signal });
-        if (soundFont.sampleSource) soundFont.sampleSource.assetId = identity.soundFontAssetId;
-      }
-      if (options.includeAudio && options.audioSource === "recording" && !snapshot.audioRecording) {
-        throw new Error("The selected synchronized recording is not available in the export snapshot.");
-      }
-      throwIfCancelled(signal);
-
-      let audioResult: OfflineAudioRenderResult | null = null;
+      let audioFrames = 0;
+      let audioRate = 0;
+      let chunkFrames = 0;
       const wantsAudio = options.includeAudio && options.audioSource !== "none";
       if (wantsAudio) {
-        audioResult = await renderOfflineAudio({
-          document: snapshot.document,
-          performancePlan: snapshot.performancePlan,
-          soundFont,
-          audioRecording: options.audioSource === "recording" ? snapshot.audioRecording : null,
-          audioOffset: snapshot.audioOffset,
-          speed: timing.speed,
-          startTime: timing.startTime,
-          durationSeconds: timing.durationSeconds,
-          volume: snapshot.settings.masterVolume ?? 0.8,
-          createWav: false,
+        const audio = await resolveAudioOptions(snapshot, timing.durationSeconds, signal);
+        spool = await prepareMix({
+          ...audio,
           onProgress: (value) => {
             audioProgress = value;
             onProgress?.({
@@ -385,9 +486,18 @@ export class VideoExporter {
               etaSeconds: null, previewCanvas: canvas,
             });
           },
-          cancelSignal: signal,
-        });
+        }, options);
+        if (audio.autoTail) {
+          timing = alignVideoToAudio(timing, spool);
+          totalFrames = timing.totalFrames;
+        }
+        audioRate = spool.sampleRate;
+        audioFrames = Math.max(spool.length, Math.round(timing.durationSeconds * audioRate));
+        chunkFrames = Math.max(1, Math.round(audioRate * 0.5));
       }
+      throwIfCancelled(signal);
+      scene = await createVideoFrameScene(canvas, snapshot, motionProvider.buffer, replanned.keyStyle);
+      throwIfCancelled(signal);
 
       output = new Output({
         format: format === "mp4" ? new Mp4OutputFormat({ fastStart: false }) : new WebMOutputFormat(),
@@ -404,15 +514,15 @@ export class VideoExporter {
       await output.start();
 
       let nextAudioFrame = 0;
-      const audioBuffer = audioResult?.audioBuffer ?? null;
-      const chunkFrames = audioBuffer ? Math.max(1, Math.round(audioBuffer.sampleRate * 0.5)) : 0;
       const addReadyAudio = async (frameEndSeconds: number, force = false) => {
-        if (!audioSource || !audioBuffer) return;
-        while (nextAudioFrame < audioBuffer.length) {
-          const nextEnd = Math.min(audioBuffer.length, nextAudioFrame + chunkFrames);
-          if (!force && nextEnd / audioBuffer.sampleRate > frameEndSeconds + 1e-9) return;
+        if (!audioSource || !spool) return;
+        while (nextAudioFrame < audioFrames) {
+          const nextEnd = Math.min(audioFrames, nextAudioFrame + chunkFrames);
+          if (!force && nextEnd / audioRate > frameEndSeconds + 1e-9) return;
           throwIfCancelled(signal);
-          await audioSource.add(createNativeAudioBufferSlice(audioBuffer, nextAudioFrame, nextEnd));
+          const chunk = await spool.read(nextAudioFrame, nextEnd);
+          throwIfCancelled(signal);
+          await audioSource.add(chunk);
           nextAudioFrame = nextEnd;
         }
       };
@@ -426,7 +536,9 @@ export class VideoExporter {
         const motionEnd = Math.min(songDuration, motionStart + 1.5);
         await motionProvider.ensureCoverage(motionStart, motionEnd);
         throwIfCancelled(signal);
-        scene.renderAt(songTime);
+        // Once the hands have settled, retain the final pose and camera
+        // through a longer backing track or reverb decay.
+        scene.renderAt(Math.min(songTime, songDuration + VIDEO_TAIL_S));
         await canvasSource.add(timestampSeconds, 1 / timing.fps);
         await addReadyAudio(timestampSeconds + 1 / timing.fps);
         frameCount = i + 1;
@@ -481,7 +593,8 @@ export class VideoExporter {
         phase: "completed", doneFrames: totalFrames, totalFrames,
         frameProgress: 1, audioProgress: 1, muxProgress: 1,
         overallProgress: 1, statusText: "Export completed successfully.", etaSeconds: 0,
-        previewCanvas: canvas, outputBlob: boundedBlob ?? null,
+        // The thumbnail already has its last frame. Do not retain the export canvas in UI state.
+        previewCanvas: null, outputBlob: boundedBlob ?? null,
         outputSavedFile: savedFile ?? null, outputFilename: actualFilename,
         outputMimeType: exactMimeType,
       });
@@ -503,6 +616,7 @@ export class VideoExporter {
       });
       throw error;
     } finally {
+      if (spool) await spool.dispose().catch(() => {});
       analysisWorker?.dispose();
       if (scene) scene.destroy();
       if (sink && !completed) await sink.abort(new DOMException("Video export did not complete", "AbortError"));

@@ -6,6 +6,7 @@ import type {
   ProjectSourceContext,
   SongDocument,
   PracticeState,
+  PlaybackOverrides,
 } from "@handthesia/contracts";
 import type { Camera3DPreset } from "../render";
 import type { SessionSnapshot } from "../storage";
@@ -25,6 +26,7 @@ export interface RecoverySnapshotInput {
   sceneView: { dimension: "2d" | "3d"; cameraPreset: Camera3DPreset };
   plansState: "valid" | "recompute-required";
   practiceState?: PracticeState;
+  playbackOverrides?: PlaybackOverrides;
 }
 
 /** Builds the same complete recovery record for debounced autosave and explicit Save. */
@@ -47,5 +49,6 @@ export function buildRecoverySnapshot(input: RecoverySnapshotInput): SessionSnap
     viewMode: input.viewMode,
     sceneView: input.sceneView,
     ...(input.practiceState ? { practiceState: input.practiceState } : {}),
+    ...(input.playbackOverrides ? { playbackOverrides: input.playbackOverrides } : {}),
   };
 }

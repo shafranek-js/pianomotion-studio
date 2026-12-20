@@ -16,22 +16,26 @@ export function mapSongTimeToRecordingPosition(songTimeSeconds: number, offsetSe
   return songTimeSeconds + offsetSeconds;
 }
 
-export function makeChannelsAtSampleRate(buffer: AudioBuffer, targetRate: number): Float32Array[] {
+export function makeChannelsAtSampleRate(
+  buffer: AudioBuffer, targetRate: number, firstFrame = 0, endFrame = Infinity,
+): Float32Array[] {
   const channelCount = Math.min(2, Math.max(1, buffer.numberOfChannels));
-  const targetLength = Math.max(1, Math.round((buffer.length * targetRate) / buffer.sampleRate));
+  const total = Math.round((buffer.length * targetRate) / buffer.sampleRate);
+  const targetLength = Math.max(0, Math.min(total, endFrame) - firstFrame);
   const channels: Float32Array[] = [];
 
   for (let channel = 0; channel < channelCount; channel++) {
     const input = buffer.getChannelData(channel);
     if (targetRate === buffer.sampleRate) {
-      channels.push(input.slice());
+      channels.push(input.slice(firstFrame, firstFrame + targetLength));
       continue;
     }
 
     const output = new Float32Array(targetLength);
     const ratio = buffer.sampleRate / targetRate;
     for (let i = 0; i < targetLength; i++) {
-      const sourcePosition = i * ratio;
+      // Anchor interpolation to the original recording across block boundaries.
+      const sourcePosition = (firstFrame + i) * ratio;
       const leftIndex = Math.min(input.length - 1, Math.floor(sourcePosition));
       const rightIndex = Math.min(input.length - 1, leftIndex + 1);
       const blend = sourcePosition - leftIndex;
@@ -81,31 +85,32 @@ export async function renderRecordingWithSignalsmith(
 
   const frameCount = Math.max(1, Math.round(durationSeconds * sampleRate));
   const context = new OfflineAudioContext(2, frameCount, sampleRate);
+  const recordingPosition = mapSongTimeToRecordingPosition(startTimeSeconds, offsetSeconds);
+  const endPosition = recordingPosition + durationSeconds * speed;
+  if (recordingPosition >= recording.durationSeconds || endPosition <= 0) {
+    return context.createBuffer(2, frameCount, sampleRate);
+  }
   const stretch = await createSignalsmithStretchNode(context);
   let connected = false;
 
   try {
-    const inputChannels = makeChannelsAtSampleRate(recording.buffer, sampleRate);
+    // Include a guard on both sides for the stretch processor's analysis windows.
+    const first = Math.max(0, Math.floor((recordingPosition - 1) * sampleRate));
+    const end = Math.ceil((endPosition + 1) * sampleRate);
+    const inputChannels = makeChannelsAtSampleRate(recording.buffer, sampleRate, first, end);
     await stretch.dropBuffers();
     await stretch.addBuffers(inputChannels);
     stretch.connect(context.destination);
     connected = true;
 
-    const recordingPosition = mapSongTimeToRecordingPosition(startTimeSeconds, offsetSeconds);
-    if (recordingPosition < recording.durationSeconds) {
-      const outputStart = Math.max(0, -recordingPosition / speed);
-      const inputStart = Math.max(0, recordingPosition);
-      await stretch.schedule({ output: 0, active: false });
-      await stretch.schedule({
-        output: outputStart,
-        input: inputStart,
-        rate: speed,
-        semitones: 0,
-        active: true,
-      });
-    } else {
-      await stretch.schedule({ output: 0, active: false });
-    }
+    await stretch.schedule({ output: 0, active: false });
+    await stretch.schedule({
+      output: Math.max(0, -recordingPosition / speed),
+      input: Math.max(0, recordingPosition - first / sampleRate),
+      rate: speed,
+      semitones: 0,
+      active: true,
+    });
 
     throwIfAborted(cancelSignal);
     const rendered = await context.startRendering();

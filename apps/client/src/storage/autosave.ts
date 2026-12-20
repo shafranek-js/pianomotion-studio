@@ -17,6 +17,8 @@ import {
   PracticeStateSchema,
   validatePracticeStateForProject,
   type PracticeState,
+  PlaybackOverridesSchema,
+  type PlaybackOverrides,
 } from "@handthesia/contracts";
 import { z } from "zod";
 import {
@@ -57,6 +59,7 @@ export interface SessionSnapshot {
   viewMode?: StudioView | "split";
   sceneView?: { dimension: "2d" | "3d"; cameraPreset: "concert" | "overhead" | "pov" | "side_arch" };
   practiceState?: PracticeState;
+  playbackOverrides?: PlaybackOverrides;
   /** Original MusicXML text when the session was imported from MusicXML/MXL. */
   sourceMusicXml?: string;
   recoveryCorruptReason?: string;
@@ -90,6 +93,7 @@ const SessionSnapshotBaseSchema = z.object({
     cameraPreset: z.enum(["concert", "overhead", "pov", "side_arch"]),
   }).optional(),
   practiceState: PracticeStateSchema.optional(),
+  playbackOverrides: PlaybackOverridesSchema.optional(),
   sourceMusicXml: z
     .string()
     .max(MAX_SOURCE_MUSICXML_CHARS, "Session sourceMusicXml exceeds the 10 MiB limit.")

@@ -82,3 +82,12 @@ export function calculateExportTiming(
     speed: safeSpeed,
   };
 }
+
+/** End video on the first frame boundary covering the final PCM sample. */
+export function alignVideoToAudio(
+  timing: ExportTimingResult,
+  audio: { length: number; sampleRate: number },
+): ExportTimingResult {
+  const totalFrames = Math.ceil(audio.length * timing.fps / audio.sampleRate);
+  return { ...timing, totalFrames, durationSeconds: totalFrames / timing.fps };
+}

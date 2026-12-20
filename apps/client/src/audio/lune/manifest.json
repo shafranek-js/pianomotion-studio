@@ -1,0 +1,33 @@
+{
+  "version": "ii-v1",
+  "assets": {
+    "hall.wav": {
+      "bytes": 2584808,
+      "sha256": "2979aa5ccdb50039df5a035e102d839f21296c444e8e08c98ca6a7fa91aa50a3"
+    },
+    "keys-115.mp3": {
+      "bytes": 7127469,
+      "sha256": "0a6cec34ac5c2fccd7a727907436d66ce6e4b3819fa13627162678701739aa96"
+    },
+    "keys-18.mp3": {
+      "bytes": 7127469,
+      "sha256": "3ad183dd17716418aa4dda0357dfc958a8427e760c9979b3450629f014879ad5"
+    },
+    "keys-44.mp3": {
+      "bytes": 7127469,
+      "sha256": "9811f7a9972516e3b6de81a5c14345a0b32e1caa92b729b77b85ab075a26ff89"
+    },
+    "keys-68.mp3": {
+      "bytes": 7127469,
+      "sha256": "37baa2e56405233caf7c75da6b152b2903b56c315698f7a861fc9ec348670e4e"
+    },
+    "keys-91.mp3": {
+      "bytes": 7127469,
+      "sha256": "dee92979d58984c6415cd6c8d52f66cae7bc021ace6827968a65efb17bb701b9"
+    },
+    "layers.json": {
+      "bytes": 425406,
+      "sha256": "668f8d83bc752b3d16c9ba554312fdd9a83160dbdfac0be6c950a1709b9112db"
+    }
+  }
+}

@@ -550,7 +550,7 @@ export const es: TranslationDictionary = {
     exportProject: "Exportar proyecto",
     exportFingeredMidi: "MIDI con digitación (.mid)",
     exportProjectPackage: "Paquete de proyecto (.json)",
-    exportPerformanceVideo: "Vídeo de interpretación (.mp4 / .webm)",
+    exportPerformanceVideo: "Vídeo de interpretación (.wav / .flac / .mp4 / .webm)",
     profile: "Perfil",
     focusExitHint: "Esc — salir del modo enfoque",
     focusExit: "Salir del modo enfoque",

@@ -197,7 +197,7 @@ interface ActiveAccompanimentVoice {
 }
 
 export interface AccompanimentSamplerOptions {
-  audioContext?: AudioContext;
+  audioContext?: AudioContext | OfflineAudioContext;
   destinationNode?: AudioNode;
   maxPolyphony?: number;
   initialVolume?: number;
@@ -230,7 +230,7 @@ export interface AccompanimentWindow {
  * volume GainNode and soft ensemble/vocal/string articulation.
  */
 export class AccompanimentSampler {
-  private readonly audioContext: AudioContext;
+  private readonly audioContext: AudioContext | OfflineAudioContext;
   private readonly busGain: GainNode;
   private readonly maxPolyphony: number;
   private readonly activeVoices = new Map<string, ActiveAccompanimentVoice>();
@@ -382,6 +382,14 @@ export class AccompanimentSampler {
       }
     }
 
+    // Offline rendering advances on the audio clock, independent of wall time.
+    if ("startRendering" in this.audioContext) {
+      const first = voice.oscillators[0];
+      if (first) first.onended = () => {
+        if (this.activeVoices.get(noteId) === voice) this.cleanupVoice(noteId);
+      };
+      return;
+    }
     const delayMs = Math.max(20, (stopAt - now) * 1000 + 25);
     voice.cleanupTimer = setTimeout(() => {
       this.cleanupVoice(noteId);

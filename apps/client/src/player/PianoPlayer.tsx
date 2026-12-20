@@ -35,6 +35,8 @@ import {
 import { BUILTIN_SOUNDFONT_ID, BUILTIN_SOUNDFONT_NAME } from "../audio/soundfont/builtinSoundfont.ts";
 import { loadParsedBuiltinSoundFont } from "../audio/soundfont/parsedBuiltinSoundfont.ts";
 import { createBackingPreparationWithBuiltinFallback } from "../audio/soundfont/backingPreparation.ts";
+import { HallMix } from "../audio/hallMix";
+import { getLuneStatus, loadLuneBank, LunePerformanceOutput, releaseLuneBank, subscribeLune } from "../audio/lune";
 import { SoundFontAccompanimentSampler } from "../audio/soundfont/soundfontAccompaniment.ts";
 import type { Sf2SoundFont } from "../audio/soundfont/types.ts";
 import { WebMidiOutputManager, getSharedWebMidiOutputManager } from "../midi/webMidiOutput";
@@ -84,7 +86,9 @@ import {
 } from "../storage";
 import {
   resolveEffectiveMicLatencyMs,
+  resolvePlaybackSettings,
   type AppSettings,
+  type PlaybackOverrides,
   type CalculationEngine,
   type MicEngineSetting,
   type SkinStyleSetting,
@@ -135,6 +139,7 @@ import type { SaveResult, SaveSession } from "./saveResult";
 import { MotionStreamController, type MotionStreamFlight } from "./motionStreamController";
 import { motionPlaybackWindow, MOTION_REQUEST_SECONDS, MOTION_RETENTION_AHEAD_SECONDS } from "./motionPlaybackPolicy";
 import type { ExportSceneDataSource } from "../export/types";
+import { withPedalDepth } from "../audio/performancePlan";
 import { getSharedWebMidiInputManager, type WebMidiInputStatus } from "../midi";
 import { MicrophonePitchInput, type MicInputStatus } from "../audio/micPitchInput";
 import { PlayAlongEngine, type PlayAlongHandMode, type PlayAlongState, type PlayAlongStep } from "./playAlongEngine";
@@ -481,6 +486,8 @@ export function PianoPlayer({
   const poseEditSessionRef = useRef<{ timepointId: string; positionIndex: number; timepoint: RiggedPoseEditTimepoint; totalPositions: number } | null>(null);
   const stageDraftRef = useRef<StageAppearance | null>(null);
   const stageSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hallRef = useRef<HallMix | null>(null);
+  const [activeLuneQuality, setActiveLuneQuality] = useState<"compact" | "full">();
   const transportRef = useRef<Transport | null>(null);
   const webMidiManagerRef = useRef<WebMidiOutputManager | null>(null);
   const motionBufferRef = useRef<MotionBuffer | null>(null);
@@ -512,6 +519,7 @@ export function PianoPlayer({
     return typeof raw === "string" && raw.length > 0 ? raw : undefined;
   }, [sourceMusicXml, initialSession?.sourceMusicXml]);
   const latestStateRef = useRef({
+    playbackOverrides: initialSession?.playbackOverrides,
     analysis: result,
     draftPlan: initialSession?.draftFingeringPlan ?? result.fingeringPlan!,
     profile: initialSession?.profile ?? result.profile,
@@ -544,6 +552,10 @@ export function PianoPlayer({
   const [draftPlan, setDraftPlan] = useState<FingeringPlan>(() => initialSession?.draftFingeringPlan ?? initialSession?.fingeringPlan ?? result.fingeringPlan!);
   const [activeProfile, setActiveProfile] = useState<PianistProfile>(() => initialSession?.profile ?? result.profile);
   const [settings, setSettings] = useState<AppSettings>(settingsAtStart);
+  const [playbackOverrides, setPlaybackOverrides] = useState(initialSession?.playbackOverrides);
+  const playbackOverridesRef = useRef(playbackOverrides);
+  const { hammerVoicing: resolvedHammerVoicing, continuousPedal: resolvedContinuousPedal } =
+    resolvePlaybackSettings(settings, playbackOverrides);
   const [keyStyle, setKeyStyle] = useState<M1KeyStyle>(() => initialSession?.keyStyle ?? initialSourceContext.keyStyle ?? result.rawBaseline.provenance?.keyStyle ?? settingsAtStart.keyStyle);
   const [appliedKeyStyle, setAppliedKeyStyle] = useState<M1KeyStyle>(() => initialSession?.keyStyle ?? initialSourceContext.keyStyle ?? result.rawBaseline.provenance?.keyStyle ?? settingsAtStart.keyStyle);
   const [sourceContext, setSourceContext] = useState<ProjectSourceContext>(initialSourceContext);
@@ -551,7 +563,7 @@ export function PianoPlayer({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
-  const [activeOutputId, setActiveOutputId] = useState<"synth" | "soundfont" | "webmidi">("synth");
+  const [activeOutputId, setActiveOutputId] = useState<"synth" | "soundfont" | "webmidi" | "lune">("synth");
   const [activeSoundfontAssetId, setActiveSoundfontAssetId] = useState<string | null>(null);
   const [soundfontFallbackPrograms, setSoundfontFallbackPrograms] = useState<number[]>([]);
   const [soundfontBuiltinPrograms, setSoundfontBuiltinPrograms] = useState<number[]>([]);
@@ -1188,11 +1200,12 @@ export function PianoPlayer({
       keyStyle,
       sourceContext,
       sourceMusicXml: normalizedSourceMusicXml,
+      playbackOverrides,
       viewMode,
       sceneView: { dimension: is3DView ? "3d" : "2d", cameraPreset: camera3DPreset },
       practiceState,
     };
-  }, [analysis, draftPlan, activeProfile, document, projectName, rawMidiBytes, keyStyle, sourceContext, normalizedSourceMusicXml, viewMode, is3DView, camera3DPreset, practiceState]);
+  }, [analysis, draftPlan, activeProfile, document, projectName, rawMidiBytes, keyStyle, sourceContext, normalizedSourceMusicXml, playbackOverrides, viewMode, is3DView, camera3DPreset, practiceState]);
 
   const markModified = useCallback((message = "Unsaved project changes.") => {
     editVersionRef.current += 1;
@@ -1200,6 +1213,19 @@ export function PianoPlayer({
     onDirtyChange(true);
     onStatusChange({ kind: "modified", message });
   }, [onDirtyChange, onStatusChange]);
+
+  const handlePlaybackOverridesChange = useCallback((patch: PlaybackOverrides) => {
+    const merged = { ...(playbackOverridesRef.current ?? {}), ...patch };
+    for (const key of ["hammerVoicing", "continuousPedal"] as const) {
+      if (merged[key] === undefined) delete merged[key];
+    }
+    const next = Object.keys(merged).length ? merged : undefined;
+    if (JSON.stringify(next ?? {}) === JSON.stringify(playbackOverridesRef.current ?? {})) return;
+    playbackOverridesRef.current = next;
+    latestStateRef.current = { ...latestStateRef.current, playbackOverrides: next };
+    setPlaybackOverrides(next);
+    markModified("Playback overrides changed. Save to keep them with this project.");
+  }, [markModified]);
 
   const updatePracticeState = useCallback((next: PracticeState) => {
     if (next === practiceStateRef.current) return;
@@ -1348,6 +1374,7 @@ export function PianoPlayer({
         viewMode: current.viewMode,
         sceneView: current.sceneView,
         practiceState: nextPracticeState,
+        playbackOverrides: current.playbackOverrides,
       }),
       ...(current.sourceMusicXml ? { sourceMusicXml: current.sourceMusicXml } : {}),
     });
@@ -1372,6 +1399,7 @@ export function PianoPlayer({
     });
   }, [keyStyle, markModified, onStatusChange]);
 
+  const persistedPlayback = useRef(settingsAtStart);
   const handleSettingsChanged = useCallback((next: AppSettings) => {
     // A committed older slider value must not overwrite a newer local preview.
     if (stageDraftRef.current) next = { ...next, stageAppearance: stageDraftRef.current };
@@ -1386,10 +1414,16 @@ export function PianoPlayer({
       setPoseEditStatus("The hand model changed. The unsaved pose was kept as an in-memory draft.");
     }
     setSettings(next);
-    setSpeed(next.playbackSpeed);
-    setVolume(next.masterVolume);
-    transportRef.current?.setSpeed(next.playbackSpeed);
-    transportRef.current?.setVolume(next.masterVolume);
+    const previous = persistedPlayback.current;
+    persistedPlayback.current = next;
+    if (previous.playbackSpeed !== next.playbackSpeed) {
+      setSpeed(next.playbackSpeed);
+      transportRef.current?.setSpeed(next.playbackSpeed);
+    }
+    if (previous.masterVolume !== next.masterVolume) {
+      setVolume(next.masterVolume);
+      transportRef.current?.setVolume(next.masterVolume);
+    }
     sceneRef.current?.setDisplaySettings({
       showFingerLabels: next.showFingerLabels,
       showNoteNames: next.showNoteNames,
@@ -1405,8 +1439,10 @@ export function PianoPlayer({
       testingKeyContact: next.testingKeyContact,
       testingShowBindAlignment: next.testingShowBindAlignment,
     });
-    sceneRef.current?.setLeadInDurationSeconds(Math.abs(next.leadInSeconds));
-    transportRef.current?.setLeadInSeconds(Math.abs(next.leadInSeconds));
+    if (previous.leadInSeconds !== next.leadInSeconds) {
+      sceneRef.current?.setLeadInDurationSeconds(Math.abs(next.leadInSeconds));
+      transportRef.current?.setLeadInSeconds(Math.abs(next.leadInSeconds));
+    }
     if (next.keyStyle !== sourceContextRef.current.keyStyle) handleKeyStyleChange(next.keyStyle);
     if (next.calculationEngine !== calculationEngineRef.current) {
       calculationEngineRef.current = next.calculationEngine;
@@ -1487,7 +1523,7 @@ export function PianoPlayer({
         if (!buffer) return false;
         const transport = transportRef.current;
         const isPlayAlong = viewModeRef.current === "play_along";
-        const curTime = Math.max(0, isPlayAlong ? playAlongTimeRef.current : (transport?.getCurrentTime() ?? 0));
+        const curTime = Math.max(0, isPlayAlong ? playAlongTimeRef.current : (transport?.getVisualTime() ?? 0));
         const duration = latestStateRef.current.analysis.document?.durationSeconds ?? 0;
         buffer.addSampleMotionResult(message, curTime);
         const poseScene = sceneRef.current;
@@ -1556,9 +1592,17 @@ export function PianoPlayer({
 
   useEffect(() => {
     let live = true;
-    const transport = new Transport({ leadInSeconds: Math.abs(settings.leadInSeconds) });
+    const audioContext = getAudioContext();
+    const hall = new HallMix(audioContext, getMasterGain());
+    hallRef.current = hall;
+    const transport = new Transport({
+      leadInSeconds: Math.abs(settings.leadInSeconds),
+      pianoDestination: hall.piano,
+      backingDestination: hall.backing,
+      resetRoom: () => hall.reset(),
+    });
     transportRef.current = transport;
-    transport.loadPlan(result.performancePlan!, result.document!.durationSeconds);
+    transport.loadPlan(withPedalDepth(result.performancePlan!, result.document!), result.document!.durationSeconds);
     transport.loadAccompanimentPlan(accompanimentPlan);
     transport.setAccompanimentEnabled(accompanimentEnabled);
     transport.setAccompanimentVolume(accompanimentVolume);
@@ -1688,7 +1732,7 @@ export function PianoPlayer({
           scene.setPlayAlongState(targetMap, wrongPitchesRef.current.size > 0 ? new Set(wrongPitchesRef.current) : null);
           scene.update(playAlongTimeRef.current);
         } else {
-          scene.update(transport.getCurrentTime());
+          scene.update(transport.getVisualTime());
         }
         scene.setCamera3DPreset(camera3DPresetRef.current);
         scene.setKeyboardFocus(keyboardFocusActiveRef.current);
@@ -1715,6 +1759,8 @@ export function PianoPlayer({
       syncedAudioRef.current = null;
       webMidiManagerRef.current = null;
       transport.dispose();
+      hall.dispose();
+      hallRef.current = null;
       transportRef.current = null;
       sceneRef.current?.destroy();
       sceneRef.current = null;
@@ -1725,6 +1771,11 @@ export function PianoPlayer({
   }, []);
 
   useEffect(() => {
+    transportRef.current?.setHammerVoicing(resolvedHammerVoicing);
+    transportRef.current?.setContinuousPedal(resolvedContinuousPedal);
+  }, [resolvedHammerVoicing, resolvedContinuousPedal]);
+
+  useEffect(() => {
     const transport = transportRef.current;
     if (!transport) return;
     // Source-scoped plan replacement also clears notes from the previous file.
@@ -1732,7 +1783,7 @@ export function PianoPlayer({
     setSoundfontFallbackPrograms(transport.getAccompanimentFallbackPrograms());
     setSoundfontBuiltinPrograms(transport.getAccompanimentBuiltinFallbackPrograms());
 
-    if (transport.getOutputId() !== "soundfont") return;
+    if (transport.getOutputId() !== "soundfont" && transport.getOutputId() !== "lune") return;
     const preparation = new AbortController();
     void transport.prepareActiveAccompanimentBackend(preparation.signal).then(() => {
       if (!preparation.signal.aborted && transportRef.current === transport) {
@@ -1778,22 +1829,8 @@ export function PianoPlayer({
   }, [activePlayAlongLoop, dict.practice.title, onStatusChange]);
 
   useEffect(() => {
-    const transport = transportRef.current;
-    if (!transport) return;
-    return transport.subscribeLoop((timeSeconds) => {
-      seekEpochRef.current += 1;
-      const current = latestStateRef.current.analysis;
-      const buffer = createPlaybackMotionBuffer(current);
-      motionBufferRef.current = buffer;
-      sceneRef.current?.setMotionBuffer(buffer);
-      motionStreamRef.current?.reset(
-        { projectId: current.projectId, revision: current.revision, engineVersion: current.engineVersion },
-        seekEpochRef.current,
-      );
-      publishCurrentTime(timeSeconds, 450);
-      sceneRef.current?.update(timeSeconds);
-    });
-  }, [publishCurrentTime]);
+    transportRef.current?.setAudioSync(settings.audioSync, settings.webMidiDeviceId);
+  }, [settings.audioSync, settings.webMidiDeviceId]);
 
   useEffect(() => {
     sceneRef.current?.setDisplaySettings({
@@ -1831,6 +1868,17 @@ export function PianoPlayer({
     return () => window.cancelAnimationFrame(frame);
   }, [staffEnabled, staffLayout, staffSplitRatio]);
 
+  const { hallEnabled, pianoHall, backingHall } = settings;
+  useEffect(() => {
+    const controller = new AbortController();
+    void hallRef.current?.configure({ hallEnabled, pianoHall, backingHall }, controller.signal).catch(error => {
+      if (!controller.signal.aborted) {
+        onStatusChange({ kind: "error", message: `Concert Hall unavailable. Playing dry. Toggle Hall to retry. ${errorMessage(error)}` });
+      }
+    });
+    return () => controller.abort();
+  }, [hallEnabled, pianoHall, backingHall, onStatusChange]);
+
   useEffect(() => {
     if (settings.soundOutput !== "webmidi") return;
     const manager = getSharedWebMidiOutputManager();
@@ -1851,14 +1899,59 @@ export function PianoPlayer({
 
     let live = true;
     const outputPreparation = new AbortController();
+    const hall = hallRef.current;
+    if (!hall) return;
+    const piano = hall.piano;
+    const backingDestination = hall.backing;
+    let retrySubscription: (() => void) | undefined;
 
     async function syncOutputEngine() {
       const activeTransport = transportRef.current;
       if (!activeTransport) return;
       setPreparingOutput(true);
+      const leavingLune = activeTransport.getOutputId() === "lune";
 
       try {
-      if (settings.soundOutput === "soundfont") {
+      if (settings.soundOutput === "lune") {
+        const signal = outputPreparation.signal;
+        let candidate: LunePerformanceOutput | undefined;
+        let backing: SoundFontAccompanimentSampler | undefined;
+        try {
+          const bank = await loadLuneBank(settings.luneQuality, signal);
+          if (!live) return;
+          const audioContext = getAudioContext();
+          candidate = new LunePerformanceOutput(bank, { audioContext, destinationNode: piano });
+          if (accompanimentPlan.notes.length) {
+            const { soundFont } = await loadParsedBuiltinSoundFont(signal);
+            if (!live) return;
+            backing = new SoundFontAccompanimentSampler({ soundFont, audioContext, destinationNode: backingDestination });
+            await activeTransport.prepareAccompanimentBackend(backing, signal);
+          }
+          if (!live || activeTransport !== transportRef.current) return;
+          activeTransport.setOutput(candidate, backing);
+          candidate = undefined;
+          backing = undefined;
+          setActiveLuneQuality(bank.quality);
+          setActiveOutputId("lune");
+          setActiveSoundfontAssetId(null);
+          setActiveSoundfontAssetBlob(null);
+          setSoundfontFallbackPrograms(activeTransport.getAccompanimentFallbackPrograms());
+          setSoundfontBuiltinPrograms([]);
+          setSoundfontBuiltinFailure(null);
+        } catch (error) {
+          if (!live) return;
+          onStatusChange({ kind: "error", message: `Lune II was not activated. ${errorMessage(error)}` });
+          retrySubscription = subscribeLune(() => {
+            const status = getLuneStatus();
+            if (live && status.status === "ready" && status.requestedQuality === settings.luneQuality) {
+              setOutputEpoch(value => value + 1);
+            }
+          });
+        } finally {
+          candidate?.dispose();
+          backing?.dispose();
+        }
+      } else if (settings.soundOutput === "soundfont") {
         try {
           if (!settings.soundfontAssetId) {
             throw new Error("No SoundFont selected. Please choose the included bank or an SF2/SF3 file in Settings.");
@@ -1894,7 +1987,7 @@ export function PianoPlayer({
           }
           if (!live) return;
           const sfOutput = await prepareSoundFontPerformanceOutput(sf, {
-            audioContext: getAudioContext(), destinationNode: getMasterGain(),
+            audioContext: getAudioContext(), destinationNode: piano,
             plan: latestStateRef.current.analysis.performancePlan ?? undefined,
             startSeconds: activeTransport.getCurrentTime(),
             signal: outputPreparation.signal,
@@ -1906,7 +1999,7 @@ export function PianoPlayer({
               soundFont: sf,
               fallbackSoundFont,
               audioContext: getAudioContext(),
-              destinationNode: getMasterGain(),
+              destinationNode: backingDestination,
             });
             sfAccompaniment = candidateAccompaniment;
             const prepareBacking = createBackingPreparationWithBuiltinFallback({
@@ -1918,7 +2011,7 @@ export function PianoPlayer({
                 candidateAccompaniment = new SoundFontAccompanimentSampler({
                   soundFont: sf,
                   audioContext: getAudioContext(),
-                  destinationNode: getMasterGain(),
+                  destinationNode: backingDestination,
                 });
                 sfAccompaniment = candidateAccompaniment;
                 builtinFailure = `Sample preparation failed: ${errorMessage(error)}`;
@@ -2016,16 +2109,25 @@ export function PianoPlayer({
         setActiveSoundfontAssetId(null);
         setActiveSoundfontAssetBlob(null);
       }
-      } finally { if (live) setPreparingOutput(false); }
+      } finally {
+        if (live) {
+          if (leavingLune && activeTransport.getOutputId() !== "lune") {
+            releaseLuneBank();
+            setActiveLuneQuality(undefined);
+          }
+          setPreparingOutput(false);
+        }
+      }
     }
 
     void syncOutputEngine();
 
     return () => {
       live = false;
+      retrySubscription?.();
       outputPreparation.abort();
     };
-  }, [settings.soundOutput, settings.soundfontAssetId, settings.webMidiDeviceId, settings.webMidiChannel, settings.soundTimbre, accompanimentPlan, outputEpoch, onStatusChange]);
+  }, [settings.soundOutput, settings.luneQuality, settings.soundfontAssetId, settings.webMidiDeviceId, settings.webMidiChannel, settings.soundTimbre, accompanimentPlan, outputEpoch, onStatusChange]);
 
   useEffect(() => {
     const scene = sceneRef.current;
@@ -2100,7 +2202,7 @@ export function PianoPlayer({
               !next.document || !next.fingeringPlan || !next.performancePlan) {
             throw new Error("The updated project did not produce a complete playable plan.");
           }
-          transportRef.current?.updatePlan(next.performancePlan, next.document.durationSeconds);
+          transportRef.current?.updatePlan(withPedalDepth(next.performancePlan, next.document), next.document.durationSeconds);
           sceneRef.current?.setPerformancePlan(next.performancePlan, sceneDocument(next.document, next.fingeringPlan));
           sceneRef.current?.setMotionPlan(next.motionPlan);
           sceneRef.current?.setKeyStyle(returnedKeyStyle);
@@ -2161,10 +2263,11 @@ export function PianoPlayer({
         viewMode,
         sceneView: currentSceneView,
         practiceState,
+        playbackOverrides,
       }),
       ...(normalizedSourceMusicXml ? { sourceMusicXml: normalizedSourceMusicXml } : {}),
     });
-  }, [analysis, document, draftPlan, rawMidiBytes, activeProfile, keyStyle, sourceContext, normalizedSourceMusicXml, viewMode, currentSceneView, is3DView, camera3DPreset, needsReplan, autosaveService, projectName, practiceState]);
+  }, [analysis, document, draftPlan, rawMidiBytes, activeProfile, keyStyle, sourceContext, normalizedSourceMusicXml, viewMode, currentSceneView, is3DView, camera3DPreset, needsReplan, autosaveService, projectName, practiceState, playbackOverrides]);
 
   useEffect(() => {
     if (lastPracticeAutosaveRef.current === practiceState) return;
@@ -2377,6 +2480,9 @@ export function PianoPlayer({
     // Settings can grant access via the output manager after the player mounted.
     // subscribe also delivers its current status immediately, initializing once.
     const unsubOutput = getSharedWebMidiOutputManager().subscribe(() => { void inputManager.init(); });
+    const unsubPedals = inputManager.subscribePedals((controller, value) => {
+      if (!libraryOpenRef.current || value === 0) transportRef.current?.livePedal(controller, value);
+    });
     const unsubInput = inputManager.subscribeInput((event) => {
       if (libraryOpenRef.current) return;
       const isDown = event.type === "noteOn" && event.velocity > 0;
@@ -2405,6 +2511,7 @@ export function PianoPlayer({
       unsubStatus();
       unsubOutput();
       unsubInput();
+      unsubPedals();
     };
   }, [playPracticeInput]);
 
@@ -2516,6 +2623,7 @@ export function PianoPlayer({
     let lastUiUpdate = 0;
     let lastSceneUpdate = 0;
     let lastRenderedTime = Number.NaN;
+    let lastVisualIteration = 0;
     let forceRender = true;
     let animateUntilMs = performance.now() + 450;
 
@@ -2548,18 +2656,35 @@ export function PianoPlayer({
         bufferingPausedRef.current ||
         playIntentRef.current;
 
-      const time = isPlayAlong ? playAlongTimeRef.current : (transport?.getCurrentTime() ?? settings.leadInSeconds);
+      const time = isPlayAlong ? playAlongTimeRef.current : (transport?.getVisualTime() ?? settings.leadInSeconds);
+      // Keep the end of the current motion window until the visible loop wraps.
+      // The scheduler's loop notification can arrive before or after this frame.
+      const visualIteration = isPlayAlong ? 0 : (transport?.getVisualLoopIteration() ?? 0);
+      if (visualIteration > lastVisualIteration) {
+        seekEpochRef.current += 1;
+        const buffer = createPlaybackMotionBuffer(analysis);
+        motionBufferRef.current = buffer;
+        sceneRef.current?.setMotionBuffer(buffer);
+        motionStreamRef.current?.reset(
+          { projectId: analysis.projectId, revision: analysis.revision, engineVersion: analysis.engineVersion },
+          seekEpochRef.current,
+        );
+        forceRender = true;
+        lastUiUpdate = -Infinity;
+      }
+      lastVisualIteration = visualIteration;
       currentTimeRef.current = time;
 
       // Trigger Performance metronome clicks directly on live transport time (avoids 70ms UI throttle jitter).
       const metro = metronomeConfigRef.current;
-      if (!isPlayAlong && metro.isPlaying && metro.enabled && time >= 0 && metro.beatSeconds > 0) {
-        const beatIndex = Math.floor(time / metro.beatSeconds);
+      const beatTime = transport?.getCurrentTime() ?? settings.leadInSeconds;
+      if (!isPlayAlong && metro.isPlaying && metro.enabled && beatTime >= 0 && metro.beatSeconds > 0) {
+        const beatIndex = Math.floor(beatTime / metro.beatSeconds);
         if (beatIndex !== lastMetronomeBeatRef.current) {
           lastMetronomeBeatRef.current = beatIndex;
           playMetronomeClick({ accent: beatIndex % metro.beatsPerBar === 0, volume: metro.volume * 0.35 });
         }
-      } else if (!metro.isPlaying || !metro.enabled || time < 0) {
+      } else if (!metro.isPlaying || !metro.enabled || beatTime < 0) {
         lastMetronomeBeatRef.current = null;
       }
 
@@ -2846,8 +2971,9 @@ export function PianoPlayer({
     sceneRef.current?.setMotionBuffer(buffer);
     refreshPoseEditTimepoints();
     motionStreamRef.current?.reset({ projectId: analysis.projectId, revision: analysis.revision, engineVersion: analysis.engineVersion }, seekEpochRef.current);
-    publishCurrentTime(transportRef.current?.getCurrentTime() ?? time, 450);
-    sceneRef.current?.update(time);
+    const visualTime = transportRef.current?.getVisualTime() ?? time;
+    publishCurrentTime(visualTime, 450);
+    sceneRef.current?.update(visualTime);
   }, [analysis, poseEditActive, refreshPoseEditTimepoints, publishCurrentTime]);
 
   const refreshRiggedPosePresets = useCallback(async (hashes: RiggedHandPoseSourceHashes): Promise<boolean> => {
@@ -3544,7 +3670,7 @@ export function PianoPlayer({
     if (!Number.isFinite(offset)) return;
     const bounded = Math.max(-30, Math.min(30, offset));
     setAudioOffset(bounded);
-    syncedAudioRef.current?.setOffset(bounded, currentTimeRef.current, speed);
+    syncedAudioRef.current?.setOffset(bounded, transportRef.current?.getCurrentTime() ?? currentTimeRef.current, speed);
   }, [speed]);
 
   const savedProject = useCallback((): SavedProject => {
@@ -3562,9 +3688,10 @@ export function PianoPlayer({
       resources: [analysis.resource],
       sourceContext,
       practiceState,
+      ...(playbackOverrides ? { playbackOverrides } : {}),
       ...(normalizedSourceMusicXml ? { sourceMusicXml: normalizedSourceMusicXml } : {}),
     };
-  }, [document, analysis, rawMidiBytes, projectName, draftPlan, activeProfile, sourceContext, practiceState, normalizedSourceMusicXml]);
+  }, [document, analysis, rawMidiBytes, projectName, draftPlan, activeProfile, sourceContext, practiceState, playbackOverrides, normalizedSourceMusicXml]);
 
   const saveToDatabase = useCallback(async (): Promise<SaveResult> => {
     const identity = { projectId: analysis.projectId, revision: draftPlan.inputRevision, changeToken: editVersionRef.current };
@@ -3604,6 +3731,7 @@ export function PianoPlayer({
           viewMode: current.viewMode,
           sceneView: current.sceneView,
           practiceState: current.practiceState,
+          playbackOverrides: current.playbackOverrides,
         }),
         ...(current.sourceMusicXml ? { sourceMusicXml: current.sourceMusicXml } : {}),
       });
@@ -3794,7 +3922,8 @@ export function PianoPlayer({
   const accompanimentTrackNames = (programs: number[]) => [...new Set(accompanimentPlan.tracks
     .filter(track => programs.includes(track.program)).map(track => track.name))].join(", ") ||
     `GM programs ${programs.map(program => program + 1).join(", ")}`;
-  const accompanimentFallbackLabel = activeOutputId === "soundfont" && viewMode !== "play_along"
+  const hasGmBacking = activeOutputId === "soundfont" || activeOutputId === "lune";
+  const accompanimentFallbackLabel = hasGmBacking && viewMode !== "play_along"
     ? `${soundfontBuiltinPrograms.length > 0 ? `; built-in GM: ${accompanimentTrackNames(soundfontBuiltinPrograms)} (${BUILTIN_SOUNDFONT_NAME})` : ""}${soundfontFallbackPrograms.length > 0 ? `; synth fallback: ${accompanimentTrackNames(soundfontFallbackPrograms)}` : ""}${soundfontBuiltinFailure ? `; built-in GM unavailable: ${soundfontBuiltinFailure}` : ""}`
     : "";
   const primaryAccompanimentTracks = [...new Set(accompanimentPlan.tracks
@@ -3802,12 +3931,12 @@ export function PianoPlayer({
     .map(track => track.name))];
   const soundfontBackingSources = [
     ...(primaryAccompanimentTracks.length > 0
-      ? [`${activeSoundfontAssetId === BUILTIN_SOUNDFONT_ID ? BUILTIN_SOUNDFONT_NAME : "Local SoundFont"} (${primaryAccompanimentTracks.join(", ")})`] : []),
+      ? [`${activeOutputId === "lune" || activeSoundfontAssetId === BUILTIN_SOUNDFONT_ID ? BUILTIN_SOUNDFONT_NAME : "Local SoundFont"} (${primaryAccompanimentTracks.join(", ")})`] : []),
     ...(soundfontBuiltinPrograms.length > 0 ? [BUILTIN_SOUNDFONT_NAME] : []),
     ...(soundfontFallbackPrograms.length > 0 ? ["built-in synth"] : []),
   ].join(" + ");
   const accompanimentOutputLabel = viewMode !== "play_along" && accompanimentPlan.tracks.length > 0
-    ? `; backing: ${activeOutputId === "soundfont"
+    ? `; backing: ${hasGmBacking
       ? soundfontBackingSources
       : "built-in synth"}`
     : "";
@@ -3822,7 +3951,17 @@ export function PianoPlayer({
       audioRecording={audioRecording}
       audioOffset={audioOffset}
       poseEditor={poseEditModelMatches ? poseEditorPanelProps : undefined}
-      audioOutputLabel={playbackError ? `Playback unavailable: ${playbackError}` : `${preparingSamples ? "Preparing SoundFont samples; currently active: " : preparingOutput ? "Preparing selected output; currently active: " : "Active output: "}${activeOutputId === "synth" ? "Built-in synthesizer" : activeOutputId === "soundfont" ? (activeSoundfontAssetId === BUILTIN_SOUNDFONT_ID ? BUILTIN_SOUNDFONT_NAME : "Local SoundFont") : "External MIDI device"}${accompanimentOutputLabel}${accompanimentFallbackLabel}`}
+      playbackOverrides={playbackOverrides}
+      onPlaybackOverridesChange={handlePlaybackOverridesChange}
+      onHallChange={patch => {
+        setSettings(previous => ({ ...previous, ...patch }));
+        void updateSettingsPersisted(patch).catch(error => {
+          const { hallEnabled, pianoHall, backingHall } = getSettings();
+          setSettings(previous => ({ ...previous, hallEnabled, pianoHall, backingHall }));
+          onStatusChange({ kind: "error", message: errorMessage(error) });
+        });
+      }}
+      audioOutputLabel={playbackError ? `Playback unavailable: ${playbackError}` : `${preparingSamples ? "Preparing SoundFont samples; currently active: " : preparingOutput ? "Preparing selected output; currently active: " : "Active output: "}${activeOutputId === "lune" ? `Lune II Live (${activeLuneQuality})` : activeOutputId === "synth" ? "Built-in synthesizer" : activeOutputId === "soundfont" ? (activeSoundfontAssetId === BUILTIN_SOUNDFONT_ID ? BUILTIN_SOUNDFONT_NAME : "Local SoundFont") : "External MIDI device"}${accompanimentOutputLabel}${accompanimentFallbackLabel}`}
       midiInputStatus={midiInputStatus}
       onConnectMidi={() => { void getSharedWebMidiInputManager().requestPermissionFromUserGesture(); }}
       onMidiInputDeviceChange={deviceId => { getSharedWebMidiInputManager().selectDevice(deviceId); }}
@@ -3864,9 +4003,9 @@ export function PianoPlayer({
       onToggleAccompaniment={() => setAccompanimentEnabled(value => !value)}
       onAccompanimentVolumeChange={setAccompanimentVolume}
     />
-  ), [analysis, activeProfile, settings, keyStyle, audioRecording, audioOffset, poseEditModelMatches, poseEditorPanelProps, projectName, needsReplan, developerTools,
+  ), [analysis, activeProfile, settings, playbackOverrides, handlePlaybackOverridesChange, keyStyle, audioRecording, audioOffset, poseEditModelMatches, poseEditorPanelProps, projectName, needsReplan, developerTools,
     editorReport, handleDiagnosticNote, handleKeyStyleChange, onOpenPianist, handleAudioFileChange, handleClearAudio,
-    handleAudioOffsetChange, handleRetryCalculation, handleStageAppearanceChange, onStatusChange, status, preparingOutput, preparingSamples, activeOutputId, activeSoundfontAssetId, activeCalculationEngine, playbackError,
+    handleAudioOffsetChange, handleRetryCalculation, handleStageAppearanceChange, onStatusChange, status, preparingOutput, preparingSamples, activeOutputId, activeLuneQuality, activeSoundfontAssetId, activeCalculationEngine, playbackError,
     staffQuantization, staffFingeringMode, updateStaffPreference, staffShowNoteNames, accompanimentPlan.tracks, accompanimentEnabled, accompanimentVolume, viewMode,
     accompanimentFallbackLabel, accompanimentOutputLabel, midiInputStatus]);
 
@@ -4800,15 +4939,25 @@ export function PianoPlayer({
         sourceContext,
         resource: analysis.resource,
         activeOutputId,
+        activeLuneQuality: activeOutputId === "lune" ? activeLuneQuality : undefined,
         soundFontAssetId: activeSoundfontAssetId,
         soundFontAssetBlob: activeSoundfontAssetBlob,
       },
+      accompanimentPlan,
+      accompanimentEnabled,
+      accompanimentVolume,
       document,
       performancePlan: analysis.performancePlan,
       motionPlan: analysis.motionPlan ?? null,
       keyStyle,
       profile: activeProfile,
-      settings: { ...settings, calculationEngine: activeCalculationEngine },
+      settings: {
+        ...settings,
+        hammerVoicing: resolvedHammerVoicing,
+        continuousPedal: resolvedContinuousPedal,
+        masterVolume: volume,
+        calculationEngine: activeCalculationEngine,
+      },
       audioRecording: audioRecording ?? null,
       audioOffset,
       sceneView: {
@@ -4861,13 +5010,20 @@ export function PianoPlayer({
     keyStyle,
     activeProfile,
     settings,
+    resolvedHammerVoicing,
+    resolvedContinuousPedal,
     activeCalculationEngine,
+    volume,
     audioRecording,
     audioOffset,
     rawMidiBytes,
     needsReplan,
     sourceContext,
     activeOutputId,
+    activeLuneQuality,
+    accompanimentPlan,
+    accompanimentEnabled,
+    accompanimentVolume,
     activeSoundfontAssetId,
     activeSoundfontAssetBlob,
     is3DView,

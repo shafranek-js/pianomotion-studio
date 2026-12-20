@@ -1251,6 +1251,7 @@ function snapshotToSavedProject(snapshot: SessionSnapshot, sourceContext: Projec
     profile,
     resources: [snapshot.sourceDescriptor ?? result.resource],
     sourceContext,
+    ...(snapshot.playbackOverrides ? { playbackOverrides: snapshot.playbackOverrides } : {}),
     ...(snapshot.practiceState ? { practiceState: snapshot.practiceState } : {}),
     ...(snapshot.sourceMusicXml ? { sourceMusicXml: snapshot.sourceMusicXml } : {}),
   };

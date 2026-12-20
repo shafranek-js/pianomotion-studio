@@ -22,6 +22,7 @@ async function createPianoRenderer(
   snapshot: FrozenVideoExportSnapshot,
   motionBuffer: MotionBuffer,
   keyStyle: M1KeyStyle,
+  releaseContextOnDestroy = false,
 ): Promise<VideoFrameScene> {
   const fixedViewport = { width: targetCanvas.width, height: targetCanvas.height, resolution: 1 as const };
   const leadInDurationSeconds = Math.abs(snapshot.settings.leadInSeconds ?? -2);
@@ -46,6 +47,7 @@ async function createPianoRenderer(
       fixedViewport,
       initialHandModel: snapshot.settings.handModel,
       leadInDurationSeconds,
+      releaseContextOnDestroy,
     });
     try {
       scene.setNotes(sceneDocument.notes);
@@ -63,7 +65,17 @@ async function createPianoRenderer(
       scene.destroy();
       throw error;
     }
-    return { renderAt: (time) => scene.update(time), destroy: () => scene.destroy() };
+    let activeScene: PianoScene3D | null = scene;
+    return {
+      renderAt(time) {
+        activeScene?.update(time);
+      },
+      destroy() {
+        const sceneToDestroy = activeScene;
+        activeScene = null;
+        sceneToDestroy?.destroy();
+      },
+    };
   }
 
   const scene = await PianoScene.create({
@@ -84,12 +96,18 @@ async function createPianoRenderer(
     scene.destroy();
     throw error;
   }
+  let activeScene: PianoScene | null = scene;
   return {
     renderAt(time) {
-      scene.update(time);
-      scene.getApp().renderer.render(scene.getApp().stage);
+      if (!activeScene) return;
+      activeScene.update(time);
+      activeScene.getApp().renderer.render(activeScene.getApp().stage);
     },
-    destroy: () => scene.destroy(),
+    destroy() {
+      const sceneToDestroy = activeScene;
+      activeScene = null;
+      sceneToDestroy?.destroy();
+    },
   };
 }
 
@@ -101,21 +119,25 @@ export async function createVideoFrameScene(
   keyStyle: M1KeyStyle,
 ): Promise<VideoFrameScene> {
   const layout = computeExportCompositeLayout(canvas.width, canvas.height, snapshot.viewport);
+  const releaseContextOnDestroy = snapshot.sceneView.dimension === "3d";
 
   if (!layout.needsCompositing) {
-    return createPianoRenderer(canvas, snapshot, motionBuffer, keyStyle);
+    return createPianoRenderer(canvas, snapshot, motionBuffer, keyStyle, releaseContextOnDestroy);
   }
 
-  const outputCtx = canvas.getContext("2d");
+  const outputCtx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
   if (!outputCtx) {
     // Fallback if a headless/mocked canvas cannot provide a 2D compositing context.
-    return createPianoRenderer(canvas, snapshot, motionBuffer, keyStyle);
+    return createPianoRenderer(canvas, snapshot, motionBuffer, keyStyle, releaseContextOnDestroy);
   }
 
   let chordOverlay: ExportOverlayRenderer | null = null;
   let staffOverlay: ExportOverlayRenderer | null = null;
   let pianoScene: VideoFrameScene | null = null;
   let sceneCanvas: HTMLCanvasElement | null = null;
+  let outputCanvas: HTMLCanvasElement | null = canvas;
+  let outputContext: CanvasRenderingContext2D | null = outputCtx;
+  const sceneRect = layout.sceneRect;
 
   try {
     if (layout.chordRect && snapshot.viewport?.chordRibbon?.enabled) {
@@ -138,11 +160,17 @@ export async function createVideoFrameScene(
       });
     }
 
-    if (layout.sceneRect) {
+    if (sceneRect) {
       sceneCanvas = document.createElement("canvas");
-      sceneCanvas.width = layout.sceneRect.width;
-      sceneCanvas.height = layout.sceneRect.height;
-      pianoScene = await createPianoRenderer(sceneCanvas, snapshot, motionBuffer, keyStyle);
+      sceneCanvas.width = sceneRect.width;
+      sceneCanvas.height = sceneRect.height;
+      pianoScene = await createPianoRenderer(
+        sceneCanvas,
+        snapshot,
+        motionBuffer,
+        keyStyle,
+        releaseContextOnDestroy,
+      );
     }
   } catch (error) {
     pianoScene?.destroy();
@@ -155,15 +183,18 @@ export async function createVideoFrameScene(
     throw error;
   }
 
-  const sceneRect = layout.sceneRect;
+  let destroyed = false;
   return {
     renderAt(time) {
-      outputCtx.clearRect(0, 0, canvas.width, canvas.height);
-      chordOverlay?.renderAt(outputCtx, time);
-      staffOverlay?.renderAt(outputCtx, time);
-      if (pianoScene && sceneCanvas && sceneRect) {
+      const output = outputCanvas;
+      const context = outputContext;
+      if (!output || !context || destroyed) return;
+      context.clearRect(0, 0, output.width, output.height);
+      chordOverlay?.renderAt(context, time);
+      staffOverlay?.renderAt(context, time);
+      if (pianoScene && sceneRect) {
         pianoScene.renderAt(time);
-        outputCtx.drawImage(
+        if (sceneCanvas) context.drawImage(
           sceneCanvas,
           sceneRect.x,
           sceneRect.y,
@@ -173,13 +204,37 @@ export async function createVideoFrameScene(
       }
     },
     destroy() {
-      pianoScene?.destroy();
-      staffOverlay?.destroy();
-      chordOverlay?.destroy();
-      if (sceneCanvas) {
-        sceneCanvas.width = 0;
-        sceneCanvas.height = 0;
+      if (destroyed) return;
+      destroyed = true;
+      const sceneToDestroy = pianoScene;
+      const staffToDestroy = staffOverlay;
+      const chordToDestroy = chordOverlay;
+      const canvasToClear = sceneCanvas;
+      pianoScene = null;
+      staffOverlay = null;
+      chordOverlay = null;
+      sceneCanvas = null;
+      outputCanvas = null;
+      outputContext = null;
+
+      let cleanupError: unknown;
+      for (const cleanup of [
+        () => sceneToDestroy?.destroy(),
+        () => staffToDestroy?.destroy(),
+        () => chordToDestroy?.destroy(),
+        () => {
+          if (!canvasToClear) return;
+          canvasToClear.width = 0;
+          canvasToClear.height = 0;
+        },
+      ]) {
+        try {
+          cleanup();
+        } catch (error) {
+          cleanupError ??= error;
+        }
       }
+      if (cleanupError) throw cleanupError;
     },
   };
 }

@@ -1,14 +1,16 @@
 import { getAudioContext, setMasterVolume } from "../audioContext.ts";
-import type { PedalState, RestoredPianoVoice } from "../sampler.ts";
+import type { PedalState, PedalValueState, RestoredPianoVoice } from "../sampler.ts";
 import { PianoSampler } from "../sampler.ts";
 import { SoundFontSynth } from "../soundfont/soundfontSynth.ts";
 import { WebMidiOutputManager } from "../../midi/webMidiOutput.ts";
 import type { PerformancePlan } from "@handthesia/contracts";
+import type { HammerVoicing } from "../../settings/types.ts";
 import { derivePerformanceStateAt } from "../performancePlan.ts";
 
 export interface PlaybackState {
   voices: RestoredPianoVoice[];
   pedals: PedalState;
+  pedalValues?: PedalValueState;
 }
 
 export interface PerformanceOutputWindow {
@@ -16,15 +18,16 @@ export interface PerformanceOutputWindow {
   endSeconds: number;
 }
 
-export type PerformanceOutputId = "synth" | "soundfont" | "webmidi";
+export type PerformanceOutputId = "synth" | "soundfont" | "lune" | "webmidi";
 
 /**
  * Unified interface for audio/MIDI playback outputs.
- * Allows seamless switching between Web Audio synth, SoundFont 2, and Web MIDI hardware.
+ * Allows switching between Web Audio synth, SoundFont 2, Lune II, and Web MIDI hardware.
  */
 export interface PerformanceOutput {
   readonly id: PerformanceOutputId;
   noteOn(noteId: string, pitch: number, velocity: number, scheduledTime: number): void;
+  resumeNote?(noteId: string, pitch: number, velocity: number, scheduledTime: number, elapsed: number): void;
   noteOff(noteId: string, pitch: number | undefined, scheduledTime: number): void;
   pedal(controller: 64 | 66 | 67, value: number, scheduledTime: number): void;
   panic(): void;
@@ -38,6 +41,7 @@ export interface PerformanceOutput {
   isWindowsPrepared?(plan: PerformancePlan, windows: readonly PerformanceOutputWindow[]): boolean;
   warmInteractiveWindow?(plan: PerformancePlan, startSeconds: number, endSeconds: number): void;
   setVolume?(volume: number): void;
+  setHammerVoicing?(voicing: HammerVoicing): void;
   subscribeUnavailable?(listener: (error: Error) => void): () => void;
   dispose(): void;
 }
@@ -383,16 +387,21 @@ export class WebMidiPerformanceOutput implements PerformanceOutput {
     this.panic();
 
     const now = this.audioContext.currentTime;
+    const pedalValues = state.pedalValues ?? {
+      64: state.pedals.sustain ? 127 : 0,
+      66: state.pedals.sostenuto ? 127 : 0,
+      67: state.pedals.soft ? 127 : 0,
+    };
     const held = state.voices.filter((voice) => voice.keyState === "down" || voice.heldBySostenuto || voice.sustainedBySustain);
     for (const voice of held.filter((item) => item.heldBySostenuto)) {
       this.sendRestoredNoteOn(voice.noteId, voice.pitch, voice.velocity, now);
     }
-    this.manager.sendControlChange(66, state.pedals.sostenuto ? 127 : 0, this.channel);
+    this.manager.sendControlChange(66, pedalValues[66], this.channel);
     for (const voice of held.filter((item) => !item.heldBySostenuto)) {
       this.sendRestoredNoteOn(voice.noteId, voice.pitch, voice.velocity, now);
     }
-    this.manager.sendControlChange(64, state.pedals.sustain ? 127 : 0, this.channel);
-    this.manager.sendControlChange(67, state.pedals.soft ? 127 : 0, this.channel);
+    this.manager.sendControlChange(64, pedalValues[64], this.channel);
+    this.manager.sendControlChange(67, pedalValues[67], this.channel);
     for (const voice of held) {
       if (voice.keyState === "up") {
         this.manager.sendNoteOff(voice.pitch, this.channel);

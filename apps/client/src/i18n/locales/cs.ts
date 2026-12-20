@@ -550,7 +550,7 @@ export const cs: TranslationDictionary = {
     exportProject: "Exportovat projekt",
     exportFingeredMidi: "MIDI s prstokladem (.mid)",
     exportProjectPackage: "Balíček projektu (.json)",
-    exportPerformanceVideo: "Video vystoupení (.mp4 / .webm)",
+    exportPerformanceVideo: "Video vystoupení (.wav / .flac / .mp4 / .webm)",
     profile: "Profil",
     focusExitHint: "Esc — ukončit soustředění",
     focusExit: "Ukončit soustředění",
