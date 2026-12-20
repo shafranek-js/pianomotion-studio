@@ -2693,6 +2693,7 @@ export function PianoPlayer({
       const minFrameMs = capFps > 0 ? 1000 / capFps : 0;
       const frameDue = minFrameMs <= 0 || now - lastSceneUpdate >= minFrameMs - 1;
 
+      const didForceRender = forceRender;
       if (forceRender || (frameDue && (activelyMoving || timeChanged || now < animateUntilMs))) {
         sceneRef.current?.update(time);
         lastSceneUpdate = now;
@@ -2710,7 +2711,7 @@ export function PianoPlayer({
           roundTripMs: motionRoundTripMsRef.current,
           lastPause: motionLastPauseRef.current,
         };
-        if (!snapshot.scene || now - lastUiUpdate >= 70) {
+        if (!snapshot.scene || didForceRender || now - lastUiUpdate >= 70) {
           snapshot.scene = sceneRef.current?.getGeometrySnapshot();
           snapshot.editorSelectedNoteIds = [...(editorBridgeRef.current?.selectedNoteIds ?? [])];
           snapshot.editorViewTime = sceneRef.current?.getEditorViewTime() ?? null;
@@ -2777,7 +2778,9 @@ export function PianoPlayer({
         }
       }
 
-      if (activelyMoving || needsPrefetch || now < animateUntilMs) {
+      const handDiagnostics = snapshot?.scene?.handModelDiagnostics;
+      const handsLoading = handDiagnostics?.left.state === "loading" || handDiagnostics?.right.state === "loading";
+      if (activelyMoving || needsPrefetch || handsLoading || now < animateUntilMs) {
         scheduleNext();
       }
     };
@@ -2792,7 +2795,7 @@ export function PianoPlayer({
 
   useEffect(() => {
     wakeRenderLoopRef.current?.(isPlaying || isBuffering ? 450 : 120);
-  }, [isPlaying, isBuffering, viewMode, is3DView, sceneRevision, playAlongStep, editorBridge, editorViewTime]);
+  }, [isPlaying, isBuffering, viewMode, is3DView, sceneRevision, playAlongStep, editorBridge, editorViewTime, settings]);
 
   useEffect(() => {
     if (!debugGlobalsEnabled()) return;
@@ -2810,7 +2813,7 @@ export function PianoPlayer({
       currentTimeSeconds: currentTimeRef.current,
     };
     return () => { delete window.__playerSnapshot; };
-  }, [analysis, draftPlan, keyStyle, needsReplan, activeProfile, viewMode, editorBridge, sceneRevision, practiceState]);
+  }, [analysis, draftPlan, keyStyle, needsReplan, activeProfile, viewMode, editorBridge, sceneRevision, practiceState, settings]);
 
   const handleViewModeChange = useCallback((next: StudioView) => {
     const normalized = normalizeStudioView(next);
