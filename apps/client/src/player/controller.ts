@@ -30,6 +30,7 @@ export interface AnalyzeSourceOptions {
   profile?: SavedProject["profile"];
   signal: AbortSignal;
   onProgress?: (message: string, progress?: number) => void;
+  lessonHand?: "left" | "right" | "both";
   fingeringImportMode?: M1FingeringImportMode;
   allowInvalidResult?: boolean;
   onAnalysisResult?: (result: M1AnalyzeMidiResult) => void;
@@ -48,6 +49,7 @@ export async function analyzeSourceCandidate(options: AnalyzeSourceOptions): Pro
     options: {
       fixtureId: options.sourceContext.fixtureId,
       keyStyle: options.sourceContext.keyStyle,
+      ...(options.lessonHand ? { lessonHand: options.lessonHand } : {}),
       ...(options.fingeringImportMode ? { fingeringImportMode: options.fingeringImportMode } : {}),
       // The engine returns a bounded runtime initial window; canonical
       // rawBaseline and motionPlan samples remain sparse diagnostics.

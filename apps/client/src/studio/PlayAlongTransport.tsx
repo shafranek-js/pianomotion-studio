@@ -48,6 +48,7 @@ export interface PlayAlongTransportProps {
   totalSteps: number;
   step: PlayAlongStep | null;
   state: PlayAlongState;
+  fixedHand?: "left" | "right";
   handMode: PlayAlongHandMode;
   heldUserPitches: ReadonlySet<number>;
   completedPitchesInStep: ReadonlySet<number>;
@@ -153,6 +154,7 @@ export function PlayAlongTransport({
   totalSteps,
   step,
   state,
+  fixedHand,
   handMode,
   heldUserPitches,
   completedPitchesInStep,
@@ -908,6 +910,7 @@ export function PlayAlongTransport({
           }}
         >
           {(["left", "both", "right"] as const).map((mode) => {
+            if (fixedHand && mode !== fixedHand) return null;
             const active = handMode === mode;
             const label =
               mode === "left" ? "Left hand" : mode === "both" ? "Both hands" : "Right hand";
@@ -992,7 +995,7 @@ export function PlayAlongTransport({
         </div>
 
         {/* Auto play other hand when isolated */}
-        {handMode !== "both" && (
+        {!fixedHand && handMode !== "both" && (
           <label style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px", color: "var(--studio-muted)", cursor: "pointer" }}>
             <input
               type="checkbox"

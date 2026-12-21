@@ -421,6 +421,10 @@ export class PlayAlongEngine {
     }
   }
 
+  public getLoopRange(): PlayAlongLoopRange | null {
+    return this.loopRange ? { ...this.loopRange } : null;
+  }
+
   public hasEligibleLoopSteps(): boolean {
     return this.getEligibleStepIndices().length > 0;
   }

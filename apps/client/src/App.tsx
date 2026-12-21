@@ -42,6 +42,7 @@ import type { PlaybackBlocker } from "./player/playbackReadiness";
 import { clearProjectFsrsCards } from "./player/fsrsReviewStore";
 import { getSharedWebMidiInputManager, type WebMidiInputStatus } from "./midi";
 import type { CompiledScoreResult } from "./scoreEditor/scoreBridge";
+import { LEARN_CLOSE_EVENT, LEARN_OPEN_EVENT, type LearnOpenRequest } from "./learn/bridge";
 
 const LazyBuiltinMelodiesDialog = lazy(() =>
   import("./melodies/BuiltinMelodiesDialog").then((mod) => ({ default: mod.BuiltinMelodiesDialog })),
@@ -60,6 +61,7 @@ type FixtureEntry = { fixturePath: string; fixtureSha256: string; scenarios?: st
 type FixtureManifest = { fixtureSources: Record<string, FixtureEntry> };
 type StartupRuntime = { fixtureManifest: FixtureManifest; engineVersion: string; melodies: BuiltinMelodyEntry[] };
 type ActiveSession = {
+  lessonHand?: LearnOpenRequest["lessonHand"];
   result: M1AnalyzeMidiResult;
   rawMidiBytes: ArrayBuffer;
   sourceContext: ProjectSourceContext;
@@ -102,6 +104,8 @@ export default function App() {
   const [fixtureManifest, setFixtureManifest] = useState<FixtureManifest | null>(null);
   const [engineVersion, setEngineVersion] = useState("");
   const [active, setActive] = useState<ActiveSession | null>(null);
+  const [lessonSession, setLessonSession] = useState<ActiveSession | null>(null);
+  const [lessonStatus, setLessonStatus] = useState<StudioStatus>({ kind: "loading", message: "Preparing lesson…" });
   const [sessionProfile, setSessionProfile] = useState<PianistProfile | null>(null);
   const [status, setStatus] = useState<StudioStatus>({ kind: "loading", message: "Preparing the local studio…" });
   const [busy, setBusy] = useState(false);
@@ -122,6 +126,12 @@ export default function App() {
   const [builtinMelodiesOpen, setBuiltinMelodiesOpen] = useState(false);
   const [libraryTransitionPending, setLibraryTransitionPending] = useState(false);
   const openBuiltinMelodies = useCallback(() => setBuiltinMelodiesOpen(true), []);
+  const explainLessonUnavailableAction = useCallback((action: string) => {
+    setLessonStatus({
+      kind: "warning",
+      message: `${action} is unavailable during a lesson. Close the lesson to return to your project.`,
+    });
+  }, []);
   const [dirty, setDirty] = useState(false);
   const [pendingCandidate, setPendingCandidate] = useState<ActiveSession | null>(null);
   const [confirmReplace, setConfirmReplace] = useState(false);
@@ -160,6 +170,9 @@ export default function App() {
   const updateApplyingRef = useRef(false);
   const dirtyRef = useRef(false);
   const activeRef = useRef<ActiveSession | null>(null);
+  const lessonRequestGenerationRef = useRef(0);
+  const lessonRequestControllerRef = useRef<AbortController | null>(null);
+  const pendingLessonReadyRef = useRef<{ generation: number; resolve(): void; reject(error: Error): void } | null>(null);
   const deletionRegistryRef = useRef(new ProjectDeletionRegistry());
   const preparedRef = useRef<ActiveSession | null>(null);
   const preparedGenerationRef = useRef<number | null>(null);
@@ -175,6 +188,99 @@ export default function App() {
     delayMs: 400,
     onError: (error) => setStatus({ kind: "error", message: `Session recovery could not be saved: ${error.message}` }),
   }), []);
+
+  useEffect(() => {
+    const onOpenLesson = (event: Event) => {
+      const requestEvent = event as CustomEvent<LearnOpenRequest>;
+      const request = requestEvent.detail;
+      if (!request?.midi || typeof request.resolve !== "function" || typeof request.reject !== "function") return;
+      requestEvent.preventDefault();
+      pendingLessonReadyRef.current?.reject(new Error("Lesson opening was replaced by a newer request."));
+      pendingLessonReadyRef.current = null;
+      lessonRequestControllerRef.current?.abort();
+      const controller = new AbortController();
+      lessonRequestControllerRef.current = controller;
+      const generation = ++lessonRequestGenerationRef.current;
+      setLessonStatus({ kind: "loading", message: `Preparing ${request.midi.name}…` });
+
+      void (async () => {
+        try {
+          const imported = await importScoreFileToMidi(request.midi, request.midi.name);
+          if (controller.signal.aborted) throw new DOMException("Lesson loading canceled", "AbortError");
+          let sourceMusicXml = imported.sourceMusicXml;
+          if (request.score) {
+            const score = await importScoreFileToMidi(request.score, request.score.name);
+            sourceMusicXml = score.sourceMusicXml ?? sourceMusicXml;
+          }
+          if (controller.signal.aborted) throw new DOMException("Lesson loading canceled", "AbortError");
+          const sourceContext: ProjectSourceContext = {
+            fixtureId: "imported-midi",
+            keyStyle: getSettings().keyStyle,
+          };
+          const projectId = `learn-${crypto.randomUUID()}`;
+          const prepared = await prepareSourceCandidate({
+            lessonHand: request.lessonHand,
+            midiBytes: imported.midiBytes,
+            projectId,
+            revision: 0,
+            engineVersion,
+            sourceContext,
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted || generation !== lessonRequestGenerationRef.current) {
+            prepared.analysisWorker.terminate();
+            throw new DOMException("Lesson loading canceled", "AbortError");
+          }
+          setLessonSession({
+            lessonHand: request.lessonHand,
+            result: prepared.result,
+            rawMidiBytes: imported.midiBytes,
+            sourceContext,
+            session: null,
+            projectName: request.midi.name,
+            unsaved: true,
+            analysisWorker: prepared.analysisWorker,
+            ...(sourceMusicXml ? { sourceMusicXml } : {}),
+          });
+          setLessonStatus({ kind: "idle", message: "Lesson ready." });
+          pendingLessonReadyRef.current = { generation, resolve: request.resolve, reject: request.reject };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (generation === lessonRequestGenerationRef.current) {
+            setLessonStatus({ kind: "error", message: `Lesson could not be opened: ${message}` });
+          }
+          request.reject(error instanceof Error ? error : new Error(message));
+        }
+      })();
+    };
+
+    const onCloseLesson = () => {
+      lessonRequestGenerationRef.current += 1;
+      lessonRequestControllerRef.current?.abort();
+      lessonRequestControllerRef.current = null;
+      pendingLessonReadyRef.current?.reject(new Error("Lesson opening was canceled."));
+      pendingLessonReadyRef.current = null;
+      setLessonSession(null);
+    };
+
+    window.addEventListener(LEARN_OPEN_EVENT, onOpenLesson);
+    window.addEventListener(LEARN_CLOSE_EVENT, onCloseLesson);
+    return () => {
+      window.removeEventListener(LEARN_OPEN_EVENT, onOpenLesson);
+      window.removeEventListener(LEARN_CLOSE_EVENT, onCloseLesson);
+      lessonRequestControllerRef.current?.abort();
+    };
+  }, [engineVersion]);
+
+  useEffect(() => {
+    if (!lessonSession) return;
+    const pending = pendingLessonReadyRef.current;
+    if (pending && pending.generation === lessonRequestGenerationRef.current) {
+      pendingLessonReadyRef.current = null;
+      pending.resolve();
+    }
+    return () => lessonSession.analysisWorker.terminate();
+  }, [lessonSession]);
 
   useEffect(() => registerAutosaveFlush(autosaveService, window, document), [autosaveService]);
 
@@ -1144,6 +1250,7 @@ export default function App() {
   return <>
     <input ref={midiInputRef} id="midi-file" type="file" accept={SCORE_FILE_INPUT_ACCEPT} hidden onChange={onMidiInput} />
     <input ref={projectInputRef} id="project-file" type="file" accept=".json,application/json" hidden onChange={onPackageInput} />
+    <div style={lessonSession ? { display: "none" } : undefined}>
     {active ? <PianoPlayer
       key={active.result.requestId}
       result={active.result}
@@ -1159,6 +1266,7 @@ export default function App() {
       status={status}
       busy={busy}
       autosaveService={autosaveService}
+      suspended={Boolean(lessonSession)}
       onViewModeChange={setViewMode}
       onStatusChange={setStatus}
       onPlaybackReadinessChange={handlePlaybackReadinessChange}
@@ -1177,7 +1285,7 @@ export default function App() {
       developerTools={developerTools}
       dialogs={dialogs}
       footerAddon={studioFooterAddon}
-        onProjectSaved={handleProjectSaved}
+      onProjectSaved={handleProjectSaved}
       onBeginProjectSave={beginProjectSave}
     /> : <StudioShell
       projectName="Untitled project"
@@ -1203,7 +1311,37 @@ export default function App() {
       footerAddon={studioFooterAddon}
       dialogs={dialogs}
     />}
-    {displayedLoading && <MusicalLoading key={displayedLoading.generation}
+    </div>
+    {lessonSession && <div style={{ position: "fixed", inset: 0, zIndex: 1 }}>
+      <PianoPlayer
+        key={lessonSession.result.requestId}
+        result={lessonSession.result}
+        analysisWorker={lessonSession.analysisWorker}
+        projectName={lessonSession.projectName}
+        rawMidiBytes={lessonSession.rawMidiBytes}
+        sourceContext={lessonSession.sourceContext}
+        sourceMusicXml={lessonSession.sourceMusicXml}
+        engineVersion={engineVersion}
+        initialViewMode={/^BT\d+_/i.test(lessonSession.projectName) ? "performance" : "play_along"}
+        status={lessonStatus}
+        autosaveService={autosaveService}
+        persistSession={false}
+        lessonMode
+        lessonHand={lessonSession.lessonHand}
+        onViewModeChange={() => undefined}
+        onStatusChange={setLessonStatus}
+        onDirtyChange={() => undefined}
+        onOpenMidi={() => explainLessonUnavailableAction("Opening another MIDI")}
+        onOpenBuiltinMelodies={() => explainLessonUnavailableAction("Opening the melody library")}
+        onOpenPackage={() => explainLessonUnavailableAction("Opening a project package")}
+        onOpenPreferences={() => setFullScreenDialog("preferences")}
+        onOpenPianist={() => setFullScreenDialog("pianist")}
+        onOpenProject={() => explainLessonUnavailableAction("Opening a saved project")}
+        onRegisterSaveHandler={() => undefined}
+        dialogs={dialogs}
+      />
+    </div>}
+    {displayedLoading && !lessonSession && <MusicalLoading key={displayedLoading.generation}
       loading={displayedLoading} language={language}
       prominent={!active || (!hasPlayedReadySession && Boolean(awaitingPlayback))}
       immediate={Boolean(awaitingPlayback)} />}

@@ -4,6 +4,7 @@ import { PianoScene } from "./pianoScene";
 const mocks = vi.hoisted(() => ({ init: vi.fn(), destroy: vi.fn(), settings: vi.fn(), visible: vi.fn() }));
 vi.mock("../render3d", () => ({ PianoScene3D: class {
   constructor(...args: unknown[]) { mocks.init(...args); }
+  setLessonHand = vi.fn();
   setNotes = vi.fn(); setMotionPlan = vi.fn(); setMotionBuffer = vi.fn();
   setPerformancePlan = vi.fn(); setPixelsPerSecond = vi.fn(); setDisplaySettings = mocks.settings;
   setPlayAlongMode = vi.fn(); setPlayAlongTargetPitches = vi.fn(); setLivePressedPitches = vi.fn();

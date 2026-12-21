@@ -375,6 +375,15 @@ self.addEventListener("message", (event) => {
   if (!IS_RELEASE_BUILD) return;
   if (!isTrustedClient(event.source)) return;
   const message = event.data;
+  if (message?.type === "CHECK_LEARN_OFFLINE" && event.ports[0]) {
+    const id = message.buildId;
+    event.waitUntil((async () => {
+      const ready = /^[a-f0-9]{24}$/.test(id) && !revokedBuild &&
+        await cacheIsComplete(buildCacheName(id), id).catch(() => false);
+      event.ports[0].postMessage(ready);
+    })());
+    return;
+  }
   if (message?.type === "SKIP_WAITING") {
     self.skipWaiting();
     return;

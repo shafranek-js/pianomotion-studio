@@ -32,10 +32,12 @@ import type { SparseFingeringNote } from "./sparseFingering";
 import {
   bindOriginalXmlNoteEvents,
   bindRenderedNoteheads,
+  buildXmlPerformanceTimeMap,
   buildGeneratedNoteheadBindings,
   collectStaffDocumentNoteIdentities,
   findUnambiguousRenderedNotehead,
   renderNoteheadInteractionOverlay,
+  xmlQuarterToPerformanceSeconds,
   type BoundEngravedNotehead,
 } from "./noteheadBindings";
 import {
@@ -840,6 +842,9 @@ export function StaffRibbon({
 
         const firstSvg = container.querySelector("svg");
         const anchors: CursorAnchor[] = [];
+        const xmlPerformanceTimeMap = scorePayload.sourceKind === "musicxml"
+          ? buildXmlPerformanceTimeMap(scorePayload.noteBindings, collectStaffDocumentNoteIdentities(model))
+          : [];
         const cursor = osmd.cursor;
         if (cursor) {
           cursor.show();
@@ -849,9 +854,10 @@ export function StaffRibbon({
             safety += 1;
             const realVal =
               cursor.Iterator.CurrentSourceTimestamp?.RealValue ?? 0;
-            const timeSec = tempoTimeline.quartersToSeconds(
-              Math.max(0, realVal * 4),
-            );
+            const quarterPos = Math.max(0, realVal * 4);
+            const timeSec = scorePayload.sourceKind === "musicxml"
+              ? xmlQuarterToPerformanceSeconds(quarterPos, xmlPerformanceTimeMap, tempoTimeline)
+              : tempoTimeline.quartersToSeconds(quarterPos);
             const leftPx = Number.parseFloat(
               cursor.cursorElement?.style?.left || "0",
             );
@@ -965,6 +971,8 @@ export function StaffRibbon({
     scorePayload.xml,
     scorePayload.measureSpans,
     scorePayload.noteBindings,
+    scorePayload.sourceKind,
+    model,
     tempoTimeline,
     totalDurationSeconds,
     isRibbon,

@@ -582,6 +582,8 @@ describe("M1 binary worker protocol", () => {
     expect(M1AnalyzeMidiRequestSchema.safeParse({ ...request, midiBytes: new Uint8Array([1, 2, 3]) }).success).toBe(false);
     expect(M1AnalyzeMidiRequestSchema.safeParse({ ...request, options: { ...request.options, keyboardRect: [0, 0, 0, 150] } }).success).toBe(false);
     expect(M1AnalyzeMidiRequestSchema.safeParse({ ...request, options: { ...request.options, sampleTimes: [1, 0] } }).success).toBe(false);
+    expect(M1AnalyzeMidiRequestSchema.safeParse({ ...request, options: { ...request.options, lessonHand: "left" } }).success).toBe(true);
+    expect(M1AnalyzeMidiRequestSchema.safeParse({ ...request, options: { ...request.options, lessonHand: "none" } }).success).toBe(false);
   });
 
   it("validates loaded and repaired typed artifacts against the request", () => {
@@ -595,6 +597,27 @@ describe("M1 binary worker protocol", () => {
     expect(validateM1AnalyzeMidiResultForRequest(request, repaired)).toEqual(repaired);
   });
 
+  it("requires all analysis notes and assignments to use a requested lesson hand", () => {
+    const singleHandRequest = M1AnalyzeMidiRequestSchema.parse({
+      ...request,
+      options: { ...request.options, lessonHand: "left" },
+    });
+    const singleHandDocument = {
+      ...document,
+      notes: document.notes.map((item) => ({ ...item, hand: "left" as const })),
+    };
+    const singleHandPlan = {
+      ...fingeringPlan,
+      assignments: fingeringPlan.assignments.map((item) => ({ ...item, hand: "left" as const })),
+    };
+    const singleHandResult = { ...result, document: singleHandDocument, fingeringPlan: singleHandPlan };
+    expect(validateM1AnalyzeMidiResultForRequest(singleHandRequest, singleHandResult)).toEqual(singleHandResult);
+    expect(() => validateM1AnalyzeMidiResultForRequest(singleHandRequest, {
+      ...singleHandResult,
+      fingeringPlan: { ...singleHandPlan, assignments: [{ ...singleHandPlan.assignments[0]!, hand: "right" }] },
+    })).toThrow();
+  });
+
   it("validates a complete typed-document replan result and request references", () => {
     expect(M1ReplanDocumentResultSchema.safeParse(replanResult).success).toBe(true);
     expect(validateM1ReplanDocumentResultForRequest(replanRequest, replanResult)).toEqual(replanResult);
@@ -605,6 +628,31 @@ describe("M1 binary worker protocol", () => {
     expect(() => validateM1ReplanDocumentResultForRequest(replanRequest, {
       ...replanResult,
       document: { ...document, notes: [note("renamed-note")] },
+    })).toThrow();
+  });
+
+  it("validates the requested lesson hand in replan documents and assignments", () => {
+    const singleHandRequest = M1ReplanDocumentRequestSchema.parse({
+      ...replanRequest,
+      options: { ...replanRequest.options, lessonHand: "left" },
+    });
+    const singleHandDocument = {
+      ...document,
+      notes: document.notes.map((item) => ({ ...item, hand: "left" as const })),
+    };
+    const singleHandPlan = {
+      ...fingeringPlan,
+      assignments: fingeringPlan.assignments.map((item) => ({ ...item, hand: "left" as const })),
+    };
+    const singleHandResult = {
+      ...replanResult,
+      document: singleHandDocument,
+      fingeringPlan: singleHandPlan,
+    };
+    expect(validateM1ReplanDocumentResultForRequest(singleHandRequest, singleHandResult)).toEqual(singleHandResult);
+    expect(() => validateM1ReplanDocumentResultForRequest(singleHandRequest, {
+      ...singleHandResult,
+      fingeringPlan: { ...singleHandPlan, assignments: [{ ...singleHandPlan.assignments[0]!, hand: "right" }] },
     })).toThrow();
   });
 

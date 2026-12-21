@@ -28,7 +28,8 @@ describe("StudioShell Focus entry and navigation", () => {
   it("groups workspace destinations and project settings in the rail with import available through File", () => {
     const markup = renderShell();
     const rail = markup.slice(markup.indexOf('class="studio-tool-rail"'), markup.indexOf("<main"));
-    expect((rail.match(/<button /g) ?? [])).toHaveLength(8);
+    expect((rail.match(/<button /g) ?? [])).toHaveLength(9);
+    expect(rail).toContain('aria-label="Learn"');
     const header = markup.slice(markup.indexOf("<header"), markup.indexOf("</header>"));
     for (const label of ["Export", "Open pianist settings", "Open preferences"]) {
       expect(rail).toContain(`aria-label="${label}"`);

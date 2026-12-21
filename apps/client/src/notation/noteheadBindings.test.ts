@@ -3,8 +3,10 @@ import type { EngravedNoteheadAnchor } from "./osmdGeometry";
 import {
   bindOriginalXmlNoteEvents,
   bindRenderedNoteheads,
+  buildXmlPerformanceTimeMap,
   buildGeneratedNoteheadBindings,
   collectStaffDocumentNoteIdentities,
+  xmlQuarterToPerformanceSeconds,
   type NoteheadBinding,
 } from "./noteheadBindings";
 import { buildStaffNotation } from "./staffNotationBuilder";
@@ -100,6 +102,39 @@ describe("strict notehead bindings", () => {
 
     expect(duplicatedEvents.every((binding) => binding.noteId === null)).toBe(true);
     expect(duplicatedNotes[0]?.noteId).toBeNull();
+  });
+
+  it("keeps even XML eighths engraved while mapping their cursor to 320/160 MIDI timing", () => {
+    const timeline = TempoTimeline.fromTempoMap([], 120);
+    const xmlEvents = [
+      { measureNumber: 1, quarterPos: 0.5, midi: 64, staff: "treble" as const, tieStart: false, tieStop: false },
+    ];
+    const midiNotes = [
+      { noteId: "swing-offbeat", midi: 64, startSeconds: 1 / 3, hand: "right" as const, editable: true },
+    ];
+    const bindings = bindOriginalXmlNoteEvents(xmlEvents, midiNotes, timeline);
+    const timeMap = buildXmlPerformanceTimeMap(bindings, midiNotes);
+
+    expect(bindings[0]).toMatchObject({ quarterPos: 0.5, noteId: "swing-offbeat", editable: true });
+    expect(timeline.quartersToSeconds(0.5)).toBe(0.25);
+    expect(xmlQuarterToPerformanceSeconds(0.5, timeMap, timeline)).toBeCloseTo(1 / 3, 5);
+  });
+
+  it("reserves exact dense 32nd-note matches before trying swung onset tolerance", () => {
+    const timeline = TempoTimeline.fromTempoMap([], 120);
+    const bindings = bindOriginalXmlNoteEvents(
+      [
+        { measureNumber: 1, quarterPos: 0.5, midi: 64, staff: "treble", tieStart: false, tieStop: false },
+        { measureNumber: 1, quarterPos: 0.625, midi: 64, staff: "treble", tieStart: false, tieStop: false },
+      ],
+      [
+        { noteId: "exact-eighth", midi: 64, startSeconds: 0.25, hand: "right", editable: true },
+        { noteId: "exact-32nd", midi: 64, startSeconds: 0.3125, hand: "right", editable: true },
+      ],
+      timeline,
+    );
+
+    expect(bindings.map(binding => binding.noteId)).toEqual(["exact-eighth", "exact-32nd"]);
   });
 
   it("adds pitch hooks to unique rendered heads and note IDs only to editable heads", () => {

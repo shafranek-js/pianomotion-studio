@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { Learn } from "./learn/Learn";
 import App from "./App";
 import "./app.css";
 import { applicationBuildId, registerServiceWorker, unregisterDevelopmentServiceWorker } from "./pwa";
@@ -25,6 +26,7 @@ createRoot(rootElement).render(
   <StrictMode>
     <I18nProvider>
       <App />
+      <Learn />
     </I18nProvider>
   </StrictMode>,
 );

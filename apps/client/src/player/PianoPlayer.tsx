@@ -188,6 +188,8 @@ import type { CompiledScoreResult } from "../scoreEditor/scoreBridge";
 import { playMetronomeClick } from "../audio/metronomeAudio";
 import { canUsePlaybackInput, isPlaybackToggleKey, PLAYBACK_CONTROL_SELECTOR, PLAYBACK_DIALOG_SELECTOR, shouldStartFromMidi } from "./playbackInput";
 import { createPlaybackClock, usePlaybackTime, type PlaybackClock } from "./playbackClock";
+import { emitLearnPass, emitLearnPosition, LEARN_RESTORE_EVENT, type LearnRestoreRequest } from "../learn/bridge";
+import { LessonPassTracker } from "./lessonPassTracker";
 
 function LiveChordRibbon({
   clock,
@@ -273,6 +275,13 @@ export interface PianoPlayerProps {
   onProfileStateChange?(profile: PianistProfile): void;
   analysisWorker?: Worker;
   footerAddon?: ReactNode;
+  /** Keeps this player mounted while another session is shown. */
+  suspended?: boolean;
+  /** Temporary lesson players must not write project recovery or saves. */
+  persistSession?: boolean;
+  /** Publishes lesson progress through the Learn bridge. */
+  lessonMode?: boolean;
+  lessonHand?: PlayAlongHandMode;
 }
 
 /** Returns the profile changes that should affect this project session. */
@@ -479,6 +488,10 @@ export function PianoPlayer({
   onProjectSaved,
   onBeginProjectSave,
   footerAddon,
+  suspended = false,
+  persistSession = true,
+  lessonMode = false,
+  lessonHand,
 }: PianoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<PianoScene | null>(null);
@@ -637,6 +650,9 @@ export function PianoPlayer({
   }, [refreshPoseEditTimepoints, sceneRevision, analysis.motionPlan]);
 
   const playAlongEngineRef = useRef<PlayAlongEngine | null>(null);
+  const suspendedRef = useRef(suspended);
+  useLayoutEffect(() => { suspendedRef.current = suspended; }, [suspended]);
+  const learnPassTrackerRef = useRef(new LessonPassTracker());
   const realtimeEngineRef = useRef<RealtimePracticeEngine | null>(null);
   const realtimeSeekRef = useRef<(time: number) => void>(() => {});
   const realtimeToggleRef = useRef<() => void>(() => {});
@@ -654,6 +670,7 @@ export function PianoPlayer({
       velocity = 90,
       options?: { silentPlayback?: boolean; latencyCompensationMs?: number },
     ) => {
+      if (suspendedRef.current) return;
       if (practiceModeRef.current === "wait") {
         if (down) playAlongEngineRef.current?.noteOn(pitch, velocity, options);
         else playAlongEngineRef.current?.noteOff(pitch);
@@ -677,7 +694,7 @@ export function PianoPlayer({
   const playAlongLibrarySuspensionRef = useRef<{ stepIndex: number; state: PlayAlongState } | null>(null);
   const skipNextPlayAlongViewStartRef = useRef(false);
   const [playAlongLoopAvailable, setPlayAlongLoopAvailable] = useState(true);
-  const [playAlongHandMode, setPlayAlongHandMode] = useState<PlayAlongHandMode>("both");
+  const [playAlongHandMode, setPlayAlongHandMode] = useState<PlayAlongHandMode>(lessonHand ?? "both");
   const [playAlongHeldPitches, setPlayAlongHeldPitches] = useState<ReadonlySet<number>>(new Set());
   const [playAlongCompletedPitches, setPlayAlongCompletedPitches] = useState<ReadonlySet<number>>(new Set());
   const [autoPlayOtherHand, setAutoPlayOtherHand] = useState(true);
@@ -688,16 +705,25 @@ export function PianoPlayer({
   const libraryOpenRef = useRef(libraryOpen);
   useLayoutEffect(() => { libraryOpenRef.current = libraryOpen; }, [libraryOpen]);
   const currentTimeRef = useRef(settingsAtStart.leadInSeconds);
+  const lastLearnPositionRef = useRef({ at: 0, mode: "" });
   const publishCurrentTime = useCallback((time: number, wakeMs = 0) => {
     currentTimeRef.current = time;
     playbackClock.setTime(time);
+    if (lessonMode) {
+      const now = performance.now();
+      const mode = viewModeRef.current;
+      if (mode !== lastLearnPositionRef.current.mode || now - lastLearnPositionRef.current.at >= 100) {
+        lastLearnPositionRef.current = { at: now, mode };
+        emitLearnPosition(time, mode);
+      }
+    }
     if (window.__playerSnapshot) {
       window.__playerSnapshot.currentTimeSeconds = time;
     }
     if (wakeMs > 0) {
       wakeRenderLoopRef.current?.(wakeMs);
     }
-  }, [playbackClock]);
+  }, [lessonMode, playbackClock]);
   const playAlongTimeRef = useRef(0);
   const playAlongProjectIdRef = useRef<string | null>(null);
   const [workerEpoch, setWorkerEpoch] = useState(0);
@@ -902,7 +928,7 @@ export function PianoPlayer({
   }, [scaffoldingPreset, viewMode, practiceMode, playAlongState, playAlongStepIndex, libraryOpen]);
 
   useEffect(() => {
-    if (!canToggleHandHint) return;
+    if (suspended || !canToggleHandHint) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         libraryOpenRef.current ||
@@ -928,7 +954,7 @@ export function PianoPlayer({
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [canToggleHandHint]);
+  }, [canToggleHandHint, suspended]);
 
   useEffect(() => {
     let live = true;
@@ -952,6 +978,18 @@ export function PianoPlayer({
     setMicPerfDegraded(false);
   }, []);
 
+  useEffect(() => {
+    if (!suspended) return;
+    playIntentRef.current = false;
+    bufferingPausedRef.current = false;
+    transportRef.current?.pause();
+    playAlongEngineRef.current?.stop();
+    realtimeEngineRef.current?.stop();
+    micInputRef.current?.dispose();
+    micInputRef.current = null;
+    sceneRef.current?.clearLivePhysicalPitches();
+  }, [suspended]);
+
   const handleCalibrateMicNoise = useCallback(() => {
     if (!micInputRef.current || micStatus !== "listening") return;
     setMicCalibrating(true);
@@ -972,6 +1010,7 @@ export function PianoPlayer({
   }, [micActiveEngine]);
 
   const handleToggleMic = useCallback(() => {
+    if (suspendedRef.current) return;
     if (micInputRef.current && (micStatus === "listening" || micStatus === "requesting")) {
       stopMicInput();
       return;
@@ -1014,7 +1053,7 @@ export function PianoPlayer({
         setMicCalibrating(false);
       },
       onNoteOn: (pitch, velocity) => {
-        if (libraryOpenRef.current || viewModeRef.current !== "play_along") return;
+        if (suspendedRef.current || libraryOpenRef.current || viewModeRef.current !== "play_along") return;
         sceneRef.current?.setLivePhysicalPitch(pitch, true);
         playPracticeInput(pitch, true, velocity, {
           silentPlayback: true,
@@ -1357,6 +1396,7 @@ export function PianoPlayer({
   }, [updatePracticeState]);
 
   const persistPracticeRecovery = useCallback(async (nextPracticeState: PracticeState) => {
+    if (!persistSession) return;
     const current = latestStateRef.current;
     if (!current.document || !current.rawMidiBytes) return;
     autosaveService.schedule({
@@ -1379,7 +1419,7 @@ export function PianoPlayer({
       ...(current.sourceMusicXml ? { sourceMusicXml: current.sourceMusicXml } : {}),
     });
     await autosaveService.flush({ throwOnError: true });
-  }, [autosaveService]);
+  }, [autosaveService, persistSession]);
 
   const handlePlanChange = useCallback((plan: FingeringPlan) => {
     setDraftPlan(plan);
@@ -1668,6 +1708,7 @@ export function PianoPlayer({
         },
       }).then(scene => {
         if (!live) { scene.destroy(); return; }
+        scene.setLessonHand(lessonHand ?? "both");
         sceneRef.current = scene;
         setPoseEditScene(scene);
         const motionBuffer = createPlaybackMotionBuffer(result);
@@ -1691,7 +1732,7 @@ export function PianoPlayer({
         });
         scene.setPianoKeyListeners(
           (pitch) => {
-            if (libraryOpenRef.current) return;
+            if (libraryOpenRef.current || suspendedRef.current) return;
             sceneRef.current?.setLivePhysicalPitch(pitch, true);
             if (viewModeRef.current === "play_along") {
               playPracticeInput(pitch, true);
@@ -1704,7 +1745,7 @@ export function PianoPlayer({
             }
           },
           (pitch) => {
-            if (libraryOpenRef.current) return;
+            if (libraryOpenRef.current || suspendedRef.current) return;
             sceneRef.current?.setLivePhysicalPitch(pitch, false);
             if (viewModeRef.current === "play_along") {
               playPracticeInput(pitch, false);
@@ -2183,7 +2224,7 @@ export function PianoPlayer({
             profile: activeProfile,
             resource: analysis.resource,
             rawBaseline: analysis.rawBaseline,
-            options: { fixtureId: sourceContext.fixtureId, keyStyle },
+            options: { fixtureId: sourceContext.fixtureId, keyStyle, ...(lessonHand ? { lessonHand } : {}) },
           });
           const response = await runWorkerJob(
             request,
@@ -2244,9 +2285,10 @@ export function PianoPlayer({
       window.clearTimeout(timer);
       abort.abort();
     };
-  }, [analysis, activeProfile, draftPlan, engineVersion, keyStyle, needsReplan, rawMidiBytes, document, sourceContext, workerEpoch, onStatusChange]);
+  }, [analysis, activeProfile, draftPlan, engineVersion, keyStyle, lessonHand, needsReplan, rawMidiBytes, document, sourceContext, workerEpoch, onStatusChange]);
 
   useEffect(() => {
+    if (!persistSession) return;
     if (!rawMidiBytes || !document) return;
     autosaveService.schedule({
       ...buildRecoverySnapshot({
@@ -2267,18 +2309,19 @@ export function PianoPlayer({
       }),
       ...(normalizedSourceMusicXml ? { sourceMusicXml: normalizedSourceMusicXml } : {}),
     });
-  }, [analysis, document, draftPlan, rawMidiBytes, activeProfile, keyStyle, sourceContext, normalizedSourceMusicXml, viewMode, currentSceneView, is3DView, camera3DPreset, needsReplan, autosaveService, projectName, practiceState, playbackOverrides]);
+  }, [analysis, document, draftPlan, rawMidiBytes, activeProfile, keyStyle, sourceContext, normalizedSourceMusicXml, viewMode, currentSceneView, is3DView, camera3DPreset, needsReplan, autosaveService, projectName, practiceState, playbackOverrides, persistSession]);
 
   useEffect(() => {
+    if (!persistSession) return;
     if (lastPracticeAutosaveRef.current === practiceState) return;
     lastPracticeAutosaveRef.current = practiceState;
     void persistPracticeRecovery(practiceState).catch((error) => {
       onStatusChange({ kind: "error", message: `${dict.practice.title}: ${errorMessage(error)}` });
     });
-  }, [dict.practice.title, onStatusChange, persistPracticeRecovery, practiceState]);
+  }, [dict.practice.title, onStatusChange, persistPracticeRecovery, practiceState, persistSession]);
 
   useEffect(() => {
-    if (libraryOpenRef.current) return;
+    if (suspended || libraryOpenRef.current) return;
     if (!document) return;
     const sameProject = playAlongProjectIdRef.current === analysis.projectId;
     const resumeTime = sameProject ? playAlongTimeRef.current : 0;
@@ -2312,6 +2355,10 @@ export function PianoPlayer({
       strictMatching: strictMatchingRef.current,
       onStepChange: (step, state) => {
         const nextStepIndex = step?.index ?? null;
+        if (lessonMode) {
+          const passResult = learnPassTrackerRef.current.stepChanged(lastNotifiedStepIndex, nextStepIndex, state);
+          if (passResult !== null) emitLearnPass(passResult);
+        }
         if (nextStepIndex !== lastNotifiedStepIndex || state === "completed" || state === "idle") {
           clearStaffWrongNote();
           setHandHintActive(false);
@@ -2357,7 +2404,7 @@ export function PianoPlayer({
         publishCurrentTime(time, 450);
       },
       onPlayNote: (pitch, velocity, voiceId) => {
-        if (libraryOpenRef.current) return;
+        if (libraryOpenRef.current || suspendedRef.current) return;
         try {
           const output = transportRef.current?.getOutput();
           output?.noteOn(voiceId ?? `playalong-${pitch}`, pitch, velocity, 0);
@@ -2374,6 +2421,7 @@ export function PianoPlayer({
         }
       },
       onWrongNote: (pitch) => {
+        if (lessonMode) learnPassTrackerRef.current.note(engine.getCurrentStepIndex(), true);
         wrongPitchesRef.current.add(pitch);
         if (wrongNoteTimerRef.current !== null) {
           clearTimeout(wrongNoteTimerRef.current);
@@ -2399,20 +2447,23 @@ export function PianoPlayer({
           );
         }, 400);
       },
-      onChordHit: () => {
+      onChordHit: (step) => {
+        if (lessonMode) learnPassTrackerRef.current.note(step.index, false);
         clearStaffWrongNote();
       },
     });
 
     const savedLoop = practiceStateRef.current.loop;
-    engine.setLoopRange(savedLoop?.enabled
+    const initialLoop = savedLoop?.enabled
       ? { startSeconds: savedLoop.startSeconds, endSeconds: savedLoop.endSeconds }
-      : null);
+      : null;
+    learnPassTrackerRef.current.configure(engine.getSteps(), initialLoop);
+    engine.setLoopRange(initialLoop);
     playAlongEngineRef.current = engine;
     setPlayAlongTotalSteps(engine.getSteps().length);
     setPlayAlongStepTimes(engine.getSteps().map((step) => step.timeSeconds));
     setPlayAlongLoopAvailable(engine.hasEligibleLoopSteps());
-    if (viewModeRef.current === "play_along" && practiceModeRef.current === "wait") {
+    if (!suspended && viewModeRef.current === "play_along" && practiceModeRef.current === "wait") {
       const suspended = playAlongLibrarySuspensionRef.current;
       if (suspended) {
         engine.seekToStep(suspended.stepIndex);
@@ -2433,7 +2484,7 @@ export function PianoPlayer({
       setPlayAlongTotalSteps(0);
       setPlayAlongStepTimes([]);
     };
-  }, [document, draftPlan, analysis, playAlongHandMode, autoPlayOtherHand, libraryOpen, clearStaffWrongNote, publishCurrentTime]);
+  }, [document, draftPlan, analysis, playAlongHandMode, autoPlayOtherHand, libraryOpen, suspended, lessonMode, clearStaffWrongNote, publishCurrentTime]);
 
   useEffect(() => {
     if (viewMode !== "play_along" || libraryOpen) return;
@@ -2445,6 +2496,7 @@ export function PianoPlayer({
   useEffect(() => {
     const engine = playAlongEngineRef.current;
     if (!engine) return;
+    learnPassTrackerRef.current.configure(engine.getSteps(), activePlayAlongLoop);
     engine.setLoopRange(activePlayAlongLoop);
     setPlayAlongLoopAvailable(engine.hasEligibleLoopSteps());
   }, [activePlayAlongLoop]);
@@ -2473,6 +2525,7 @@ export function PianoPlayer({
   }, [viewMode, libraryOpen, practiceMode]);
 
   useEffect(() => {
+    if (suspended) return;
     const inputManager = getSharedWebMidiInputManager();
     // Do not request MIDI access on mount: browsers may prompt immediately and
     // again after a refusal. The explicit "Connect MIDI" action requests it.
@@ -2513,10 +2566,10 @@ export function PianoPlayer({
       unsubInput();
       unsubPedals();
     };
-  }, [playPracticeInput]);
+  }, [playPracticeInput, suspended]);
 
   useEffect(() => {
-    if (viewMode !== "play_along") return;
+    if (suspended || viewMode !== "play_along") return;
 
     const keyToPitch: Record<string, number> = {
       a: 60, w: 61, s: 62, e: 63, d: 64, f: 65, t: 66, g: 67, y: 68, h: 69, u: 70, j: 71, k: 72,
@@ -2529,6 +2582,7 @@ export function PianoPlayer({
     ));
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (suspendedRef.current) return;
       if (libraryOpenRef.current) return;
       if (e.defaultPrevented || isUiControl(e.target)) return;
       if (e.repeat) return;
@@ -2542,12 +2596,14 @@ export function PianoPlayer({
           return;
         }
         e.preventDefault();
+        if (lessonMode) learnPassTrackerRef.current.markSkipped();
         playAlongEngineRef.current?.nextStep();
         return;
       }
       if (e.key === "ArrowLeft") {
         if (practiceModeRef.current !== "wait") return;
         e.preventDefault();
+        if (lessonMode) learnPassTrackerRef.current.markSkipped();
         playAlongEngineRef.current?.previousStep();
         return;
       }
@@ -2563,6 +2619,10 @@ export function PianoPlayer({
 
     const onKeyUp = (e: KeyboardEvent) => {
       const pitch = keyToPitch[e.key];
+      if (suspendedRef.current) {
+        if (pitch !== undefined) heldKeys.delete(e.key);
+        return;
+      }
       if (libraryOpenRef.current) {
         if (pitch !== undefined && heldKeys.delete(e.key)) {
           sceneRef.current?.setLivePhysicalPitch(pitch, false);
@@ -2601,7 +2661,7 @@ export function PianoPlayer({
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", releaseAllHeldKeys);
     };
-  }, [viewMode, playPracticeInput]);
+  }, [viewMode, playPracticeInput, suspended, lessonMode]);
 
   const renderCapFpsRef = useRef(settings.renderCapFps);
   const metronomeConfigRef = useRef({
@@ -2816,6 +2876,7 @@ export function PianoPlayer({
   }, [analysis, draftPlan, keyStyle, needsReplan, activeProfile, viewMode, editorBridge, sceneRevision, practiceState, settings]);
 
   const handleViewModeChange = useCallback((next: StudioView) => {
+    if (suspendedRef.current) return;
     const normalized = normalizeStudioView(next);
     if (poseEditActive && normalized !== "performance") {
       setPoseEditError("Cancel hand pose editing before leaving Performance view.");
@@ -2833,6 +2894,7 @@ export function PianoPlayer({
       setScoreEditorMounted(true);
     }
     setViewMode(normalized);
+    if (lessonMode) emitLearnPosition(currentTimeRef.current, normalized);
     if (normalized === "editor") {
       sceneRef.current?.set3DMode(false);
     } else {
@@ -2845,7 +2907,7 @@ export function PianoPlayer({
       sceneRef.current?.set3DMode(is3DViewRef.current);
     }
     onViewModeChange(normalized);
-  }, [onViewModeChange, analysis.projectId, isPlaying, editorBridge, draftPlan, poseEditActive]);
+  }, [onViewModeChange, analysis.projectId, isPlaying, editorBridge, draftPlan, poseEditActive, lessonMode]);
 
   const togglePlay = useCallback(async () => {
     if (poseEditActive) {
@@ -2954,13 +3016,17 @@ export function PianoPlayer({
   }, [analysis, settings.leadInSeconds, poseEditActive, refreshPoseEditTimepoints, clearStaffWrongNote, publishCurrentTime]);
 
   const handleSeek = useCallback((time: number) => {
+    if (suspendedRef.current) return;
     if (poseEditActive) {
       setPoseEditError("Use the sampled pose controls to change time while hand editing.");
       return;
     }
     if (viewModeRef.current === "play_along") {
       if (libraryOpenRef.current) return;
-      if (practiceModeRef.current === "wait") playAlongEngineRef.current?.seekToTime(time);
+      if (practiceModeRef.current === "wait") {
+        if (lessonMode) learnPassTrackerRef.current.markSkipped();
+        playAlongEngineRef.current?.seekToTime(time);
+      }
       else realtimeSeekRef.current(time);
       return;
     }
@@ -2977,7 +3043,23 @@ export function PianoPlayer({
     const visualTime = transportRef.current?.getVisualTime() ?? time;
     publishCurrentTime(visualTime, 450);
     sceneRef.current?.update(visualTime);
-  }, [analysis, poseEditActive, refreshPoseEditTimepoints, publishCurrentTime]);
+  }, [analysis, lessonMode, poseEditActive, refreshPoseEditTimepoints, publishCurrentTime]);
+
+  const applyLearnRestore = useCallback((request: LearnRestoreRequest) => {
+    const mode = normalizeStudioView(request.mode);
+    handleViewModeChange(mode);
+    handleSeek(request.seconds);
+  }, [handleSeek, handleViewModeChange]);
+  useEffect(() => {
+    if (!lessonMode) return;
+    const onRestore = (event: Event) => {
+      const request = (event as CustomEvent<LearnRestoreRequest>).detail;
+      if (!request || !Number.isFinite(request.seconds)) return;
+      if (!suspendedRef.current) applyLearnRestore(request);
+    };
+    window.addEventListener(LEARN_RESTORE_EVENT, onRestore);
+    return () => window.removeEventListener(LEARN_RESTORE_EVENT, onRestore);
+  }, [applyLearnRestore, lessonMode]);
 
   const refreshRiggedPosePresets = useCallback(async (hashes: RiggedHandPoseSourceHashes): Promise<boolean> => {
     setPoseEditPresetBusy(true);
@@ -3698,6 +3780,9 @@ export function PianoPlayer({
 
   const saveToDatabase = useCallback(async (): Promise<SaveResult> => {
     const identity = { projectId: analysis.projectId, revision: draftPlan.inputRevision, changeToken: editVersionRef.current };
+    if (!persistSession) {
+      return { status: "blocked", reason: "Temporary lesson sessions cannot be saved as projects.", identity };
+    }
     if (needsReplanRef.current || !rawMidiBytes) {
       return { status: "blocked", reason: "Wait for the current calculation before saving the project.", identity };
     }
@@ -3755,11 +3840,15 @@ export function PianoPlayer({
       return { status: "failed", reason, identity };
     }
   }, [rawMidiBytes, savedProject, onDirtyChange, onProjectSaved, onBeginProjectSave, onStatusChange, analysis, draftPlan,
-    autosaveService, dict]);
+    autosaveService, dict, persistSession]);
 
   const saveToDatabaseRef = useRef(saveToDatabase);
   useEffect(() => { saveToDatabaseRef.current = saveToDatabase; }, [saveToDatabase]);
   useEffect(() => {
+    if (!persistSession) {
+      onRegisterSaveHandler(null);
+      return;
+    }
     onRegisterSaveHandler({
       save: () => saveToDatabaseRef.current(),
       getState: () => ({
@@ -3771,7 +3860,7 @@ export function PianoPlayer({
       }),
     });
     return () => onRegisterSaveHandler(null);
-  }, [onRegisterSaveHandler]);
+  }, [onRegisterSaveHandler, persistSession]);
 
   // A project/document change or unmount makes an in-flight export stale; its
   // result must not download or overwrite the current status.
@@ -4128,7 +4217,7 @@ export function PianoPlayer({
   const realtimeLoop = weakRange ?? activePlayAlongLoop;
   const realtime = useRealtimePractice(realtimeEngineRef, {
     projectId: analysis.projectId,
-    enabled: isRealtimePractice && !libraryOpen && !needsReplan,
+    enabled: !suspended && isRealtimePractice && !libraryOpen && !needsReplan,
     mode: practiceMode,
     notes: document?.notes,
     fingeringPlan: draftPlan,
@@ -4430,7 +4519,7 @@ export function PianoPlayer({
   }, [cancelCountIn, isPlaying, isBuffering, countInEnabled, volume, metronomeBeatSeconds, speed, pieceBeatsPerBar, togglePlay]);
 
   const playbackInputBlocked = useCallback(() => !canUsePlaybackInput(viewModeRef.current,
-    libraryOpenRef.current || busy || needsReplan || poseEditActive || transportBlocker !== null ||
+    suspendedRef.current || libraryOpenRef.current || busy || needsReplan || poseEditActive || transportBlocker !== null ||
     Boolean(window.document.querySelector(PLAYBACK_DIALOG_SELECTOR))), [busy, needsReplan, poseEditActive, transportBlocker]);
 
   useLayoutEffect(() => {
@@ -4725,13 +4814,26 @@ export function PianoPlayer({
       totalSteps={playAlongTotalSteps}
       step={playAlongStep}
       state={playAlongState}
+      fixedHand={lessonHand === "both" ? undefined : lessonHand}
       handMode={playAlongHandMode}
       heldUserPitches={playAlongHeldPitches}
       completedPitchesInStep={playAlongCompletedPitches}
       onHandModeChange={(mode) => setPlayAlongHandMode(mode)}
-      onPreviousStep={() => { if (!libraryOpenRef.current) playAlongEngineRef.current?.previousStep(); }}
-      onNextStep={() => { if (!libraryOpenRef.current) playAlongEngineRef.current?.nextStep(); }}
-      onRestart={() => { if (!libraryOpenRef.current) playAlongEngineRef.current?.seekToStep(0); }}
+      onPreviousStep={() => {
+        if (libraryOpenRef.current || suspendedRef.current) return;
+        if (lessonMode) learnPassTrackerRef.current.markSkipped();
+        playAlongEngineRef.current?.previousStep();
+      }}
+      onNextStep={() => {
+        if (libraryOpenRef.current || suspendedRef.current) return;
+        if (lessonMode) learnPassTrackerRef.current.markSkipped();
+        playAlongEngineRef.current?.nextStep();
+      }}
+      onRestart={() => {
+        if (libraryOpenRef.current || suspendedRef.current) return;
+        if (lessonMode) learnPassTrackerRef.current.reset();
+        playAlongEngineRef.current?.seekToStep(0);
+      }}
       midiConnected={midiInputStatus?.permission === "granted" && (midiInputStatus.devices.length > 0)}
       midiDeviceName={midiInputStatus?.devices.find(d => d.state === "connected")?.name ?? midiInputStatus?.devices[0]?.name}
       midiPermission={midiInputStatus?.permission}
@@ -5071,7 +5173,13 @@ export function PianoPlayer({
     onOpenBuiltinMelodies={onOpenBuiltinMelodies}
     onCreateBlankScore={handleStartBlankScore}
     onOpenPackage={onOpenPackage}
-    onSave={() => { void saveToDatabase(); }}
+    onSave={() => {
+      if (!persistSession) {
+        onStatusChange({ kind: "warning", message: "Temporary lesson sessions cannot be saved as projects." });
+      } else {
+        void saveToDatabase();
+      }
+    }}
     onExportMidi={() => { void handleExportMidi(); }}
     onExportPackage={() => {
       if (normalizedSourceMusicXml) setIsPackageExportOpen(true);

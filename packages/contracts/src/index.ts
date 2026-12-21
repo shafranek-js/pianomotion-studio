@@ -959,12 +959,15 @@ export const M1KeyStyleSchema = z.enum(["realistic", "equal"]);
 export type M1KeyStyle = z.infer<typeof M1KeyStyleSchema>;
 export const M1FingeringImportModeSchema = z.enum(["auto", "preserve", "recalculate"]);
 export type M1FingeringImportMode = z.infer<typeof M1FingeringImportModeSchema>;
+export const M1LessonHandSchema = z.enum(["left", "right", "both"]);
+export type M1LessonHand = z.infer<typeof M1LessonHandSchema>;
 export const M1KeyboardRectSchema = z.tuple([finite, finite, finite.positive(), finite.positive()]);
 export type M1KeyboardRect = z.infer<typeof M1KeyboardRectSchema>;
 export const M1AnalysisOptionsSchema = object({
   fixtureId: id.optional(),
   keyStyle: M1KeyStyleSchema.optional(),
   fingeringImportMode: M1FingeringImportModeSchema.optional(),
+  lessonHand: M1LessonHandSchema.optional(),
   // [x, y, width, height], matching pygame.Rect and the immutable M0 baseline.
   keyboardRect: M1KeyboardRectSchema.optional(),
   sampleDense: z.boolean().optional(),
@@ -1009,6 +1012,7 @@ export const M1ReplanDocumentRequestSchema = object({
     fixtureId: id,
     keyStyle: M1KeyStyleSchema,
     keyboardRect: M1KeyboardRectSchema.optional(),
+    lessonHand: M1LessonHandSchema.optional(),
   }),
 }).superRefine((request, ctx) => {
   if (request.document.projectId !== request.projectId || request.document.revision !== request.revision) {
@@ -1381,8 +1385,16 @@ export function m1ReplanDocumentResultForRequest(request: M1ReplanDocumentReques
     if (result.keyStyle !== request.options.keyStyle) {
       ctx.addIssue({ code: "custom", path: ["keyStyle"], message: "must match the requested keyboard style" });
     }
-    if (!jsonValueEqual(result.document, request.document)) {
-      ctx.addIssue({ code: "custom", path: ["document"], message: "must preserve the edited document and all stable source identities" });
+    const lessonHand = request.options.lessonHand;
+    const expectedDocument = lessonHand && lessonHand !== "both"
+      ? { ...request.document, notes: request.document.notes.map(note => ({ ...note, hand: lessonHand })) }
+      : request.document;
+    if (!jsonValueEqual(result.document, expectedDocument)) {
+      ctx.addIssue({ code: "custom", path: ["document"], message: "must preserve the edited document and source identities, applying only the requested lesson hand" });
+    }
+    if (lessonHand && lessonHand !== "both" &&
+        result.fingeringPlan.assignments.some(assignment => assignment.hand !== lessonHand)) {
+      ctx.addIssue({ code: "custom", path: ["fingeringPlan", "assignments"], message: `all assignments must use requested lesson hand ${lessonHand}` });
     }
     if (!jsonValueEqual(result.resource, request.resource)) {
       ctx.addIssue({ code: "custom", path: ["resource"], message: "must preserve the original source resource descriptor" });
@@ -1458,6 +1470,15 @@ export function m1AnalyzeMidiResultForRequest(request: M1AnalyzeMidiRequest) {
     }
     if (result.document && (result.document.projectId !== request.projectId || result.document.revision !== request.revision)) {
       ctx.addIssue({ code: "custom", path: ["document"], message: "must match the request projectId/revision" });
+    }
+    const lessonHand = request.options.lessonHand;
+    if (lessonHand && lessonHand !== "both" && result.document &&
+        result.document.notes.some(note => note.hand !== lessonHand)) {
+      ctx.addIssue({ code: "custom", path: ["document", "notes"], message: `all normalized notes must use requested lesson hand ${lessonHand}` });
+    }
+    if (lessonHand && lessonHand !== "both" && result.fingeringPlan &&
+        result.fingeringPlan.assignments.some(assignment => assignment.hand !== lessonHand)) {
+      ctx.addIssue({ code: "custom", path: ["fingeringPlan", "assignments"], message: `all assignments must use requested lesson hand ${lessonHand}` });
     }
     if (result.document?.sourceMidiResourceId && result.document.sourceMidiResourceId !== result.resource.resourceId) {
       ctx.addIssue({ code: "custom", path: ["document", "sourceMidiResourceId"], message: "must reference the returned source MIDI resource" });

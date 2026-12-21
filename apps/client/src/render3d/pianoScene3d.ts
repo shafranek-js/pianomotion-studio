@@ -39,6 +39,17 @@ export type { RiggedPoseEditTimepoint } from "./riggedPoseEditNavigation";
 
 export type Camera3DPreset = "concert" | "overhead" | "pov" | "side_arch";
 
+export function filterLessonHandPoses(
+  lessonHand: "left" | "right" | "both",
+  left: MotionPose | null,
+  right: MotionPose | null,
+): { left: MotionPose | null; right: MotionPose | null } {
+  return {
+    left: lessonHand === "right" ? null : left,
+    right: lessonHand === "left" ? null : right,
+  };
+}
+
 export interface Camera3DViewState {
   preset: Camera3DPreset;
   position: [number, number, number];
@@ -406,6 +417,7 @@ export class PianoScene3D {
   private leftPoses: MotionPose[] = [];
   private rightPoses: MotionPose[] = [];
   private motionBuffer: MotionBuffer | null = null;
+  private lessonHand: "left" | "right" | "both" = "both";
   private skinSettings: SkinSettings = normalizeSkinSettings();
   private showFingerLabels = false;
   private showFallingNotes = true;
@@ -868,6 +880,19 @@ export class PianoScene3D {
 
   public setMotionBuffer(buffer: MotionBuffer | null): void {
     this.motionBuffer = buffer;
+    this.update(this.currentTransportTime, this.lastActiveNotes);
+  }
+
+  public setLessonHand(hand: "left" | "right" | "both"): void {
+    if (this.lessonHand === hand) return;
+    this.lessonHand = hand;
+    if (hand === "left") {
+      this.rightHandContactTargets.length = 0;
+      this.rightHand3D.clear();
+    } else if (hand === "right") {
+      this.leftHandContactTargets.length = 0;
+      this.leftHand3D.clear();
+    }
     this.update(this.currentTransportTime, this.lastActiveNotes);
   }
 
@@ -1796,6 +1821,10 @@ export class PianoScene3D {
         rightPose = rightPose && returnSmooth < 1 ? lerpPose(rightPose, startRightPose, returnSmooth) : startRightPose;
       }
     }
+
+    // Mask poses before rendering so an inactive group is cleared, including
+    // held lead-in poses, sleeves, finger badges, shadows, and stale rig state.
+    ({ left: leftPose, right: rightPose } = filterLessonHandPoses(this.lessonHand, leftPose, rightPose));
 
     const captureModel = this.requestedHandModel === "testing" || this.requestedHandModel === "rigged-experimental"
       ? this.requestedHandModel

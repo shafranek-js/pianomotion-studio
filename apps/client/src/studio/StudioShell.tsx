@@ -6,6 +6,7 @@ import { formatStudioReleaseVersion } from "./releaseVersion";
 import "./studio.css";
 import {
   Activity,
+  GraduationCap,
   BookOpen,
   Bookmark,
   Check,
@@ -857,6 +858,7 @@ export function StudioShell(props: StudioShellProps) {
       <div className="studio-tool-rail" role="group" aria-label={dict.rail.label} data-testid="studio-tool-rail" hidden={focusMode} inert={focusMode}>
         <div className="studio-tool-rail-group">
           {onOpenBuiltinMelodies && <button type="button" disabled={busy} onClick={() => { setMenu(null); onOpenBuiltinMelodies(); }} title={dict.welcome.browseMelodies} aria-label={dict.welcome.browseMelodies}><BookOpen size={17} /><span>{dict.rail.library}</span></button>}
+          <button type="button" disabled={busy} onClick={() => { setMenu(null); window.dispatchEvent(new Event("learn-catalog")); }} title="Learn" aria-label="Learn"><GraduationCap size={18}/><span>Learn</span></button>
           <button ref={(node) => { panelTriggersRef.current.projects = node; }} type="button" className={effectiveActivePanel === "projects" ? "is-active" : ""} aria-pressed={effectiveActivePanel === "projects"} onClick={(event) => { setMenu(null); openPanel("projects", event.currentTarget); }} title={dict.header.projects} aria-label={dict.header.projects}><PanelLeft size={17} /><span>{dict.header.projects}</span></button>
         </div>
         <div className="studio-tool-rail-divider" aria-hidden="true" />

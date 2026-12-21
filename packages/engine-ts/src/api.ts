@@ -394,6 +394,10 @@ export function analyze_midi(data: any = null, options: any = null): any {
   if (((!pyIn(fingering_import_mode, ['auto', 'preserve', 'recalculate'])))) {
     throw ValueError('fingeringImportMode must be auto, preserve, or recalculate');
   }
+  const lesson_hand = pyGet(options, 'lessonHand', 'both');
+  if ((!pyIn(lesson_hand, ['left', 'right', 'both']))) {
+    throw ValueError('lessonHand must be left, right, or both');
+  }
   rect_values = pyGet(options, 'keyboardRect', [0, 0, 1400, 150]);
   if ((bool((!bool(Array.isArray(rect_values)))) ? ((!bool(Array.isArray(rect_values)))) : ((pyNotEq((rect_values).length, 4))))) {
     throw ValueError('keyboardRect must be [x,y,w,h]');
@@ -449,7 +453,7 @@ export function analyze_midi(data: any = null, options: any = null): any {
     }
   }
   fingering.reset_context(profile_context);
-  song = midi_loader.load_midi(source_bytes, { fixture_id: fixture_id, source_event_map: source_event_map, pianist_context: profile_context, decoded: [decoded, [...cleanup]], fingering_import_mode: fingering_import_mode });
+  song = midi_loader.load_midi(source_bytes, { fixture_id: fixture_id, source_event_map: source_event_map, pianist_context: profile_context, decoded: [decoded, [...cleanup]], fingering_import_mode: fingering_import_mode, lesson_hand: lesson_hand });
   if (song.markerParseError) source_parse_errors.push(song.markerParseError);
   _report_progress(0.15, `Loaded ${(song.notes).length} notes; planning fingering...`);
   [desktop_notes, unmapped_source_ids, entry_by_object] = _map_desktop_notes(source_notes, song.notes, fixture_id);
@@ -528,6 +532,10 @@ export function analyze_midi(data: any = null, options: any = null): any {
     edited_document = pyGet(replan_context, 'document', null);
     edited_plan = pyGet(replan_context, 'fingeringPlan', null);
     [edited_notes, edited_assignments] = _check_replan_document(document, edited_document, edited_plan, pyGet(replan_context, 'resource', {  }));
+    if (lesson_hand !== 'both') {
+      edited_document = { ...edited_document, ['notes']: Array.from(pyIter(edited_document['notes'])).map((item: any) => ({ ...item, ['hand']: lesson_hand })) };
+      edited_notes = Object.fromEntries(Array.from(pyIter(pyItems(edited_notes))).map(([id, item]: any) => [id, { ...item, ['hand']: lesson_hand }]));
+    }
     edited_assignments_by_id = edited_assignments;
     source_notes_by_id = Object.fromEntries(Array.from(pyIter(song.notes)).map((note: any) => [note_id_by_object[pyId(note)], note]));
     if ((pyNotEq(pyKeys(source_notes_by_id), pyKeys(edited_notes)))) {
@@ -818,7 +826,11 @@ export function replan_document(data: any = null, document: any = null, fingerin
   if ((pyEq(result['status'], 'invalid'))) {
     throw ValueError('original source MIDI no longer loads for typed replan');
   }
-  if (bool((!bool(_same_json(result['document'], document))))) {
+  const lesson_hand = pyGet(options, 'lessonHand', 'both');
+  const expected_document = lesson_hand !== 'both'
+    ? { ...document, ['notes']: Array.from(pyIter(document['notes'])).map((item: any) => ({ ...item, ['hand']: lesson_hand })) }
+    : document;
+  if (bool((!bool(_same_json(result['document'], expected_document))))) {
     throw ValueError('replan did not preserve the edited SongDocument');
   }
   if (bool((!bool(_same_json(result['resource'], resource))))) {

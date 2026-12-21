@@ -254,6 +254,7 @@ export class PianoScene {
   };
   private resizeObserver: ResizeObserver | null = null;
   private scene3D: PianoScene3D | null = null;
+  private lessonHand: "left" | "right" | "both" = "both";
   private mode3D = false;
   private camera3DPreset: Camera3DPreset = "concert";
   private keyboardFocusRequested = false;
@@ -557,6 +558,7 @@ export class PianoScene {
           initialHandModel: this.displaySettings.handModel,
           leadInDurationSeconds: this.leadInDurationSeconds,
         });
+        candidate.setLessonHand(this.lessonHand);
         candidate.setNotes(this.notes);
         candidate.setMotionPlan(this.motionPlan);
         candidate.setMotionBuffer(this.handsView.getMotionBuffer());
@@ -941,6 +943,14 @@ export class PianoScene {
     this.motionPlan = motionPlan;
     this.handsView.setMotionPlan(motionPlan);
     this.scene3D?.setMotionPlan(motionPlan);
+  }
+
+  public setLessonHand(hand: "left" | "right" | "both"): void {
+    if (this.lessonHand === hand) return;
+    this.lessonHand = hand;
+    this.handsView.setLessonHand(hand);
+    this.scene3D?.setLessonHand(hand);
+    this.update(this.currentTransportTime, this.lastActiveNotes);
   }
 
   public setMotionBuffer(buffer: MotionBuffer | null): void {

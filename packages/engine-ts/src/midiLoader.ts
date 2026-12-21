@@ -1449,6 +1449,7 @@ export function load_midi(
     pianist_context?: Pianist | null;
     decoded?: [PrettyMIDI, string[]] | null;
     fingering_import_mode?: "auto" | "preserve" | "recalculate";
+    lesson_hand?: "left" | "right" | "both";
   },
 ): MidiSong {
   const include_drums = options?.include_drums ?? false;
@@ -1458,6 +1459,7 @@ export function load_midi(
   const source_event_map = options?.source_event_map ?? null;
   const pianist_context = options?.pianist_context ?? null;
   const fingering_import_mode = options?.fingering_import_mode ?? "auto";
+  const lesson_hand = options?.lesson_hand ?? "both";
 
   const [pm, initialReport] = options?.decoded ?? read_midi(path);
   const report = [...initialReport];
@@ -1561,6 +1563,23 @@ export function load_midi(
   report.push(...rNotes);
   rawNotes = sanitizedNotes;
 
+  if (lesson_hand !== "both") {
+    const forcedHand = lesson_hand === "left" ? LEFT : RIGHT;
+    rawNotes = rawNotes.map((note) => note.hand === forcedHand ? note : new Note(
+      note.pitch,
+      note.start,
+      note.end,
+      note.velocity,
+      note.track,
+      forcedHand,
+      note.finger,
+      note.gliss,
+      note.source_ids,
+      note.source_events,
+      note.finger_end,
+    ));
+  }
+
   if (fingering_import_mode !== "preserve" && marked.size > 0 && tracks.length === 2 && rawNotes.every((n) => !n.gliss)) {
     const hasMarkedInterHandCrowding = rawNotes.some(
       (ln) =>
@@ -1593,7 +1612,7 @@ export function load_midi(
     }
   }
   const loose = rawNotes.filter((n) => !marked.has(`${n.start}:${n.pitch}`));
-  if (loose.length > 0) {
+  if (loose.length > 0 && lesson_hand === "both") {
     const preferMap = new Map<number, string>();
     for (const n of loose) {
       if (n.hand) preferMap.set(objId(n), n.hand);
@@ -1631,7 +1650,7 @@ export function load_midi(
   const isGoldenFixture = Boolean(fixture_id && M1_GOLDEN_FIXTURE_IDS.has(fixture_id));
   if (!isGoldenFixture && rawNotes.length > 0) {
     const pedalSpans = buildPedalSpans(controls, duration);
-    if (marked.size === 0 && rawNotes.every((n) => !n.gliss && n.finger === null)) {
+    if (lesson_hand === "both" && marked.size === 0 && rawNotes.every((n) => !n.gliss && n.finger === null)) {
       const playabilityInputs = rawNotes.map((n) => ({
         pitch: n.pitch,
         startSeconds: n.start,

@@ -197,6 +197,7 @@ export class HandsView extends Container {
 
   private leftPoses: MotionPose[] = [];
   private rightPoses: MotionPose[] = [];
+  private lessonHand: "left" | "right" | "both" = "both";
 
   public readonly leftRenderer = new SingleHandRenderer();
   public readonly rightRenderer = new SingleHandRenderer();
@@ -217,6 +218,19 @@ export class HandsView extends Container {
 
   public setMotionBuffer(buffer: MotionBuffer | null): void {
     this.motionBuffer = buffer;
+  }
+
+  public setLessonHand(hand: "left" | "right" | "both"): void {
+    if (this.lessonHand === hand) return;
+    this.lessonHand = hand;
+    if (hand === "left") {
+      this.rightRenderer.clear();
+      this.rightRenderer.container.visible = false;
+    } else if (hand === "right") {
+      this.leftRenderer.clear();
+      this.leftRenderer.container.visible = false;
+    }
+    this.update(this.lastTransportTime);
   }
 
   public getMotionBuffer(): MotionBuffer | null {
@@ -267,12 +281,21 @@ export class HandsView extends Container {
 
   public update(transportTime: number): void {
     this.lastTransportTime = transportTime;
-    if (!this.keyboardLayout) return;
+    if (!this.keyboardLayout) {
+      if (this.lessonHand === "left") {
+        this.rightRenderer.clear();
+        this.rightRenderer.container.visible = false;
+      } else if (this.lessonHand === "right") {
+        this.leftRenderer.clear();
+        this.leftRenderer.container.visible = false;
+      }
+      return;
+    }
 
-    const leftPose =
+    const leftPose = this.lessonHand === "right" ? null :
       this.motionBuffer?.samplePoseClamped(transportTime, "left") ??
       this.samplePose(this.leftPoses, transportTime);
-    const rightPose =
+    const rightPose = this.lessonHand === "left" ? null :
       this.motionBuffer?.samplePoseClamped(transportTime, "right") ??
       this.samplePose(this.rightPoses, transportTime);
 

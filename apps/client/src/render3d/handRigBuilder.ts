@@ -3174,10 +3174,15 @@ export class Hand3DMeshGroup {
 
   public clear(): void {
     this.group.visible = false;
+    this.lastPose = null;
+    this.lastSkinSettings = null;
+    this.lastShowFingerLabels = false;
     this.lastContactTargets = [];
     for (const nail of this.fingernails) {
       nail.visible = false;
     }
+    for (const shadow of this.contactShadows) shadow.visible = false;
+    for (const sprite of this.badgeSprites.values()) sprite.visible = false;
   }
 
   public setSkinColor(rgb: [number, number, number]): void {

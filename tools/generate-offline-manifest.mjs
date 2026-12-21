@@ -40,7 +40,7 @@ export async function generateOfflineManifest({ distRoot, buildId }) {
   // Lune's versioned bank and room are verified and cached on demand. Keep
   // their credits available even when the optional download is never started.
   const releaseFiles = await collectFiles(releaseRoot).then((files) => files.filter((file) =>
-    !file.relPath.startsWith("lune/") || file.relPath === "lune/NOTICE.txt",
+    (!file.relPath.startsWith("lune/") && !file.relPath.endsWith(".pmcourse")) || file.relPath === "lune/NOTICE.txt",
   ).map((file) => ({
     ...file,
     relPath: path.posix.join("releases", buildId, file.relPath),

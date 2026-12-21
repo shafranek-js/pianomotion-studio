@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyze_midi, _engine_version, _manifest } from "../src/api.ts";
+import { analyze_midi, replan_document, _engine_version, _manifest } from "../src/api.ts";
 import { read_markers } from "../src/midiLoader.ts";
 
 function vlq(value: number): number[] {
@@ -72,6 +72,35 @@ function buildTwoHandCloseIntervalFingeredMidi(): Uint8Array {
   return full;
 }
 
+function buildUnmarkedTwoTrackMidi(): Uint8Array {
+  const makeEvents = (pitches: number[]) => pitches.flatMap((pitch, index) => {
+    const tick = index * 480;
+    return [
+      { tick, bytes: [0x90, pitch, 80] },
+      { tick: tick + 240, bytes: [0x80, pitch, 0] },
+    ];
+  });
+  const tracks = [
+    buildTrack(makeEvents([55, 57, 59, 61])),
+    buildTrack(makeEvents([64, 67, 70, 73])),
+  ];
+  const header = new Uint8Array([
+    0x4d, 0x54, 0x68, 0x64,
+    0x00, 0x00, 0x00, 0x06,
+    0x00, 0x01,
+    0x00, 0x02,
+    0x01, 0xe0,
+  ]);
+  const full = new Uint8Array(header.length + tracks.reduce((sum, track) => sum + track.length, 0));
+  full.set(header, 0);
+  let offset = header.length;
+  for (const track of tracks) {
+    full.set(track, offset);
+    offset += track.length;
+  }
+  return full;
+}
+
 describe("fingeringImportMode", () => {
   const midiBytes = buildTwoHandCloseIntervalFingeredMidi();
   const engineVersion = _engine_version(_manifest());
@@ -125,5 +154,78 @@ describe("fingeringImportMode", () => {
     expect(result.document.notes.every((n: { finger: number | null }) => n.finger === null)).toBe(true);
     // Planner still assigns valid fingers 1..5 to every note.
     expect(result.fingeringPlan.assignments.every((a: { finger: number | null }) => a.finger !== null && a.finger >= 1 && a.finger <= 5)).toBe(true);
+  });
+
+  it.each(["left", "right"] as const)("keeps every note on the requested %s hand during analysis", (lessonHand) => {
+    const result = analyze_midi(midiBytes, {
+      fixtureId: `test-lesson-hand-${lessonHand}`,
+      projectId: `proj-lesson-hand-${lessonHand}`,
+      requestId: `req-lesson-hand-${lessonHand}`,
+      revision: 0,
+      engineVersion,
+      fingeringImportMode: "preserve",
+      lessonHand,
+    });
+
+    expect(result.status).toBe("loaded");
+    expect(result.document.notes).toHaveLength(6);
+    expect(result.fingeringPlan.assignments).toHaveLength(6);
+    expect(result.document.notes.every((note: { hand: string }) => note.hand === lessonHand)).toBe(true);
+    expect(result.fingeringPlan.assignments.every((assignment: { hand: string }) => assignment.hand === lessonHand)).toBe(true);
+    expect(new Set(result.document.notes.map((note: { sourceNoteIds?: string[] }) => note.sourceNoteIds?.[0])).size).toBe(6);
+  });
+
+  it.each(["left", "right"] as const)("skips automatic split and repair when %s is requested", (lessonHand) => {
+    const unmarkedMidi = buildUnmarkedTwoTrackMidi();
+    const result = analyze_midi(unmarkedMidi, {
+      fixtureId: `test-lesson-hand-unmarked-${lessonHand}`,
+      projectId: `proj-lesson-hand-unmarked-${lessonHand}`,
+      requestId: `req-lesson-hand-unmarked-${lessonHand}`,
+      revision: 0,
+      engineVersion,
+      fingeringImportMode: "recalculate",
+      lessonHand,
+    });
+
+    expect(result.status).toBe("loaded");
+    expect(result.rawBaseline.sourceNotes).toHaveLength(8);
+    expect(result.document.notes).toHaveLength(8);
+    expect(result.document.notes.every((note: { hand: string }) => note.hand === lessonHand)).toBe(true);
+    expect(result.fingeringPlan.assignments).toHaveLength(8);
+    expect(result.fingeringPlan.assignments.every((assignment: { hand: string }) => assignment.hand === lessonHand)).toBe(true);
+  });
+
+  it("forces the requested hand during replan without dropping document notes", () => {
+    const initial = analyze_midi(midiBytes, {
+      fixtureId: "test-lesson-hand-replan",
+      projectId: "proj-lesson-hand-replan",
+      requestId: "req-lesson-hand-replan-initial",
+      revision: 0,
+      engineVersion,
+      fingeringImportMode: "preserve",
+      lessonHand: "left",
+    });
+    const editedDocument = { ...initial.document, revision: 1 };
+    const editedPlan = { ...initial.fingeringPlan, inputRevision: 1 };
+    const result = replan_document(midiBytes, editedDocument, editedPlan, {
+      fixtureId: "test-lesson-hand-replan",
+      projectId: "proj-lesson-hand-replan",
+      requestId: "req-lesson-hand-replan-right",
+      revision: 1,
+      engineVersion,
+      profile: initial.profile,
+      resource: initial.resource,
+      rawBaseline: initial.rawBaseline,
+      keyStyle: "realistic",
+      lessonHand: "right",
+    });
+
+    expect(result.status).toBe("loaded");
+    expect(result.document.notes).toHaveLength(initial.document.notes.length);
+    expect(result.document.notes.map((note: { noteId: string }) => note.noteId).sort())
+      .toEqual(initial.document.notes.map((note: { noteId: string }) => note.noteId).sort());
+    expect(result.document.notes.every((note: { hand: string }) => note.hand === "right")).toBe(true);
+    expect(result.fingeringPlan.assignments).toHaveLength(initial.fingeringPlan.assignments.length);
+    expect(result.fingeringPlan.assignments.every((assignment: { hand: string }) => assignment.hand === "right")).toBe(true);
   });
 });

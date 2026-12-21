@@ -31,6 +31,11 @@ export interface StaffDocumentNoteIdentity {
   readonly editable: boolean;
 }
 
+export interface XmlPerformanceTimeAnchor {
+  readonly quarterPos: number;
+  readonly timeSeconds: number;
+}
+
 export interface BoundEngravedNotehead extends EngravedNoteheadAnchor {
   readonly noteId: string | null;
   readonly editable: boolean;
@@ -38,7 +43,11 @@ export interface BoundEngravedNotehead extends EngravedNoteheadAnchor {
 }
 
 const QUARTER_POSITION_EPSILON = 1e-4;
-const XML_ONSET_MATCH_TOLERANCE_QUARTERS = 0.05;
+const XML_EXACT_ONSET_MATCH_TOLERANCE_QUARTERS = 0.05;
+// Swing eighths can move the offbeat attack by 1/6 of a quarter while the
+// authored XML remains evenly spaced. Use this only after exact matches are
+// reserved so dense straight rhythms keep their original one-to-one binding.
+const XML_SWUNG_ONSET_MATCH_TOLERANCE_QUARTERS = 1 / 6 + 0.001;
 const INTERACTION_OVERLAY_CLASS = "pm-note-interaction-overlay";
 
 interface ModelNoteRow {
@@ -109,6 +118,60 @@ export function collectStaffDocumentNoteIdentities(
     });
   }
   return result;
+}
+
+/** Build a score-position to performance-time map from proven XML/MIDI note bindings. */
+export function buildXmlPerformanceTimeMap(
+  bindings: readonly NoteheadBinding[],
+  documentNotes: readonly StaffDocumentNoteIdentity[],
+): XmlPerformanceTimeAnchor[] {
+  const startByNoteId = new Map(documentNotes.map(note => [note.noteId, note.startSeconds]));
+  const timesByQuarter = new Map<number, number[]>();
+  for (const binding of bindings) {
+    if (!binding.noteId) continue;
+    const timeSeconds = startByNoteId.get(binding.noteId);
+    if (timeSeconds === undefined || !Number.isFinite(timeSeconds) || !Number.isFinite(binding.quarterPos)) continue;
+    const times = timesByQuarter.get(binding.quarterPos) ?? [];
+    times.push(timeSeconds);
+    timesByQuarter.set(binding.quarterPos, times);
+  }
+  return [...timesByQuarter.entries()]
+    .map(([quarterPos, times]) => ({
+      quarterPos,
+      timeSeconds: times.reduce((sum, time) => sum + time, 0) / times.length,
+    }))
+    .sort((a, b) => a.quarterPos - b.quarterPos);
+}
+
+/** Resolve an XML score timestamp onto the MIDI performance clock. */
+export function xmlQuarterToPerformanceSeconds(
+  quarterPos: number,
+  anchors: readonly XmlPerformanceTimeAnchor[],
+  tempoTimeline: TempoTimeline,
+): number {
+  const baseline = tempoTimeline.quartersToSeconds(quarterPos);
+  if (!Number.isFinite(quarterPos) || anchors.length === 0) return baseline;
+  const first = anchors[0]!;
+  const last = anchors[anchors.length - 1]!;
+  if (quarterPos <= first.quarterPos) {
+    return baseline + first.timeSeconds - tempoTimeline.quartersToSeconds(first.quarterPos);
+  }
+  if (quarterPos >= last.quarterPos) {
+    return baseline + last.timeSeconds - tempoTimeline.quartersToSeconds(last.quarterPos);
+  }
+  let low = 0;
+  let high = anchors.length - 1;
+  while (low + 1 < high) {
+    const mid = (low + high) >> 1;
+    if (anchors[mid]!.quarterPos <= quarterPos) low = mid;
+    else high = mid;
+  }
+  const left = anchors[low]!;
+  const right = anchors[high]!;
+  const span = right.quarterPos - left.quarterPos;
+  if (span <= 1e-9) return left.timeSeconds;
+  const fraction = Math.max(0, Math.min(1, (quarterPos - left.quarterPos) / span));
+  return left.timeSeconds + fraction * (right.timeSeconds - left.timeSeconds);
 }
 
 /** Builds exact bindings for generated notation, whose XML is serialized from this model. */
@@ -230,28 +293,46 @@ export function bindOriginalXmlNoteEvents(
     bucket.sort((a, b) => a.event.quarterPos - b.event.quarterPos);
   }
 
-  const eventMatches = events.map((event) => {
-    const hand = event.staff === "treble" ? "right" : "left";
-    return findNearOnsets(
-      notesByPitchHand.get(pitchBucketKey(event.midi, hand)) ?? [],
-      event.quarterPos,
-      XML_ONSET_MATCH_TOLERANCE_QUARTERS,
-      (candidate) => candidate.quarterPos,
-    );
-  });
-  const noteMatchCount = documentNotes.map((note, noteIndex) => {
-    const staff = note.hand === "right" ? "treble" : "bass";
-    return findNearOnsets(
-      eventsByPitchStaff.get(pitchBucketKey(note.midi, staff)) ?? [],
-      indexedNotes[noteIndex]!.quarterPos,
-      XML_ONSET_MATCH_TOLERANCE_QUARTERS,
-      (candidate) => candidate.event.quarterPos,
-    ).length;
-  });
+  const noteIndexByEvent = new Map<number, number>();
+  const matchedEventIndexes = new Set<number>();
+  const matchedNoteIndexes = new Set<number>();
+  const assignUnambiguousMatches = (tolerance: number) => {
+    const eventCandidates = events.map((event) => {
+      const hand = event.staff === "treble" ? "right" : "left";
+      return findNearOnsets(
+        notesByPitchHand.get(pitchBucketKey(event.midi, hand)) ?? [],
+        event.quarterPos,
+        tolerance,
+        candidate => candidate.quarterPos,
+      );
+    });
+    const noteCandidates = documentNotes.map((note, noteIndex) => {
+      const staff = note.hand === "right" ? "treble" : "bass";
+      return findNearOnsets(
+        eventsByPitchStaff.get(pitchBucketKey(note.midi, staff)) ?? [],
+        indexedNotes[noteIndex]!.quarterPos,
+        tolerance,
+        candidate => candidate.event.quarterPos,
+      );
+    });
+    for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
+      if (matchedEventIndexes.has(eventIndex)) continue;
+      const candidates = eventCandidates[eventIndex]!.filter(candidate => !matchedNoteIndexes.has(candidate.noteIndex));
+      if (candidates.length !== 1) continue;
+      const noteIndex = candidates[0]!.noteIndex;
+      const reverse = noteCandidates[noteIndex]!.filter(candidate => !matchedEventIndexes.has(candidate.eventIndex));
+      if (reverse.length !== 1 || reverse[0]!.eventIndex !== eventIndex) continue;
+      noteIndexByEvent.set(eventIndex, noteIndex);
+      matchedEventIndexes.add(eventIndex);
+      matchedNoteIndexes.add(noteIndex);
+    }
+  };
+  assignUnambiguousMatches(XML_EXACT_ONSET_MATCH_TOLERANCE_QUARTERS);
+  assignUnambiguousMatches(XML_SWUNG_ONSET_MATCH_TOLERANCE_QUARTERS);
 
   return events.map((event, eventIndex) => {
-    const matches = eventMatches[eventIndex]!;
-    if (matches.length !== 1 || noteMatchCount[matches[0]!.noteIndex] !== 1) {
+    const noteIndex = noteIndexByEvent.get(eventIndex);
+    if (noteIndex === undefined) {
       return {
         measureNumber: event.measureNumber,
         quarterPos: event.quarterPos,
@@ -262,7 +343,7 @@ export function bindOriginalXmlNoteEvents(
         authoredFinger: event.authoredFinger ?? null,
       };
     }
-    const note = matches[0]!.note;
+    const note = documentNotes[noteIndex]!;
     return {
       measureNumber: event.measureNumber,
       quarterPos: event.quarterPos,
