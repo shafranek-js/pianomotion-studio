@@ -614,3 +614,34 @@ describe("RealtimePracticeEngine", () => {
     engine.dispose();
   });
 });
+
+describe("Learn full-tempo eligibility", () => {
+  it("rejects partial, edited and slowed runs until a fresh start", () => {
+    const engine = new RealtimePracticeEngine({
+      notes: [createNote("a", 60, 0, 0.4), createNote("b", 64, 1, 1.4)],
+      measures: MEASURES,
+      mode: "perform",
+      bpm: 120,
+      countInEnabled: false,
+      now: () => 0,
+    });
+    engine.start();
+    expect(engine.isFullTempoPass(2)).toBe(true);
+    expect(engine.isFullTempoPass(1)).toBe(false);
+    engine.seek(0.5);
+    expect(engine.isFullTempoPass(2)).toBe(false);
+    engine.start(0.5);
+    expect(engine.isFullTempoPass(2)).toBe(false);
+    engine.start();
+    engine.setSpeed(0.7);
+    engine.setSpeed(1);
+    expect(engine.isFullTempoPass(2)).toBe(false);
+    engine.start();
+    engine.setHandMode("right");
+    engine.setHandMode("both");
+    expect(engine.isFullTempoPass(2)).toBe(false);
+    engine.start();
+    expect(engine.isFullTempoPass(2)).toBe(true);
+    engine.dispose();
+  });
+});

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import {
   advanceTempoRamp,
   buildWeakMeasureQueue,
+  buildPracticeRunSummary,
   computeMeasureHeatmap,
   createInitialTempoRampState,
   DEFAULT_TEMPO_RAMP_CONFIG,
@@ -14,7 +15,9 @@ import { RealtimePracticeEngine, type RealtimePracticeEngineOptions, type Realti
 const ACTIVE_TEMPO_RAMP_CONFIG = { ...DEFAULT_TEMPO_RAMP_CONFIG, enabled: true };
 
 type RuntimeCallbacks = Pick<RealtimePracticeEngineOptions,
-  "onTimeChange" | "onPlayNote" | "onStopNote" | "onActiveTargetsChange" | "onMetronomeBeat" | "onWrongNote">;
+  "onTimeChange" | "onPlayNote" | "onStopNote" | "onActiveTargetsChange" | "onMetronomeBeat" | "onWrongNote"> & {
+    onLessonPassComplete?: (summary: PracticeRunSummary) => void;
+  };
 
 interface RealtimePracticeSettings {
   projectId?: string;
@@ -111,18 +114,25 @@ export function useRealtimePractice(
         setWrongByMeasure((old) => new Map(old).set(measure, (old.get(measure) ?? 0) + 1));
         callbackRef.current.onWrongNote?.(pitch, time, measure);
       },
-      onLoopPassComplete: ({ clean }) => {
-        if (!rampRef.current) return;
-        const { nextState, speedChanged } = advanceTempoRamp(
-          rampRef.current, ACTIVE_TEMPO_RAMP_CONFIG, clean,
+      onLoopPassComplete: (result) => {
+        callbackRef.current.onLessonPassComplete?.(
+          buildPracticeRunSummary(mode, result.gradedInPass, result.wrongInPass, []),
         );
-        rampRef.current = nextState;
-        setRampState(nextState);
-        if (speedChanged) {
-          setSpeed(nextState.currentSpeed);
+        if (rampRef.current) {
+          const { nextState, speedChanged } = advanceTempoRamp(
+            rampRef.current, ACTIVE_TEMPO_RAMP_CONFIG, result.clean,
+          );
+          rampRef.current = nextState;
+          setRampState(nextState);
+          if (speedChanged) {
+            setSpeed(nextState.currentSpeed);
+          }
         }
       },
-      onRunComplete: setSummary,
+      onRunComplete: (runSummary) => {
+        setSummary(runSummary);
+        callbackRef.current.onLessonPassComplete?.(runSummary);
+      },
     });
     engineRef.current = engine;
     return () => {

@@ -20,6 +20,10 @@ export interface LearnPositionDetail {
 
 export interface LearnPassDetail {
   success: boolean;
+  mode?: "wait" | "flow" | "perform";
+  notes?: number;
+  rhythm?: number;
+  loop?: boolean;
 }
 
 export const LEARN_OPEN_EVENT = "learn-open";
@@ -72,7 +76,36 @@ export function emitLearnPosition(seconds: number, mode: string): void {
   window.dispatchEvent(new CustomEvent<LearnPositionDetail>(LEARN_POSITION_EVENT, { detail }));
 }
 
-export function emitLearnPass(success: boolean): void {
+export function emitLearnPass(
+  success: boolean,
+  extra?: Omit<LearnPassDetail, "success">,
+): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent<LearnPassDetail>(LEARN_PASS_EVENT, { detail: { success } }));
+  window.dispatchEvent(
+    new CustomEvent<LearnPassDetail>(LEARN_PASS_EVENT, { detail: { ...extra, success } }),
+  );
+}
+
+export type LearnAction = "listen" | "practice" | "assess" | "connect" | "repeat" | "success-cue" | "retry-cue";
+export interface LearnActionDetail {
+  action: LearnAction;
+}
+export interface LearnStatusDetail {
+  mode: "listen" | "wait" | "flow" | "perform" | "other";
+  midiConnected: boolean;
+  completed: boolean;
+}
+export const LEARN_ACTION_EVENT = "learn-action";
+export const LEARN_STATUS_EVENT = "learn-status";
+
+export function sendLearnAction(action: LearnAction): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<LearnActionDetail>(LEARN_ACTION_EVENT, { detail: { action } }));
+  }
+}
+
+export function emitLearnStatus(detail: LearnStatusDetail): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<LearnStatusDetail>(LEARN_STATUS_EVENT, { detail }));
+  }
 }

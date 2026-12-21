@@ -153,6 +153,13 @@ export class RealtimePracticeEngine {
   private passGradedEvents: GradedNoteEvent[] = [];
   private passWrongCount = 0;
   private passDirty = false;
+  // Separate transport edits from playing errors, which are graded by the lesson.
+  private passInterrupted = false;
+
+  public isFullTempoPass(expected: number): boolean {
+    return !this.passInterrupted && this.speed === 1 &&
+      expected > 0 && expected === this.targetNotes.length;
+  }
 
   // Audio voice tracking
   private readonly heldUserPitches = new Set<number>();
@@ -315,6 +322,7 @@ export class RealtimePracticeEngine {
 
     this.currentTime = startTime;
     this.runStartTime = startTime;
+    this.passInterrupted = this.speed !== 1 || startTime > (this.targetNotes[0]?.startSeconds ?? 0) + 1e-6;
     this.passStartTime = this.loopRange ? this.loopRange.startSeconds : startTime;
     this.passDirty = !!this.loopRange && Math.abs(startTime - this.loopRange.startSeconds) > 1e-6;
     this.lastTickMs = this.now();
@@ -394,6 +402,7 @@ export class RealtimePracticeEngine {
   }
 
   public seek(timeSeconds: number): void {
+    this.passInterrupted = true;
     this.seekInternal(timeSeconds, true);
   }
 
@@ -454,6 +463,7 @@ export class RealtimePracticeEngine {
     if (this.state === "playing" || this.state === "count_in") {
       this.tick(this.now());
     }
+    if (this.speed !== this.clampSpeed(speed)) this.passInterrupted = true;
     this.speed = this.clampSpeed(speed);
   }
 
@@ -466,6 +476,7 @@ export class RealtimePracticeEngine {
     const loopChanged =
       this.loopRange?.startSeconds !== nextLoop?.startSeconds ||
       this.loopRange?.endSeconds !== nextLoop?.endSeconds;
+    if (loopChanged) this.passInterrupted = true;
     this.loopRange = nextLoop;
     let resultsPruned = false;
     if (loopChanged && this.loopRange && (this.state === "playing" || this.state === "paused")) {
@@ -526,6 +537,7 @@ export class RealtimePracticeEngine {
     if (this.handMode === mode) return;
     this.stopCompanionVoices();
     this.triggeredCompanionNoteIds.clear();
+    this.passInterrupted = true;
     this.handMode = mode;
     this.rebuildHandPartitions();
     for (const n of this.companionNotes) {
@@ -668,6 +680,7 @@ export class RealtimePracticeEngine {
       const loopDuration = activeLoop.endSeconds - activeLoop.startSeconds;
       const overflow = Math.max(0, nextTime - loopEnd);
       this.currentTime = activeLoop.startSeconds + (loopDuration > 0 ? overflow % loopDuration : 0);
+      this.passInterrupted = this.speed !== 1;
       this.passStartTime = activeLoop.startSeconds;
 
       this.lastMetronomeBeatIndex = this.beatIndexBefore(activeLoop.startSeconds);

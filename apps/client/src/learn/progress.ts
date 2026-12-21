@@ -12,6 +12,8 @@ export type Journal = {
   last?: string;
   courses: Record<string, Progress>;
   language?: string;
+  autoRepeat?: boolean;
+  soundCues?: boolean;
 };
 export const attemptKey = (id: string, bpm: number) =>
   JSON.stringify([id, bpm]);
