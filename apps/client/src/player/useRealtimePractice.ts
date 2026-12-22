@@ -53,7 +53,7 @@ export function useRealtimePractice(
   const [summary, setSummary] = useState<PracticeRunSummary | null>(null);
   const callbackRef = useRef(callbacks);
   const rampRef = useRef<TempoRampState | null>(null);
-  const configRef = useRef({ speed, countIn, metronome, handMode, autoPlayOtherHand, loopRange, rampEnabled });
+  const configRef = useRef({ speed, countIn, metronome, handMode, autoPlayOtherHand, loopRange, rampEnabled, measures });
 
   if (trackedProjectId !== projectId) {
     setTrackedProjectId(projectId);
@@ -74,8 +74,8 @@ export function useRealtimePractice(
 
   useLayoutEffect(() => {
     callbackRef.current = callbacks;
-    configRef.current = { speed, countIn, metronome, handMode, autoPlayOtherHand, loopRange, rampEnabled };
-  }, [callbacks, speed, countIn, metronome, handMode, autoPlayOtherHand, loopRange, rampEnabled]);
+    configRef.current = { speed, countIn, metronome, handMode, autoPlayOtherHand, loopRange, rampEnabled, measures };
+  }, [callbacks, speed, countIn, metronome, handMode, autoPlayOtherHand, loopRange, rampEnabled, measures]);
 
   const clearResults = useCallback(() => {
     setGrades(new Map());
@@ -89,7 +89,7 @@ export function useRealtimePractice(
     if (!enabled || mode === "wait" || !notes?.length) return;
     const config = configRef.current;
     const engine = new RealtimePracticeEngine({
-      notes, fingeringPlan, performancePlan, measures, mode, bpm, tempoTimeline,
+      notes, fingeringPlan, performancePlan, measures: config.measures, mode, bpm, tempoTimeline,
       speed: config.speed,
       countInEnabled: config.countIn,
       metronomeEnabled: config.metronome,
@@ -142,7 +142,9 @@ export function useRealtimePractice(
       engine.dispose();
       engineRef.current = null;
     };
-  }, [enabled, mode, notes, fingeringPlan, performancePlan, measures, bpm, tempoTimeline, engineRef]);
+  }, [enabled, mode, notes, fingeringPlan, performancePlan, bpm, tempoTimeline, engineRef]);
+
+  useEffect(() => { engineRef.current?.setMeasures(measures); }, [engineRef, measures]);
 
   useEffect(() => {
     engineRef.current?.setHandMode(handMode ?? "both");

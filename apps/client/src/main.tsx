@@ -1,3 +1,4 @@
+import "./security/zodJitless";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Learn } from "./learn/Learn";

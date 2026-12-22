@@ -52,6 +52,7 @@ export interface StudioTransportProps {
   accompanimentVolume?: number;
   onToggleAccompaniment?(): void;
   onAccompanimentVolumeChange?(volume: number): void;
+  idPrefix?: string;
 }
 
 export interface LoopOverlayMetrics {
@@ -226,6 +227,7 @@ export function StudioTransport({
   accompanimentVolume = 0.65,
   onToggleAccompaniment,
   onAccompanimentVolumeChange,
+  idPrefix = "",
 }: StudioTransportProps) {
   const { dict } = useI18n();
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -492,7 +494,7 @@ export function StudioTransport({
             </div>
           )}
           <input
-            id="player-seek-slider"
+            id={`${idPrefix}player-seek-slider`}
             title={dict.playback.seekPosition}
             type="range"
             min={seekMin}
@@ -583,7 +585,7 @@ export function StudioTransport({
         <label className="studio-transport-controls__field" title={dict.playback.speed}>
           <Gauge size={16} aria-hidden="true" />
           <select
-            id="player-speed-select"
+            id={`${idPrefix}player-speed-select`}
             title={dict.playback.speed}
             value={selectedSpeed}
             onChange={(event) => onSpeedChange(Number(event.currentTarget.value))}
@@ -598,7 +600,7 @@ export function StudioTransport({
         <label className="studio-transport-controls__volume" title={`${dict.playback.volume}: ${Math.round(selectedVolume * 100)}%`}>
           <Volume2 size={16} aria-hidden="true" />
           <input
-            id="player-volume-slider"
+            id={`${idPrefix}player-volume-slider`}
             title={`${dict.playback.volume}: ${Math.round(selectedVolume * 100)}%`}
             type="range"
             min={0}
@@ -633,7 +635,7 @@ export function StudioTransport({
               >
                 <span className="studio-transport-controls__volume-readout" aria-hidden="true">{Math.round(accompanimentVolume * 100)}%</span>
                 <input
-                  id="player-accompaniment-volume-slider"
+                  id={`${idPrefix}player-accompaniment-volume-slider`}
                   title={`Backing volume: ${Math.round(accompanimentVolume * 100)}%`}
                   type="range"
                   min={0}

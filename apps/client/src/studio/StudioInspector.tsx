@@ -63,10 +63,11 @@ export interface StudioInspectorProps {
   onStaffShowFingersChange?(show: boolean): void;
   staffShowNoteNames?: boolean;
   onStaffShowNoteNamesChange?(show: boolean): void;
+  idPrefix?: string;
 }
 
 export function StudioInspector(props: StudioInspectorProps) {
-  const { tab, result, profile, settings, keyStyle, audioRecording, audioOffset, sourceName, busy } = props;
+  const { tab, result, profile, settings, keyStyle, audioRecording, audioOffset, sourceName, busy, idPrefix = "" } = props;
   const { t, dict } = useI18n();
   const stageAppearance = normalizeStageAppearance(settings.stageAppearance);
   const document = result?.document;
@@ -80,10 +81,10 @@ export function StudioInspector(props: StudioInspectorProps) {
       <h2 className={styles.heading}>{dict.inspector.sceneTitle}</h2>
       <div className={styles.stageAppearance}>
         <h3 className={styles.subheading}>{t("stageAppearance.title")}</h3>
-        <label className={styles.field} htmlFor="studio-stage-preset">
+        <label className={styles.field} htmlFor={`${idPrefix}studio-stage-preset`}>
           <span>{t("stageAppearance.preset")}</span>
           <select
-            id="studio-stage-preset"
+            id={`${idPrefix}studio-stage-preset`}
             value={stageAppearance.preset}
             disabled={!props.onStageAppearanceChange}
             onChange={(event) => props.onStageAppearanceChange?.({
@@ -95,13 +96,13 @@ export function StudioInspector(props: StudioInspectorProps) {
             <option value="studio">{t("stageAppearance.studio")}</option>
           </select>
         </label>
-        <label className={styles.field} htmlFor="studio-stage-brightness">
+        <label className={styles.field} htmlFor={`${idPrefix}studio-stage-brightness`}>
           <span className={styles.rangeHeading}>
             <span>{t("stageAppearance.brightness")}</span>
             <output aria-hidden="true">{formatPercent(stageAppearance.brightness)}</output>
           </span>
           <input
-            id="studio-stage-brightness"
+            id={`${idPrefix}studio-stage-brightness`}
             className={styles.rangeInput}
             type="range"
             min={0.5}
@@ -116,13 +117,13 @@ export function StudioInspector(props: StudioInspectorProps) {
             })}
           />
         </label>
-        <label className={styles.field} htmlFor="studio-stage-reflection">
+        <label className={styles.field} htmlFor={`${idPrefix}studio-stage-reflection`}>
           <span className={styles.rangeHeading}>
             <span>{t("stageAppearance.reflectionStrength")}</span>
             <output aria-hidden="true">{formatPercent(stageAppearance.reflection)}</output>
           </span>
           <input
-            id="studio-stage-reflection"
+            id={`${idPrefix}studio-stage-reflection`}
             className={styles.rangeInput}
             type="range"
             min={0}
@@ -137,10 +138,10 @@ export function StudioInspector(props: StudioInspectorProps) {
             })}
           />
         </label>
-        <label className={styles.field} htmlFor="studio-stage-quality">
+        <label className={styles.field} htmlFor={`${idPrefix}studio-stage-quality`}>
           <span>{t("stageAppearance.quality")}</span>
           <select
-            id="studio-stage-quality"
+            id={`${idPrefix}studio-stage-quality`}
             value={stageAppearance.quality}
             disabled={!props.onStageAppearanceChange}
             onChange={(event) => props.onStageAppearanceChange?.({
@@ -155,16 +156,16 @@ export function StudioInspector(props: StudioInspectorProps) {
         </label>
         <p className={styles.hint}>{t("stageAppearance.storageHint")}</p>
       </div>
-      <label className={styles.field} htmlFor="studio-key-style">
+      <label className={styles.field} htmlFor={`${idPrefix}studio-key-style`}>
         <span>{dict.inspector.keyboardGeometry}</span>
-        <select id="studio-key-style" value={keyStyle} disabled={busy} onChange={(event) => props.onKeyStyleChange(event.currentTarget.value as M1KeyStyle)}>
+        <select id={`${idPrefix}studio-key-style`} value={keyStyle} disabled={busy} onChange={(event) => props.onKeyStyleChange(event.currentTarget.value as M1KeyStyle)}>
           <option value="realistic">{dict.inspector.realisticWidths}</option>
           <option value="equal">{dict.inspector.equalWidths}</option>
         </select>
       </label>
-      <label className={styles.field} htmlFor="studio-skin-style">
+      <label className={styles.field} htmlFor={`${idPrefix}studio-skin-style`}>
         <span>{dict.inspector.handStyle}</span>
-        <select id="studio-skin-style" value={settings.skinStyle} onChange={(event) => props.onSkinStyleChange(event.currentTarget.value as SkinStyleSetting)}>
+        <select id={`${idPrefix}studio-skin-style`} value={settings.skinStyle} onChange={(event) => props.onSkinStyleChange(event.currentTarget.value as SkinStyleSetting)}>
           <option value="realistic">{dict.inspector.realistic}</option>
           <option value="cartoon">{dict.inspector.cartoon}</option>
           <option value="gloves">{dict.inspector.gloves}</option>
@@ -175,10 +176,10 @@ export function StudioInspector(props: StudioInspectorProps) {
       {props.staffQuantization !== undefined && (
         <div className={styles.stageAppearance}>
           <h3 className={styles.subheading}>Staff Notation</h3>
-          <label className={styles.field} htmlFor="studio-staff-quantization">
+          <label className={styles.field} htmlFor={`${idPrefix}studio-staff-quantization`}>
             <span>Rhythmic quantization</span>
             <select
-              id="studio-staff-quantization"
+              id={`${idPrefix}studio-staff-quantization`}
               value={props.staffQuantization}
               disabled={!props.onStaffQuantizationChange}
               onChange={(event) => props.onStaffQuantizationChange?.(event.currentTarget.value as StaffQuantizationMode)}
@@ -190,19 +191,19 @@ export function StudioInspector(props: StudioInspectorProps) {
               ))}
             </select>
           </label>
-          <label className={styles.checkboxRow} htmlFor="studio-staff-fingers">
+          <label className={styles.checkboxRow} htmlFor={`${idPrefix}studio-staff-fingers`}>
             <span>Show finger numbers (1–5)</span>
             <input
-              id="studio-staff-fingers"
+              id={`${idPrefix}studio-staff-fingers`}
               type="checkbox"
               checked={props.staffShowFingers ?? true}
               onChange={(event) => props.onStaffShowFingersChange?.(event.currentTarget.checked)}
             />
           </label>
-          <label className={styles.checkboxRow} htmlFor="studio-staff-note-names">
+          <label className={styles.checkboxRow} htmlFor={`${idPrefix}studio-staff-note-names`}>
             <span>Show note names (ABC)</span>
             <input
-              id="studio-staff-note-names"
+              id={`${idPrefix}studio-staff-note-names`}
               type="checkbox"
               checked={props.staffShowNoteNames ?? false}
               onChange={(event) => props.onStaffShowNoteNamesChange?.(event.currentTarget.checked)}
@@ -306,9 +307,9 @@ export function StudioInspector(props: StudioInspectorProps) {
             <p className={styles.hint}>No MIDI inputs connected. Connect your piano, then rescan.</p>}
           {props.midiInputStatus?.errorMessage && <p role="status" className={styles.hint}>{props.midiInputStatus.errorMessage}</p>}
           {props.midiInputStatus?.permission === "granted" && (
-            <label className={styles.field} htmlFor="studio-midi-input">
+            <label className={styles.field} htmlFor={`${idPrefix}studio-midi-input`}>
               <span>MIDI input device</span>
-              <select id="studio-midi-input" value={props.midiInputStatus.activeDeviceId ?? ""}
+              <select id={`${idPrefix}studio-midi-input`} value={props.midiInputStatus.activeDeviceId ?? ""}
                 onChange={event => props.onMidiInputDeviceChange?.(event.currentTarget.value || null)}>
                 <option value="">All MIDI inputs</option>
                 {props.midiInputStatus.devices.filter(device => device.state === "connected").map(device => (
@@ -327,22 +328,22 @@ export function StudioInspector(props: StudioInspectorProps) {
               <li key={track.id}>{track.name} · {track.noteCount} notes</li>
             ))}
           </ul>
-          <label className={styles.checkboxRow} htmlFor="studio-accompaniment-enabled">
+          <label className={styles.checkboxRow} htmlFor={`${idPrefix}studio-accompaniment-enabled`}>
             <span>Accompaniment</span>
             <input
-              id="studio-accompaniment-enabled"
+              id={`${idPrefix}studio-accompaniment-enabled`}
               type="checkbox"
               checked={props.accompanimentEnabled ?? true}
               onChange={props.onToggleAccompaniment}
             />
           </label>
-          <label className={styles.field} htmlFor="studio-accompaniment-volume">
+          <label className={styles.field} htmlFor={`${idPrefix}studio-accompaniment-volume`}>
             <span className={styles.rangeHeading}>
               <span>Accompaniment volume</span>
               <output>{Math.round((props.accompanimentVolume ?? 0.65) * 100)}%</output>
             </span>
             <input
-              id="studio-accompaniment-volume"
+              id={`${idPrefix}studio-accompaniment-volume`}
               className={styles.rangeInput}
               type="range"
               min={0}
@@ -359,7 +360,7 @@ export function StudioInspector(props: StudioInspectorProps) {
       <label id="audio-track-upload-label" className={styles.upload}>
         <span>{audioRecording ? dict.inspector.replaceRecording : dict.inspector.importRecording}</span>
         <span className={styles.hint}>{dict.inspector.audioFormats}</span>
-        <input id="audio-track-file-input" type="file" accept=".wav,.mp3,.ogg,.flac,audio/*" onChange={props.onAudioFileChange} />
+        <input id={`${idPrefix}audio-track-file-input`} type="file" accept=".wav,.mp3,.ogg,.flac,audio/*" onChange={props.onAudioFileChange} />
       </label>
       {audioRecording ? (
         <>
@@ -368,10 +369,10 @@ export function StudioInspector(props: StudioInspectorProps) {
             <span>{formatTime(audioRecording.durationSeconds)} · {audioRecording.sampleRate.toLocaleString()} Hz</span>
             <span className={styles.hint}>{dict.inspector.audioSessionOnly}</span>
           </div>
-          <label className={styles.field} htmlFor="studio-audio-offset">
+          <label className={styles.field} htmlFor={`${idPrefix}studio-audio-offset`}>
             <span>{dict.inspector.audioOffset}</span>
             <input
-              id="studio-audio-offset"
+              id={`${idPrefix}studio-audio-offset`}
               type="number"
               min={-30}
               max={30}

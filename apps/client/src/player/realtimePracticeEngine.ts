@@ -112,7 +112,7 @@ export interface RealtimeNoteInputOptions {
 export class RealtimePracticeEngine {
   private readonly options: RealtimePracticeEngineOptions;
   private readonly now: () => number;
-  private readonly measures: readonly MeasureSpan[];
+  private measures: readonly MeasureSpan[];
 
   private allPlayableNotes: PlayAlongNote[] = [];
   private targetNotes: PlayAlongNote[] = [];
@@ -528,6 +528,17 @@ export class RealtimePracticeEngine {
 
   public setCountInEnabled(enabled: boolean): void {
     this.countInEnabled = enabled;
+  }
+
+  public setMeasures(measures: readonly MeasureSpan[]): void {
+    this.measures = measures;
+    if (this.allPlayableNotes.length === 0) {
+      let maxEnd = 0;
+      for (const m of this.measures) {
+        if (m.endSeconds > maxEnd) maxEnd = m.endSeconds;
+      }
+      this.pieceEndTime = maxEnd;
+    }
   }
 
   public setAutoPlayOtherHand(enabled: boolean): void {

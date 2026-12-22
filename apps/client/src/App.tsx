@@ -1283,7 +1283,7 @@ export default function App() {
       onDirtyChange={markDirty}
       onProfileStateChange={setSessionProfile}
       developerTools={developerTools}
-      dialogs={dialogs}
+      dialogs={lessonSession ? undefined : dialogs}
       footerAddon={studioFooterAddon}
       onProjectSaved={handleProjectSaved}
       onBeginProjectSave={beginProjectSave}
@@ -1309,7 +1309,7 @@ export default function App() {
       inspector={inspector}
       workspace={emptyWorkspace}
       footerAddon={studioFooterAddon}
-      dialogs={dialogs}
+      dialogs={lessonSession ? undefined : dialogs}
     />}
     </div>
     {lessonSession && <div style={{ position: "fixed", inset: 0, zIndex: 1 }}>

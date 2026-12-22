@@ -4170,6 +4170,7 @@ export function PianoPlayer({
   const inspector = useCallback((tab: InspectorTab) => (
     <StudioInspector
       tab={tab}
+      idPrefix={lessonMode ? "lesson-" : ""}
       result={analysis}
       profile={activeProfile}
       settings={settings}
@@ -4233,7 +4234,7 @@ export function PianoPlayer({
     editorReport, handleDiagnosticNote, handleKeyStyleChange, onOpenPianist, handleAudioFileChange, handleClearAudio,
     handleAudioOffsetChange, handleRetryCalculation, handleStageAppearanceChange, onStatusChange, status, preparingOutput, preparingSamples, activeOutputId, activeLuneQuality, activeSoundfontAssetId, activeCalculationEngine, playbackError,
     staffQuantization, staffFingeringMode, updateStaffPreference, staffShowNoteNames, accompanimentPlan.tracks, accompanimentEnabled, accompanimentVolume, viewMode,
-    accompanimentFallbackLabel, accompanimentOutputLabel, midiInputStatus]);
+    accompanimentFallbackLabel, accompanimentOutputLabel, midiInputStatus, lessonMode]);
 
   const editorState = <FingeringEditor
     document={document ?? result.document!}
@@ -4417,15 +4418,18 @@ export function PianoPlayer({
   );
   const practiceTempoTimeline = useMemo(() => TempoTimeline.fromTempoMap(document?.tempoMap, pieceBpm),
     [document?.tempoMap, pieceBpm]);
+  const musicXmlMeasureSpans = useMemo(() => {
+    if (!normalizedSourceMusicXml) return null;
+    const original = applyFingeringOverlayToMusicXml(normalizedSourceMusicXml, [], practiceTempoTimeline, "off");
+    return original.ok ? original.measureSpans : null;
+  }, [normalizedSourceMusicXml, practiceTempoTimeline]);
+  const fallbackMeasureSpans = musicXmlMeasureSpans ? null : staffNotationModel.measureSpans;
   const practiceMeasures = useMemo(() => {
-    const original = normalizedSourceMusicXml
-      ? applyFingeringOverlayToMusicXml(normalizedSourceMusicXml, [], practiceTempoTimeline, "off")
-      : null;
-    const spans = original?.ok ? original.measureSpans : staffNotationModel.measureSpans;
+    const spans = musicXmlMeasureSpans ?? fallbackMeasureSpans ?? [];
     return spans.map(({ number, startSeconds, endSeconds }) => ({
       measureNumber: number, startSeconds, endSeconds,
     }));
-  }, [practiceTempoTimeline, normalizedSourceMusicXml, staffNotationModel.measureSpans]);
+  }, [musicXmlMeasureSpans, fallbackMeasureSpans]);
   const [weakPractice, setWeakPractice] = useState<{
     projectId: string;
     ranges: readonly WeakMeasureRange[];
@@ -5358,6 +5362,7 @@ export function PianoPlayer({
   </>) : (
     <LiveStudioTransport
       clock={playbackClock}
+      idPrefix={lessonMode ? "lesson-" : ""}
       barDurationSeconds={barDurationSeconds}
       playing={isPlaying || isBuffering}
       duration={transportDuration}

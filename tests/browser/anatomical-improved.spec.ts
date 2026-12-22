@@ -15,7 +15,7 @@ import {
 } from "./studio-helpers";
 
 type HandModelId = "anatomical" | "webxr" | "anatomical-improved" | "testing" | "rigged-experimental";
-type CameraId = "concert" | "overhead" | "pov" | "side_arch";
+type CameraId = "concert" | "overhead" | "pov" | "side_arch" | "top_down";
 
 type HandDiagnostics = {
   requestedModel: HandModelId;
@@ -202,6 +202,7 @@ declare global {
 
 const models: readonly HandModelId[] = ["anatomical", "webxr", "anatomical-improved"];
 const cameras: readonly CameraId[] = ["concert", "overhead", "pov", "side_arch"];
+const cameraPresetOrder: readonly CameraId[] = ["concert", "overhead", "pov", "side_arch", "top_down"];
 const demoMidiPath = fileURLToPath(new URL("../fixtures/midi/tracked-demo-song.mid", import.meta.url));
 
 async function loadTwoHandDemoSong(page: Page) {
@@ -406,7 +407,7 @@ async function setCamera(page: Page, camera: CameraId) {
     await mobileSelect.selectOption(camera);
   } else {
     const cameraButtons = page.getByRole("group", { name: "3D camera presets", exact: true }).locator("button");
-    await cameraButtons.nth(cameras.indexOf(camera)).click();
+    await cameraButtons.nth(cameraPresetOrder.indexOf(camera)).click();
   }
 }
 
@@ -2711,10 +2712,10 @@ test("Testing hand: matched WebGL model and camera evidence / " + comparedModel,
           const cameraButtons = page.getByRole("group", {
             name: "3D camera presets", exact: true,
           }).locator("button");
-          await expect(cameraButtons).toHaveCount(cameras.length, { timeout: 10_000 });
+          await expect(cameraButtons).toHaveCount(cameraPresetOrder.length, { timeout: 10_000 });
           // DOM click avoids Playwright's perpetual element-stability wait
           // while the continuously animated WebGL scene is repainting.
-          await cameraButtons.nth(cameras.indexOf(camera)).evaluate(
+          await cameraButtons.nth(cameraPresetOrder.indexOf(camera)).evaluate(
             (element: HTMLElement) => element.click(),
             undefined,
             { timeout: 10_000 },

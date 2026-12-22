@@ -652,3 +652,41 @@ describe("Learn full-tempo eligibility", () => {
     engine.dispose();
   });
 });
+
+describe("RealtimePracticeEngine in-place measure updates", () => {
+  it("preserves an active count-in when measure spans are updated in place", () => {
+    let clockMs = 0;
+    const notes: Note[] = [createNote("n1", 60, 0.0, 0.5, "right", 1)];
+    const beats: Array<[boolean, number]> = [];
+    const engine = new RealtimePracticeEngine({
+      notes,
+      measures: MEASURES,
+      mode: "flow",
+      bpm: 60,
+      beatsPerBar: 4,
+      countInEnabled: true,
+      metronomeEnabled: true,
+      now: () => clockMs,
+      onMetronomeBeat: (accent, beatIndex) => beats.push([accent, beatIndex]),
+    });
+
+    engine.start(0);
+    expect(engine.getState()).toBe("count_in");
+    expect(beats).toEqual([[true, 0]]);
+
+    // Simulates async studio layout preferences updating measure spans right after beat 1.
+    engine.setMeasures(MEASURES.map((m) => ({ ...m })));
+    expect(engine.getState()).toBe("count_in");
+
+    for (let i = 1; i <= 3; i += 1) {
+      clockMs = i * 1000;
+      engine.tick(clockMs);
+    }
+    expect(beats).toEqual([[true, 0], [false, 1], [false, 2], [false, 3]]);
+
+    clockMs = 4000;
+    engine.tick(clockMs);
+    expect(engine.getState()).toBe("playing");
+    engine.dispose();
+  });
+});
