@@ -123,6 +123,7 @@ export function StaffActions({
     )}
     {onScaffoldingPresetChange && (
       <select
+        name="staff-scaffolding-preset"
         className={styles.toolbarSelect}
         data-testid="staff-scaffolding-select"
         aria-label={practice.scaffoldingLabel}
@@ -151,6 +152,7 @@ export function StaffActions({
     )}
     {onStudyMaskModeChange && (
       <select
+        name="staff-study-mask"
         className={styles.toolbarSelect}
         data-testid="staff-study-mask-select"
         aria-label={practice.studyMaskLabel}

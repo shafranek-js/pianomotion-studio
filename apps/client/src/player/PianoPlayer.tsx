@@ -128,12 +128,10 @@ import {
   normalizeStudioView,
 } from "../studio/types";
 import { StudioWorkspace } from "../studio/StudioWorkspace";
-import { ProjectPackageExportDialog } from "../studio/ProjectPackageExportDialog";
 import { StaffActions } from "../notation/StaffActions";
 import type { StaffStudyMaskMode } from "../notation/studyMasks";
 import { buildPrePlayBrief } from "../notation/prePlayBrief";
 import { useNoteAudition } from "../notation/useNoteAudition";
-import { PrePlayBriefModal } from "../studio/PrePlayBriefModal";
 import {
   SCAFFOLDING_PRESETS,
   SHEET_HAND_HINT_DELAY_MS,
@@ -184,6 +182,12 @@ import type { StaffWrongNoteEvent } from "../notation/StaffRibbon";
 
 const LazyStaffRibbon = lazy(() =>
   import("../notation/StaffRibbon").then((mod) => ({ default: mod.StaffRibbon })),
+);
+const LazyPrePlayBriefModal = lazy(() =>
+  import("../studio/PrePlayBriefModal").then((mod) => ({ default: mod.PrePlayBriefModal })),
+);
+const LazyProjectPackageExportDialog = lazy(() =>
+  import("../studio/ProjectPackageExportDialog").then((mod) => ({ default: mod.ProjectPackageExportDialog })),
 );
 const LazyVideoExportModal = lazy(() =>
   import("../export/VideoExportModal").then((mod) => ({ default: mod.VideoExportModal })),
@@ -5749,29 +5753,33 @@ export function PianoPlayer({
     dialogs={<>
       {dialogs}
       {isPrePlayBriefOpen && prePlayBrief && (
-        <PrePlayBriefModal
-          pieceTitle={projectName}
-          brief={prePlayBrief}
-          onJumpToMeasure={(measureNumber) => {
-            setIsPrePlayBriefOpen(false);
-            jumpToPracticeMeasure(measureNumber);
-          }}
-          onStartPractice={() => {
-            setIsPrePlayBriefOpen(false);
-            if (viewMode !== "play_along") handleViewModeChange("play_along");
-          }}
-          onClose={() => setIsPrePlayBriefOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <LazyPrePlayBriefModal
+            pieceTitle={projectName}
+            brief={prePlayBrief}
+            onJumpToMeasure={(measureNumber) => {
+              setIsPrePlayBriefOpen(false);
+              jumpToPracticeMeasure(measureNumber);
+            }}
+            onStartPractice={() => {
+              setIsPrePlayBriefOpen(false);
+              if (viewMode !== "play_along") handleViewModeChange("play_along");
+            }}
+            onClose={() => setIsPrePlayBriefOpen(false)}
+          />
+        </Suspense>
       )}
       {isPackageExportOpen && (
-        <ProjectPackageExportDialog
-          disabled={needsReplan || !rawMidiBytes}
-          onClose={() => setIsPackageExportOpen(false)}
-          onExport={(includeSourceMusicXml) => {
-            setIsPackageExportOpen(false);
-            void handleExportPackage(includeSourceMusicXml);
-          }}
-        />
+        <Suspense fallback={null}>
+          <LazyProjectPackageExportDialog
+            disabled={needsReplan || !rawMidiBytes}
+            onClose={() => setIsPackageExportOpen(false)}
+            onExport={(includeSourceMusicXml) => {
+              setIsPackageExportOpen(false);
+              void handleExportPackage(includeSourceMusicXml);
+            }}
+          />
+        </Suspense>
       )}
       {isVideoExportOpen && (
         <Suspense fallback={null}>

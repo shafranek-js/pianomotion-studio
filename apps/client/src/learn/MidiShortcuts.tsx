@@ -456,6 +456,7 @@ export function MidiShortcuts({ lang }: { lang: string }) {
       <div className="learn-midi-shortcuts__body">
         <label className="learn-midi-shortcuts__toggle">
           <input
+            name="midi-shortcuts-enabled"
             type="checkbox"
             aria-label={text.enabled}
             checked={settings.enabled}
@@ -466,6 +467,7 @@ export function MidiShortcuts({ lang }: { lang: string }) {
         <label className="learn-midi-shortcuts__field">
           <span>{text.keyboard}</span>
           <select
+            name="midi-shortcut-keyboard-size"
             data-testid="midi-shortcut-keyboard-size"
             value={settings.preset}
             onChange={(event) => changePreset(Number(event.currentTarget.value) as ShortcutKeyboardPreset)}
@@ -480,6 +482,7 @@ export function MidiShortcuts({ lang }: { lang: string }) {
             <label key={command} className="learn-midi-shortcuts__field">
               <span>{text.key[command]}</span>
               <select
+                name={`midi-shortcut-${command}`}
                 data-testid={`midi-shortcut-${command}`}
                 value={settings.mappings[command]}
                 onChange={(event) => mapKey(command, Number(event.currentTarget.value))}
@@ -501,6 +504,7 @@ export function MidiShortcuts({ lang }: { lang: string }) {
         </div>
         <label className="learn-midi-shortcuts__toggle">
           <input
+            name="midi-shortcut-pedal-enabled"
             type="checkbox"
             aria-label={text.pedalEnabled}
             checked={settings.pedalEnabled}
@@ -513,6 +517,7 @@ export function MidiShortcuts({ lang }: { lang: string }) {
             <label className="learn-midi-shortcuts__field">
               <span>{text.pedal}</span>
               <select
+                name="midi-shortcut-pedal-controller"
                 data-testid="midi-shortcut-pedal-controller"
                 value={settings.pedalController}
                 onChange={(event) => update({ pedalController: Number(event.currentTarget.value) as ShortcutPedalController })}
@@ -525,6 +530,7 @@ export function MidiShortcuts({ lang }: { lang: string }) {
             <label className="learn-midi-shortcuts__field">
               <span>{text.pedalCommand}</span>
               <select
+                name="midi-shortcut-pedal-command"
                 data-testid="midi-shortcut-pedal-command"
                 value={settings.pedalCommand}
                 onChange={(event) => update({ pedalCommand: event.currentTarget.value as LessonShortcutCommand })}

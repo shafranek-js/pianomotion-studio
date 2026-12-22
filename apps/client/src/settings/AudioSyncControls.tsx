@@ -32,7 +32,7 @@ function Profiles({ sync, change }: { sync: AudioSync; change: (value: AudioSync
         {Object.keys(sync.offsetsMs).filter(id => id.startsWith(PROFILE_PREFIX)).map(id =>
           <option key={id} value={id}>{id.slice(PROFILE_PREFIX.length)}</option>)}
       </select>
-      <input aria-label="Profile name" placeholder="e.g. Bluetooth headphones" maxLength={MAX_PROFILE_NAME}
+      <input name="audio-sync-profile-name" aria-label="Profile name" placeholder="e.g. Bluetooth headphones" maxLength={MAX_PROFILE_NAME}
         style={{ minWidth: 0, maxWidth: "100%" }} value={name} onChange={event => setName(event.target.value)} />
       <button type="button" disabled={!available} onClick={() => save(false)}>Save as new</button>
       {selected && <>

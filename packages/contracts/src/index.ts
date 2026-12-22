@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+// Disable Zod v4 JIT before any schema is constructed so strict CSP (without
+// `unsafe-eval`) never logs a `Function("")` probe violation in DevTools.
+z.config({ jitless: true });
+
 export const SCHEMA_VERSION = 1 as const;
 export const PACKAGE_VERSION = 2 as const;
 export const TRANSPORT_LEAD_IN_SECONDS = 2;

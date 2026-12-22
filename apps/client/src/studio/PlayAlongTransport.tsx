@@ -760,6 +760,7 @@ export function PlayAlongTransport({
         {isRealtimeMode && (
           <>
             <select
+              name="play-along-speed"
               className="studio-play-along-speed-select"
               data-testid="play-along-speed-select"
               aria-label={t("playback.speed")}
@@ -998,6 +999,7 @@ export function PlayAlongTransport({
         {!fixedHand && handMode !== "both" && (
           <label style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px", color: "var(--studio-muted)", cursor: "pointer" }}>
             <input
+              name="play-along-auto-other-hand"
               type="checkbox"
               checked={autoPlayOtherHand}
               onChange={(e) => onAutoPlayOtherHandChange(e.target.checked)}

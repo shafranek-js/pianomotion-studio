@@ -338,6 +338,7 @@ export function PracticePanel({
         )}
         <label className={styles.toggleRow}>
           <input
+            name="practice-loop-enabled"
             type="checkbox"
             checked={loop?.enabled ?? false}
             disabled={!canEditLoop || (!loop?.enabled && (!loopAvailable || Boolean(activeRangeError) || Boolean(loopError)))}
@@ -380,6 +381,7 @@ export function PracticePanel({
                 {editingBookmarkId === bookmark.id ? (
                   <div className={styles.renameEditor}>
                     <input
+                      name="practice-bookmark-rename"
                       type="text"
                       value={renameDraft}
                       maxLength={MAX_BOOKMARK_NAME_LENGTH}

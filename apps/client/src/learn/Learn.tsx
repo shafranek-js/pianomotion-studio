@@ -395,6 +395,7 @@ export function Learn() {
         {folder ? <FolderOpen size={16} /> : <PackageOpen size={16} />}
         {w[folder ? 3 : 4]}
         <input
+          name={folder ? "learn-import-folder" : "learn-import-package"}
           type="file"
           disabled={busy}
           multiple={folder}
@@ -412,6 +413,7 @@ export function Learn() {
   }
   const selector = (
     <select
+      name="learn-language"
       aria-label={w[20]}
       value={lang}
       onChange={(event) =>
@@ -669,6 +671,7 @@ export function Learn() {
                       {tr(e.title)} · {e.variants.map((v) => v.bpm).join(" / ")}{" "}
                       BPM
                       <select
+                        name={`learn-preview-hand-${e.id}`}
                         aria-label={
                           tr(e.title) + " · " + handLabel(lang, e.hand)
                         }
@@ -690,6 +693,7 @@ export function Learn() {
                       </select>
                       {scores.length > 0 && (
                         <select
+                          name={`learn-preview-score-${e.id}`}
                           aria-label={"MusicXML - " + tr(e.title)}
                           value={e.score ?? ""}
                           onChange={(event) =>

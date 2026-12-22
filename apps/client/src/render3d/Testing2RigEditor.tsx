@@ -1130,6 +1130,7 @@ export function Testing2RigEditor({ onClose, presets = EMPTY_PRESETS, onLoadPres
                 <label key={axis} className={`testing2-rig-editor__coordinate-field axis-${axis.toLowerCase()}`}>
                   <span>{axis}</span>
                   <input
+                    name={`testing2-joint-coord-${axis.toLowerCase()}`}
                     aria-label={`${selectedJointDisplayName} ${axis} coordinate in millimeters`}
                     type="number"
                     inputMode="decimal"
@@ -1170,7 +1171,7 @@ export function Testing2RigEditor({ onClose, presets = EMPTY_PRESETS, onLoadPres
                 <select id="testing2-bend-finger" value={fingerToBend} disabled={isBendPreview} onChange={(event) => setFingerToBend(event.target.value as FingerId)}>
                   {Object.keys(FINGER_CHAINS).map((finger) => <option key={finger} value={finger}>{finger[0]!.toUpperCase() + finger.slice(1)}</option>)}
                 </select>
-                <label className="testing2-rig-editor__angle-field"><span>Angle</span><input type="number" min="5" max="60" step="5" value={bendDegrees} disabled={isBendPreview} onChange={(event) => {
+                <label className="testing2-rig-editor__angle-field"><span>Angle</span><input name="testing2-bend-angle" type="number" min="5" max="60" step="5" value={bendDegrees} disabled={isBendPreview} onChange={(event) => {
                   const value = Number(event.target.value);
                   if (Number.isFinite(value)) setBendDegrees(Math.max(5, Math.min(60, value)));
                 }} /><b>°</b></label>
@@ -1192,7 +1193,7 @@ export function Testing2RigEditor({ onClose, presets = EMPTY_PRESETS, onLoadPres
             {!onSavePreset && <p className="testing2-rig-editor__muted-note">Preset saving is not connected by the parent screen.</p>}
             {localPresets.length > 0 && (
               <div className="testing2-rig-editor__load-row">
-                <select aria-label="Saved rig presets" value={activePresetId} disabled={isLoadingPreset || isBendPreview} onChange={(event) => setSelectedPresetId(event.target.value)}>
+                <select name="testing2-saved-preset" aria-label="Saved rig presets" value={activePresetId} disabled={isLoadingPreset || isBendPreview} onChange={(event) => setSelectedPresetId(event.target.value)}>
                   {localPresets.map((preset) => <option key={preset.presetId} value={preset.presetId}>{preset.name}</option>)}
                 </select>
                 <button type="button" disabled={isLoadingPreset || isBendPreview || !activePresetId} title="Load as a draft; saving remains a separate action." onClick={() => void loadSelectedPreset()}>

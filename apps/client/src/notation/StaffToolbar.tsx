@@ -277,6 +277,7 @@ export function StaffToolbar({
 
       {(sourceKind === "midi" || fallbackLinear) && onTimeSignatureOverrideChange && (
         <select
+          name="staff-time-signature"
           className={styles.toolbarSelect}
           data-testid="staff-time-signature-select"
           aria-label={labels.timeSignature}
@@ -296,6 +297,7 @@ export function StaffToolbar({
 
       {(sourceKind === "midi" || fallbackLinear) && (
         <select
+          name="staff-quantization"
           className={styles.toolbarSelect}
           aria-label={labels.quantization}
           title={fallbackLinear ? sourceTitle : labels.quantization}

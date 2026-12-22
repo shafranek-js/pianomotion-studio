@@ -54,5 +54,3 @@ export {
   subscribeSettings,
   setSettingsStorage,
 } from "./settingsStore.ts";
-
-export { SettingsModal, type SettingsModalProps } from "./SettingsModal.tsx";

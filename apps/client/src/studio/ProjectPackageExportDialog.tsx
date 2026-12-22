@@ -17,7 +17,7 @@ export function ProjectPackageExportDialog({ disabled, onClose, onExport }: {
         if (!disabled) onExport(includeSourceMusicXml);
       }}>
         <label>
-          <input type="checkbox" checked={includeSourceMusicXml}
+          <input name="export-include-musicxml" type="checkbox" checked={includeSourceMusicXml}
             onChange={(event) => setIncludeSourceMusicXml(event.currentTarget.checked)} />
           {dict.notation.includeSourceMusicXml}
         </label>

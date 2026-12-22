@@ -357,6 +357,7 @@ export function StudioWorkspace({
                   <label className="studio-camera-hud__mobile-preset">
                     <span className="studio-sr-only">3D camera preset</span>
                     <select
+                      name="workspace-camera-preset"
                       aria-label="3D camera preset"
                       value={camera3DPreset}
                       onChange={(event) => {

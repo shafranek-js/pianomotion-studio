@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode, type ChangeEvent } from "react";
+import { lazy, Suspense, useMemo, type ReactNode, type ChangeEvent } from "react";
 import { checkPianoPlayability } from "@handthesia/engine-ts";
 import type { M1AnalyzeMidiResult, M1KeyStyle } from "@handthesia/contracts";
 import type { PianistProfile } from "../profiles";
@@ -13,7 +13,11 @@ import type { InspectorTab } from "./types";
 import styles from "./StudioInspector.module.css";
 import { DiagnosticLogControls } from "../diagnostics/DiagnosticLogControls";
 import { formatDisplaySourceName } from "../melodies/catalog";
-import { RiggedPoseEditorPanel, type RiggedPoseEditorPanelProps } from "./RiggedPoseEditorPanel";
+import type { RiggedPoseEditorPanelProps } from "./RiggedPoseEditorPanel";
+
+const LazyRiggedPoseEditorPanel = lazy(() =>
+  import("./RiggedPoseEditorPanel").then((mod) => ({ default: mod.RiggedPoseEditorPanel })),
+);
 import { STAFF_QUANTIZATION_OPTIONS, type StaffQuantizationMode } from "../notation/staffNotationBuilder";
 import type { AccompanimentTrackInfo } from "../audio/accompaniment";
 import type { WebMidiInputStatus } from "../midi";
@@ -212,7 +216,11 @@ export function StudioInspector(props: StudioInspectorProps) {
         </div>
       )}
       <p className={styles.hint}>{dict.inspector.sceneHint}</p>
-      {props.poseEditor && <RiggedPoseEditorPanel {...props.poseEditor} />}
+      {props.poseEditor && (
+        <Suspense fallback={null}>
+          <LazyRiggedPoseEditorPanel {...props.poseEditor} />
+        </Suspense>
+      )}
     </section>
   );
 
@@ -239,7 +247,7 @@ export function StudioInspector(props: StudioInspectorProps) {
         <section className={styles.stageAppearance} aria-label="Acoustics">
           <label className={styles.checkboxRow}>
             <span>Concert Hall</span>
-            <input type="checkbox" checked={props.settings.hallEnabled}
+            <input name="studio-hall-enabled" type="checkbox" checked={props.settings.hallEnabled}
               onChange={event => props.onHallChange?.({ hallEnabled: event.currentTarget.checked })} />
           </label>
           {(["pianoHall", "backingHall"] as const).map(key => {
@@ -248,7 +256,7 @@ export function StudioInspector(props: StudioInspectorProps) {
             return (
               <label key={key} className={styles.field}>
                 <span className={styles.rangeHeading}><span>{label}</span><output>{percent}%</output></span>
-                <input type="range" min={0} max={100} value={percent} aria-label={label}
+                <input name={`studio-hall-${key}`} type="range" min={0} max={100} value={percent} aria-label={label}
                   disabled={!props.settings.hallEnabled}
                   onChange={event => props.onHallChange?.({ [key]: event.currentTarget.valueAsNumber / 100 })} />
               </label>
@@ -261,7 +269,7 @@ export function StudioInspector(props: StudioInspectorProps) {
           <h3 className={styles.subheading}>Project piano playback</h3>
           <label className={styles.field}>
             <span>Hammer voicing</span>
-            <select aria-label="Project hammer voicing"
+            <select name="studio-project-hammer-voicing" aria-label="Project hammer voicing"
               value={props.playbackOverrides?.hammerVoicing ?? "global"}
               onChange={event => props.onPlaybackOverridesChange?.({
                 hammerVoicing: event.currentTarget.value === "global" ? undefined : event.currentTarget.value as AppSettings["hammerVoicing"],
@@ -275,7 +283,7 @@ export function StudioInspector(props: StudioInspectorProps) {
           </label>
           <label className={styles.field}>
             <span>Continuous sustain pedal</span>
-            <select aria-label="Project continuous sustain pedal"
+            <select name="studio-project-continuous-pedal" aria-label="Project continuous sustain pedal"
               value={props.playbackOverrides?.continuousPedal === undefined
                 ? "global" : props.playbackOverrides.continuousPedal ? "on" : "off"}
               onChange={event => props.onPlaybackOverridesChange?.({

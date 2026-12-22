@@ -494,6 +494,7 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
               <div style={{ display: "flex", gap: "1.5rem", flexWrap: "wrap", marginTop: "0.2rem" }}>
                 <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.82rem", cursor: "pointer" }}>
                   <input
+                    name="settings-show-finger-labels"
                     type="checkbox"
                     checked={settings.showFingerLabels}
                     onChange={(e) => handleChange("showFingerLabels", e.target.checked)}
@@ -504,6 +505,7 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
 
                 <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.82rem", cursor: "pointer" }}>
                   <input
+                    name="settings-show-note-names"
                     type="checkbox"
                     checked={settings.showNoteNames}
                     onChange={(e) => handleChange("showNoteNames", e.target.checked)}
@@ -761,6 +763,7 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
                       <Upload size={13} aria-hidden="true" />
                       {sfUploading ? "Importing SoundFont..." : dict.settings.uploadSoundfont}
                       <input
+                        name="settings-soundfont-upload"
                         type="file"
                         accept=".sf2,.sf3"
                         disabled={sfUploading}
@@ -862,6 +865,7 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
                   <span style={{ color: "var(--mint, #a9d3bb)" }}>{settings.leadInSeconds.toFixed(1)} s</span>
                 </div>
                 <input
+                  name="settings-lead-in-seconds"
                   type="range"
                   min={-2.0}
                   max={0.0}
@@ -1001,6 +1005,7 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
             <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
               <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.82rem", cursor: "pointer" }}>
                 <input
+                  name="settings-show-fps-overlay"
                   type="checkbox"
                   checked={settings.showFpsOverlay}
                   onChange={(e) => handleChange("showFpsOverlay", e.target.checked)}

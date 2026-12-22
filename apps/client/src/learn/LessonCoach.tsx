@@ -332,6 +332,7 @@ export const LessonCoach = forwardRef<LessonCoachHandle, LessonCoachProps>(
             <strong>{labels.adaptive}</strong>
             <label>
               <input
+                name="coach-adaptive-enabled"
                 type="checkbox"
                 checked={state.adaptive.enabled}
                 disabled={!!state.activeStep}
@@ -345,6 +346,7 @@ export const LessonCoach = forwardRef<LessonCoachHandle, LessonCoachProps>(
             <label>
               {labels.start}
               <input
+                name="coach-adaptive-start-bpm"
                 aria-label={labels.start}
                 type="number"
                 min={bounds.min}
@@ -362,6 +364,7 @@ export const LessonCoach = forwardRef<LessonCoachHandle, LessonCoachProps>(
             <label>
               {labels.goal}
               <input
+                name="coach-adaptive-goal-bpm"
                 aria-label={labels.goal}
                 type="number"
                 min={state.adaptive.startBpm}

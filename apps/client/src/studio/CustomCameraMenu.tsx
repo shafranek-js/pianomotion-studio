@@ -211,6 +211,7 @@ export function CustomCameraMenu({
             <form className="studio-custom-camera__form" onSubmit={handleSaveSubmit}>
               <input
                 ref={inputRef}
+                name="custom-camera-new-name"
                 type="text"
                 className="studio-custom-camera__input"
                 value={draftName}
@@ -259,6 +260,7 @@ export function CustomCameraMenu({
                         <div className="studio-custom-camera__edit-row">
                           <input
                             ref={renameInputRef}
+                            name="custom-camera-rename"
                             type="text"
                             className="studio-custom-camera__input"
                             value={editingName}

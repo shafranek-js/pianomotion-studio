@@ -1082,7 +1082,7 @@ export function BuiltinMelodiesDialog({ open, onClose, onChoose, onChooseLocal, 
                 )}
               </>
             )}
-            <input ref={setFolderInputRef} className={styles.fileInput} type="file" multiple aria-label={strings.connectFolder} onChange={handleFileInput} />
+            <input ref={setFolderInputRef} name="melodies-local-folder" className={styles.fileInput} type="file" multiple aria-label={strings.connectFolder} onChange={handleFileInput} />
           </div>
         </div>
 

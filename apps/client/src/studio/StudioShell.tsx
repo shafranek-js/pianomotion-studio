@@ -847,6 +847,7 @@ export function StudioShell(props: StudioShellProps) {
               <label className="studio-camera-hud__mobile-preset">
                 <span className="studio-sr-only">3D camera preset</span>
                 <select
+                  name="studio-mobile-camera-preset"
                   aria-label="3D camera preset"
                   value={activeCustomCameraId ? `custom:${activeCustomCameraId}` : camera3DPreset}
                   onChange={(event) => {

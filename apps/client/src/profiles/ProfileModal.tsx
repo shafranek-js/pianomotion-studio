@@ -653,6 +653,7 @@ export function ProfileModal({ isOpen, onClose, onProfileChanged, presentation =
                       </span>
                     </div>
                     <input
+                      name="profile-wrist-height"
                       type="range"
                       aria-label={dict.pianist.wristHeight}
                       min={0.5}
@@ -693,6 +694,7 @@ export function ProfileModal({ isOpen, onClose, onProfileChanged, presentation =
                           </span>
                         </div>
                         <input
+                          name={`profile-palm-${bone.name}`}
                           type="range"
                           aria-label={`${fingerName} ${dict.pianist.palmWidth} (${bone.name})`}
                           min={bone.min}
@@ -748,6 +750,7 @@ export function ProfileModal({ isOpen, onClose, onProfileChanged, presentation =
                           </span>
                         </div>
                         <input
+                          name={`profile-finger-${bone.name}`}
                           type="range"
                           aria-label={`${fingerName} ${bone.kindName} (${bone.name})`}
                           min={bone.min}
@@ -810,6 +813,7 @@ export function ProfileModal({ isOpen, onClose, onProfileChanged, presentation =
                           </span>
                         </div>
                         <input
+                          name={`profile-slider-${slider.id}`}
                           type="range"
                           aria-label={labelText}
                           min={slider.min}
@@ -911,6 +915,7 @@ export function ProfileModal({ isOpen, onClose, onProfileChanged, presentation =
                 >
                   Choose JSON File
                   <input
+                    name="profile-import-json"
                     type="file"
                     accept=".json,application/json"
                     onChange={handleImportFile}

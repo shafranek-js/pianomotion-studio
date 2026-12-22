@@ -1,3 +1,4 @@
+import path from "node:path";
 import { test, expect } from "@playwright/test";
 
 async function installLessonMidi(page: import("@playwright/test").Page) {
@@ -474,4 +475,95 @@ test("Learn migrates legacy BPM attempts only once and keeps manual completion s
       };
     }))).toEqual([3,2,true,4]);
   }
+});
+
+test("Learn defaults to Top Down, remembers Learn camera, and preserves 40 to 60 BPM count-in", async ({
+  page,
+}) => {
+  test.setTimeout(240000);
+  await page.clock.install();
+  // Seed non-default studio layout prefs that previously caused measures to rebuild and abort count-in.
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "studio.layout.v1",
+      JSON.stringify({
+        staffFingeringMode: "all",
+        staffQuantization: "sixteenth",
+      }),
+    );
+  });
+  await installLessonMidi(page);
+  await page.goto("/");
+
+  const learnBtn = page.getByRole("button", { name: "Learn", exact: true }).first();
+  await learnBtn.click({ timeout: 120000 });
+  const catalog = page.locator("dialog.learn");
+  await catalog.getByText("Download", { exact: true }).click();
+  await catalog.locator(".learn-entry").first().click({ timeout: 60000 });
+
+  const panel = page.locator("aside.learn-panel");
+  await expect(panel).toBeVisible({ timeout: 60000 });
+
+  // Learn should default to Top Down in 3D.
+  const hud = page.getByTestId("studio-header-camera-hud");
+  const presetGroup = hud.locator(".studio-camera-hud__preset-group");
+  const topDownBtn = presetGroup.getByRole("button", { name: /Top Down/i });
+  await expect(topDownBtn).toHaveAttribute("aria-pressed", "true", { timeout: 30000 });
+
+  // Switch camera inside Learn to Overhead; it should persist across BPM switches.
+  const overheadBtn = presetGroup.getByRole("button", { name: /Overhead/i });
+  await overheadBtn.click();
+  await expect(overheadBtn).toHaveAttribute("aria-pressed", "true");
+
+  // Connect MIDI and start Perform (40 BPM), then switch to 60 BPM.
+  await panel.locator(".learn-connect").click();
+  await expect(panel.locator(".learn-connect")).toHaveCount(0);
+
+  const epoch = new Date(await page.evaluate(() => Date.now()));
+  await page.clock.pauseAt(new Date(epoch.getTime() + 2000));
+
+  await panel.getByRole("button", { name: "Perform", exact: true }).click();
+  const rt = page.getByTestId("play-along-realtime-status");
+  await expect(rt).toHaveClass(/count-in/);
+
+  await panel.getByRole("button", { name: "60 BPM", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "60 BPM", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+    { timeout: 60000 },
+  );
+  // Camera preference inside Learn stays Overhead after tempo reload.
+  await expect(overheadBtn).toHaveAttribute("aria-pressed", "true");
+
+  // Count-in must stay active past beat 1 (1500ms = 1.5 beats at 60 BPM).
+  await expect(rt).toHaveClass(/count-in/);
+  await page.clock.fastForward(1500);
+  await expect(rt).toHaveClass(/count-in/);
+
+  // Reset Learn default camera returns to Top Down.
+  await page.clock.resume();
+  await page.getByRole("button", { name: "Custom views", exact: true }).click();
+  await page.getByTestId("custom-camera-reset-learn-btn").click();
+  await expect(topDownBtn).toHaveAttribute("aria-pressed", "true");
+});
+
+test("Course Builder creates and installs a custom .pmcourse into Learn", async ({ page }) => {
+  test.setTimeout(180000);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Learn", exact: true }).first().click({ timeout: 120000 });
+  const dialog = page.locator("dialog.learn");
+  await expect(dialog).toBeVisible();
+
+  await dialog.getByTestId("learn-create-course-btn").click();
+  const builder = dialog.getByTestId("learn-course-builder");
+  await expect(builder).toBeVisible();
+
+  await builder.locator("#course-builder-title").fill("E2E Custom Course");
+  const midiFixture = path.resolve(process.cwd(), "tests/fixtures/midi/tracked-demo-song.mid");
+  await builder.locator('input[name="exercise-midi-0-0"]').setInputFiles(midiFixture);
+
+  await builder.getByTestId("course-builder-install-btn").click();
+  await expect(builder).toHaveCount(0, { timeout: 30000 });
+  await expect(dialog).toContainText("E2E Custom Course");
+  await expect(dialog.locator(".learn-entry").first()).toBeVisible();
 });

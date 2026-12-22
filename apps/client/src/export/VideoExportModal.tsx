@@ -608,7 +608,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
                 </select>
               </label>
               {loudness === "custom" && <label>Gain · {gainDb} dB
-                <input type="range" min={-60} max={12} step={0.5} disabled={isRunning}
+                <input name="export-gain-db" type="range" min={-60} max={12} step={0.5} disabled={isRunning}
                   value={gainDb} onChange={e => setGainDb(Number(e.target.value))} />
                 <small>Unnormalized audio may clip.</small>
               </label>}

@@ -67,6 +67,7 @@ export function RepeatControls({
     <div className="repeat-controls" lang={lang}>
       <label className="repeat-controls__option">
         <input
+          name="learn-auto-repeat"
           type="checkbox"
           aria-label={text.autoRepeat}
           checked={autoRepeat}
@@ -76,6 +77,7 @@ export function RepeatControls({
       </label>
       <label className="repeat-controls__option">
         <input
+          name="learn-sound-cues"
           type="checkbox"
           aria-label={text.soundCues}
           checked={soundCues}
