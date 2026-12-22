@@ -542,6 +542,7 @@ export function PianoPlayer({
     const raw = sourceMusicXml ?? initialSession?.sourceMusicXml;
     return typeof raw === "string" && raw.length > 0 ? raw : undefined;
   }, [sourceMusicXml, initialSession?.sourceMusicXml]);
+  const defaultCameraPreset: Camera3DPreset = lessonMode ? "top_down" : "concert";
   const latestStateRef = useRef({
     playbackOverrides: initialSession?.playbackOverrides,
     analysis: result,
@@ -556,7 +557,7 @@ export function PianoPlayer({
     viewMode: normalizeStudioView(initialViewMode ?? initialSession?.viewMode),
     sceneView: {
       dimension: initialSession?.sceneView?.dimension ?? "3d",
-      cameraPreset: initialSession?.sceneView?.cameraPreset ?? "concert",
+      cameraPreset: initialSession?.sceneView?.cameraPreset ?? defaultCameraPreset,
       ...(initialSession?.sceneView?.customCameraId ? { customCameraId: initialSession.sceneView.customCameraId } : {}),
       ...(initialSession?.sceneView?.customCamera ? { customCamera: initialSession.sceneView.customCamera } : {}),
     } as {
@@ -814,7 +815,7 @@ export function PianoPlayer({
     liveWorkspaceHeightPx?: number;
   } | null>(null);
   const [is3DView, setIs3DView] = useState(initialSession?.sceneView?.dimension !== "2d");
-  const [camera3DPreset, setCamera3DPreset] = useState<Camera3DPreset>(initialSession?.sceneView?.cameraPreset ?? "concert");
+  const [camera3DPreset, setCamera3DPreset] = useState<Camera3DPreset>(initialSession?.sceneView?.cameraPreset ?? defaultCameraPreset);
   const [activeCustomCameraId, setActiveCustomCameraId] = useState<string | null>(() => {
     const savedId = initialSession?.sceneView?.customCameraId;
     if (savedId && settingsAtStart.customCameraViews.some((view) => view.id === savedId)) {
