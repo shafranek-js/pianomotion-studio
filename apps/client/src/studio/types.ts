@@ -89,6 +89,9 @@ export interface StudioShellProps {
   onUpdateCustomCameraView?: (id: string) => void;
   onRenameCustomCameraView?: (id: string, name: string) => void;
   onDeleteCustomCameraView?: (id: string) => void;
+  autoFitActiveKeys?: boolean;
+  onToggleAutoFitActiveKeys?: (enabled: boolean) => void;
+  onResetLearnCamera?: () => void;
   status: StudioStatus;
   busy?: boolean;
   /** Focus is unavailable while a workspace interaction needs visible editing controls. */

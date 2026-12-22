@@ -101,6 +101,12 @@ export const de: TranslationDictionary = {
     renameCustomView: "Ansicht umbenennen",
     customViewLimitReached: "Maximal {max} eigene Ansichten erreicht.",
     customViewDefaultPrefix: "Ansicht",
+    fitActiveKeys: "Gespielte Tasten fokussieren",
+    fitActiveKeysShort: "Fokus",
+    fitActiveKeysHint: "3D-Kamera auf den gespielten Tonumfang heranzoomen",
+    resetToTopDown: "Learn-Standard zurücksetzen (Top Down)",
+    exportCameraAngle: "3D-Kamerawinkel",
+    exportCameraCurrent: "Aktuelle Ansicht",
   },
   playback: {
     play: "Wiedergabe",

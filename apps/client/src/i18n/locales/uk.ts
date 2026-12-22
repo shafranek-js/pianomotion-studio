@@ -101,6 +101,12 @@ export const uk: TranslationDictionary = {
     renameCustomView: "Перейменувати ракурс",
     customViewLimitReached: "Досягнуто максимум ({max}) власних ракурсів.",
     customViewDefaultPrefix: "Ракурс",
+    fitActiveKeys: "Наблизити робочі клавіші",
+    fitActiveKeysShort: "Фокус",
+    fitActiveKeysHint: "Наблизити 3D-камеру до октав, які граються у цій вправі",
+    resetToTopDown: "Скинути до Top Down (Learn)",
+    exportCameraAngle: "Ракурс 3D-камери",
+    exportCameraCurrent: "Поточний ракурс",
   },
   playback: {
     play: "Відтворити",

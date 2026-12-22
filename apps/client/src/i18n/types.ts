@@ -105,6 +105,12 @@ export interface ViewsTranslations {
   renameCustomView: string;
   customViewLimitReached: string;
   customViewDefaultPrefix: string;
+  fitActiveKeys: string;
+  fitActiveKeysShort: string;
+  fitActiveKeysHint: string;
+  resetToTopDown: string;
+  exportCameraAngle: string;
+  exportCameraCurrent: string;
 }
 
 export interface PlaybackTranslations {

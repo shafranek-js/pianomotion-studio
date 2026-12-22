@@ -3,7 +3,13 @@ import { DEFAULT_AUDIO_SYNC, sanitizeAudioSync, type AudioSync } from "../audio/
 import { BUILTIN_SOUNDFONT_ID } from "../audio/soundfont/builtinSoundfont.ts";
 import { HammerVoicingSchema, M1KeyStyleSchema, type HammerVoicing, type M1KeyStyle, type PlaybackOverrides } from "@handthesia/contracts";
 import { normalizeStageAppearance, type StageAppearance } from "./stageAppearance";
-import { normalizeCustomCameraViews, type CustomCameraView } from "./customCameraViews.ts";
+import {
+  DEFAULT_LEARN_CAMERA_VIEW,
+  normalizeCustomCameraViews,
+  normalizeLearnCameraView,
+  type CustomCameraView,
+  type LearnCameraPreference,
+} from "./customCameraViews.ts";
 
 export const SETTINGS_STORAGE_KEY = "handthesia:settings";
 export const MIN_UI_SCALE = 0.75;
@@ -148,6 +154,10 @@ export interface Settings {
   micLatencyOffsetMs?: number;
   /** User-saved custom 3D camera views. */
   customCameraViews: CustomCameraView[];
+  /** Preferred 3D camera view remembered across Learn exercises and tempos. */
+  learnCameraView: LearnCameraPreference;
+  /** Automatically frame the 3D camera horizontally around the active piece's played keys. */
+  autoFitActiveKeys: boolean;
 }
 export type AppSettings = Settings;
 
@@ -204,6 +214,8 @@ export const SettingsSchema = z.object({
   micLatencyCompensationMs: z.number().int().min(MIN_MIC_LATENCY_COMP_MS).max(MAX_MIC_LATENCY_COMP_MS).default(DEFAULT_MIC_LATENCY_COMP_MS),
   micLatencyOffsetMs: z.number().int().min(MIN_MIC_LATENCY_OFFSET_MS).max(MAX_MIC_LATENCY_OFFSET_MS).default(DEFAULT_MIC_LATENCY_OFFSET_MS),
   customCameraViews: z.unknown().transform(normalizeCustomCameraViews).default([]),
+  learnCameraView: z.unknown().transform((value) => normalizeLearnCameraView(value, [])).default(() => ({ ...DEFAULT_LEARN_CAMERA_VIEW })),
+  autoFitActiveKeys: z.boolean().default(false),
 });
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -244,6 +256,8 @@ export const DEFAULT_SETTINGS: Settings = {
   micLatencyCompensationMs: DEFAULT_MIC_LATENCY_COMP_MS,
   micLatencyOffsetMs: DEFAULT_MIC_LATENCY_OFFSET_MS,
   customCameraViews: [],
+  learnCameraView: { ...DEFAULT_LEARN_CAMERA_VIEW },
+  autoFitActiveKeys: false,
 };
 
 export type SettingsListener = (settings: Settings) => void;
@@ -253,7 +267,13 @@ export type SettingsListener = (settings: Settings) => void;
  */
 export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
   if (!input || typeof input !== "object") {
-    return { ...DEFAULT_SETTINGS, stageAppearance: normalizeStageAppearance(undefined), customCameraViews: [] };
+    return {
+      ...DEFAULT_SETTINGS,
+      stageAppearance: normalizeStageAppearance(undefined),
+      customCameraViews: [],
+      learnCameraView: { ...DEFAULT_LEARN_CAMERA_VIEW },
+      autoFitActiveKeys: false,
+    };
   }
   const raw = input as Partial<Settings>;
 
@@ -372,6 +392,9 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
     raw.micEngine === "ai" || raw.micEngine === "dsp" ? raw.micEngine : "dsp";
   const migrationBaseLatencyMs =
     micEngine === "ai" ? DEFAULT_MIC_LATENCY_AI_MS : DEFAULT_MIC_LATENCY_DSP_MS;
+  const customCameraViews = normalizeCustomCameraViews(raw.customCameraViews);
+  const learnCameraView = normalizeLearnCameraView(raw.learnCameraView, customCameraViews);
+  const autoFitActiveKeys = raw.autoFitActiveKeys === true;
 
   return {
     stageAppearance: normalizeStageAppearance(raw.stageAppearance),
@@ -428,6 +451,8 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
               Math.max(MIN_MIC_LATENCY_OFFSET_MS, Math.round(raw.micLatencyCompensationMs - migrationBaseLatencyMs)),
             )
           : DEFAULT_MIC_LATENCY_OFFSET_MS,
-    customCameraViews: normalizeCustomCameraViews(raw.customCameraViews),
+    customCameraViews,
+    learnCameraView,
+    autoFitActiveKeys,
   };
 }

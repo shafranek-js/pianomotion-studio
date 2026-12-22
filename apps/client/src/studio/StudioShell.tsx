@@ -21,6 +21,7 @@ import {
   FolderOpen,
   Keyboard,
   LoaderCircle,
+  Maximize2,
   PanelLeft,
   PanelRight,
   Pin,
@@ -104,6 +105,9 @@ export function StudioShell(props: StudioShellProps) {
     onUpdateCustomCameraView,
     onRenameCustomCameraView,
     onDeleteCustomCameraView,
+    autoFitActiveKeys = false,
+    onToggleAutoFitActiveKeys,
+    onResetLearnCamera,
     status,
     busy = false,
     focusModeDisabled = false,
@@ -813,6 +817,20 @@ export function StudioShell(props: StudioShellProps) {
                 })}
               </div>
             )}
+            {is3DView && onToggleAutoFitActiveKeys && (
+              <button
+                type="button"
+                className={`studio-camera-hud__btn studio-camera-hud__autofit-btn ${autoFitActiveKeys && !activeCustomCameraId ? "is-active" : ""}`}
+                aria-pressed={Boolean(autoFitActiveKeys && !activeCustomCameraId)}
+                onClick={() => onToggleAutoFitActiveKeys(!autoFitActiveKeys)}
+                title={dict.views.fitActiveKeysHint}
+                aria-label={dict.views.fitActiveKeys}
+                data-testid="studio-autofit-keys-toggle"
+              >
+                <Maximize2 size={12} aria-hidden="true" />
+                <span className="studio-camera-hud__btn-full">{dict.views.fitActiveKeysShort}</span>
+              </button>
+            )}
             {is3DView && onSaveCustomCameraView && onSelectCustomCameraView && (
               <CustomCameraMenu
                 views={customCameraViews}
@@ -822,6 +840,7 @@ export function StudioShell(props: StudioShellProps) {
                 onUpdate={onUpdateCustomCameraView}
                 onRename={onRenameCustomCameraView}
                 onDelete={onDeleteCustomCameraView}
+                onResetDefault={onResetLearnCamera}
               />
             )}
             {is3DView && onCamera3DPresetChange && (

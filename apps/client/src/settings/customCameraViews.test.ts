@@ -94,5 +94,25 @@ describe("customCameraViews", () => {
 
     const empty = sanitizeSettings({});
     expect(empty.customCameraViews).toEqual([]);
+    expect(empty.learnCameraView).toEqual({ preset: "top_down", customCameraId: null });
+    expect(empty.autoFitActiveKeys).toBe(false);
+  });
+
+  it("persists learnCameraView and autoFitActiveKeys and falls back when a custom view is deleted", () => {
+    const entry = { id: "cam-rh", name: "Right Hand", view: VALID_VIEW };
+    const withCustom = sanitizeSettings({
+      customCameraViews: [entry],
+      learnCameraView: { preset: "concert", customCameraId: "cam-rh" },
+      autoFitActiveKeys: true,
+    });
+    expect(withCustom.learnCameraView).toEqual({ preset: "top_down", customCameraId: "cam-rh" });
+    expect(withCustom.autoFitActiveKeys).toBe(true);
+
+    // If the referenced custom view no longer exists, customCameraId clears cleanly.
+    const deletedCustom = sanitizeSettings({
+      customCameraViews: [],
+      learnCameraView: { preset: "overhead", customCameraId: "cam-rh" },
+    });
+    expect(deletedCustom.learnCameraView).toEqual({ preset: "overhead", customCameraId: null });
   });
 });

@@ -23,7 +23,7 @@ import {
 } from "./handRigBuilder";
 import { chooseImprovedHandExportLod, chooseImprovedHandLod, isDetailedHandModel, usesImprovedHandMotion, type HandModelDiagnosticsSnapshot, type HandModelId } from "./improvedHandRuntime";
 import { IMPROVED_HAND_CONTACT_RELEASE_SECONDS, KEY_RELEASE_DURATION_SECONDS, computeKeyDepressionWeight, populateHandContactTargets, type ImprovedHandContactTarget } from "./improvedHandContact";
-import { Keyboard3DView } from "./keyboard3dView";
+import { getKeyWorldXBounds, Keyboard3DView, type ActiveKeysXBounds } from "./keyboard3dView";
 import { PianoStage3D, type PianoStageDiagnostics } from "./pianoStage3d";
 import {
   RiggedExperimentalHand,
@@ -139,6 +139,7 @@ export function calculatePianoCameraFit(
   preferredDistance: number,
   fitToKeyboard = true,
   topDownTight = false,
+  targetHalfWidthIn?: number,
 ): PianoCameraFit {
   const aspect = Math.max(0.1, width) / Math.max(0.1, height);
   if (!fitToKeyboard) {
@@ -154,12 +155,17 @@ export function calculatePianoCameraFit(
   // Full 88-key piano keyboard width is 48 inches (±24 in from center).
   // Angled presets add front-key depth margin; a straight top-down camera lies
   // perpendicular to the key plane and frames the full 88-key span edge-to-edge.
-  const halfWidthWithMargin = (KEYBOARD_WIDTH_IN * 0.5 + 1.2) * (topDownTight ? 1.02 : 1.08);
+  const baseHalfWidth = targetHalfWidthIn !== undefined
+    ? Math.max(2, targetHalfWidthIn)
+    : KEYBOARD_WIDTH_IN * 0.5 + 1.2;
+  const halfWidthWithMargin = baseHalfWidth * (topDownTight ? 1.02 : 1.08);
   const frontKeyDepthOffset = topDownTight ? 0 : 3.5;
 
   const halfHorizontalFov = Math.tan((fov * Math.PI) / 360) * aspect;
   const minDistance = halfWidthWithMargin / Math.max(1e-4, halfHorizontalFov) + frontKeyDepthOffset;
-  const distance = Math.max(preferredDistance, minDistance);
+  const distance = targetHalfWidthIn !== undefined
+    ? Math.max(12, minDistance)
+    : Math.max(preferredDistance, minDistance);
   return { fov, distance };
 }
 
@@ -448,6 +454,7 @@ export class PianoScene3D {
   private onPianoKeyUp?: (pitch: number) => void;
   private currentPreset: Camera3DPreset = "concert";
   private customCameraView: Camera3DViewState | null = null;
+  private autoFitActiveKeys = false;
   private presetCameraDistance = 0;
   private lastViewportFitDistance: number | null = null;
   private keyboardFocusActive = false;
@@ -701,10 +708,24 @@ export class PianoScene3D {
       Math.abs(currentDistance - this.lastViewportFitDistance) < 0.05;
     const preferredDistance = alreadyFitted ? this.presetCameraDistance : currentDistance;
     const isTopDown = this.currentPreset === "top_down";
-    const fitToKeyboard = this.keyboardFocusActive || this.currentPreset === "concert" || this.currentPreset === "overhead" || isTopDown;
+    const activeBounds = this.getActiveKeysBounds();
+    const fitToKeyboard =
+      this.keyboardFocusActive ||
+      activeBounds !== null ||
+      this.currentPreset === "concert" ||
+      this.currentPreset === "overhead" ||
+      isTopDown;
     const fit = this.keyboardFocusActive
       ? calculateKeyboardFocusCameraFit(width, height, baseFov, preferredDistance, direction, target)
-      : calculatePianoCameraFit(width, height, baseFov, preferredDistance, fitToKeyboard, isTopDown);
+      : calculatePianoCameraFit(
+          width,
+          height,
+          baseFov,
+          preferredDistance,
+          fitToKeyboard,
+          isTopDown,
+          activeBounds?.halfWidth,
+        );
     this.camera.position.copy(target).addScaledVector(direction, fit.distance);
     this.camera.fov = fit.fov;
     this.camera.updateProjectionMatrix();
@@ -744,6 +765,27 @@ export class PianoScene3D {
     return this.canvas.style.display !== "none";
   }
 
+  private getActiveKeysBounds(): ActiveKeysXBounds | null {
+    if (!this.autoFitActiveKeys || this.notes.length === 0) return null;
+    const filtered = this.lessonHand === "both"
+      ? this.notes
+      : this.notes.filter((note) => note.hand === this.lessonHand);
+    const source = filtered.length > 0 ? filtered : this.notes;
+    return getKeyWorldXBounds(source.map((note) => note.pitch));
+  }
+
+  public setAutoFitActiveKeys(enabled: boolean): void {
+    if (this.autoFitActiveKeys === enabled) return;
+    this.autoFitActiveKeys = enabled;
+    if (!this.isDestroyed && !this.customCameraView) {
+      this.setCameraPreset(this.currentPreset);
+    }
+  }
+
+  public isAutoFitActiveKeys(): boolean {
+    return this.autoFitActiveKeys;
+  }
+
   public setCameraPreset(preset: Camera3DPreset): void {
     const keepKeyboardFocus = this.keyboardFocusActive && !this.fixedViewport;
     if (keepKeyboardFocus) {
@@ -753,8 +795,10 @@ export class PianoScene3D {
     this.currentPreset = preset;
     this.customCameraView = null;
     const cfg = CAMERA_PRESETS[preset];
-    this.camera.position.set(...cfg.position);
-    this.cameraTarget.set(...cfg.target);
+    const bounds = this.getActiveKeysBounds();
+    const shiftX = bounds ? bounds.centerX : 0;
+    this.camera.position.set(cfg.position[0] + shiftX, cfg.position[1], cfg.position[2]);
+    this.cameraTarget.set(cfg.target[0] + shiftX, cfg.target[1], cfg.target[2]);
     this.controls?.target.copy(this.cameraTarget);
     this.presetCameraDistance = this.camera.position.distanceTo(this.cameraTarget);
     this.lastViewportFitDistance = null;
@@ -914,6 +958,9 @@ export class PianoScene3D {
     this.notes = song ? [...song.notes] : [];
     this.fallingNotes3D.setNotes(this.notes);
     this.rebuildActiveNoteSourceIndex();
+    if (this.autoFitActiveKeys && !this.customCameraView) {
+      this.setCameraPreset(this.currentPreset);
+    }
     this.update(this.currentTransportTime, this.lastActiveNotes);
   }
 
@@ -921,6 +968,9 @@ export class PianoScene3D {
     this.notes = [...notes];
     this.fallingNotes3D.setNotes(this.notes);
     this.rebuildActiveNoteSourceIndex();
+    if (this.autoFitActiveKeys && !this.customCameraView) {
+      this.setCameraPreset(this.currentPreset);
+    }
     this.update(this.currentTransportTime, this.lastActiveNotes);
   }
 
@@ -956,6 +1006,9 @@ export class PianoScene3D {
     } else if (hand === "right") {
       this.leftHandContactTargets.length = 0;
       this.leftHand3D.clear();
+    }
+    if (this.autoFitActiveKeys && !this.customCameraView) {
+      this.setCameraPreset(this.currentPreset);
     }
     this.update(this.currentTransportTime, this.lastActiveNotes);
   }

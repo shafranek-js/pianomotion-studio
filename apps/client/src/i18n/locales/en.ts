@@ -101,6 +101,12 @@ export const en: TranslationDictionary = {
     renameCustomView: "Rename view",
     customViewLimitReached: "Maximum of {max} custom views reached.",
     customViewDefaultPrefix: "View",
+    fitActiveKeys: "Fit played keys",
+    fitActiveKeysShort: "Fit",
+    fitActiveKeysHint: "Zoom 3D camera onto the played octaves of this piece",
+    resetToTopDown: "Reset Learn default (Top Down)",
+    exportCameraAngle: "3D Camera Angle",
+    exportCameraCurrent: "Current viewport angle",
   },
   playback: {
     play: "Play",

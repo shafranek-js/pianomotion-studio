@@ -17,6 +17,8 @@ import type {
   VideoExportProgress,
 } from "./types";
 import { useI18n } from "../i18n";
+import { CAMERA_PRESETS } from "../studio/types";
+import type { Camera3DPreset } from "../render";
 
 export interface VideoExportModalProps {
   isOpen: boolean;
@@ -45,6 +47,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
   const audioFormat = encoding === "flac24" ? "flac" : "wav";
   const audioBits = encoding === "wav16" ? 16 : 24;
   const [exportSpeed, setExportSpeed] = useState(1);
+  const [cameraSelection, setCameraSelection] = useState<string>("live");
   const directSave = audioOnly && (dataSource?.document.durationSeconds ?? 0) / exportSpeed >= 60 &&
     typeof window !== "undefined" && "showSaveFilePicker" in window;
   const [includeAudio, setIncludeAudio] = useState(true);
@@ -76,6 +79,7 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
   useEffect(() => {
     if (isOpen) {
       setAudioSource(hasLune ? "lune" : hasSoundFont ? "soundfont" : hasRecording ? "recording" : "synth");
+      setCameraSelection("live");
     }
   }, [isOpen, hasRecording, hasSoundFont, hasLune]);
 
@@ -189,13 +193,43 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
       audioSource: audioOnly || includeAudio ? audioSource : "none",
     };
 
+    const customViews = dataSource.settings.customCameraViews ?? [];
+    let effectiveDataSource = dataSource;
+    if (!audioOnly && dataSource.sceneView?.dimension === "3d" && cameraSelection !== "live") {
+      if (cameraSelection.startsWith("custom:")) {
+        const customId = cameraSelection.slice(7);
+        const matched = customViews.find((view) => view.id === customId);
+        if (matched) {
+          effectiveDataSource = {
+            ...dataSource,
+            sceneView: {
+              dimension: "3d",
+              cameraPreset: matched.view.preset,
+              camera: matched.view,
+            },
+          };
+        }
+      } else {
+        const presetMatch = CAMERA_PRESETS.find((entry) => entry.id === cameraSelection)?.id as Camera3DPreset | undefined;
+        if (presetMatch) {
+          effectiveDataSource = {
+            ...dataSource,
+            sceneView: {
+              dimension: "3d",
+              cameraPreset: presetMatch,
+            },
+          };
+        }
+      }
+    }
+
     try {
       const update = (p: VideoExportProgress) => {
         if (exporterRef.current === exporter) setProgress(p);
       };
       const result = audioOnly
-        ? await exporter.exportAudio(dataSource, options, update)
-        : await exporter.exportVideo(dataSource, options, update);
+        ? await exporter.exportAudio(effectiveDataSource, options, update)
+        : await exporter.exportVideo(effectiveDataSource, options, update);
       if (exporterRef.current === exporter) setExportResult(result);
     } catch (err: unknown) {
       if (exporterRef.current !== exporter) return;
@@ -436,6 +470,45 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
               </select>
             </div>
 
+            {/* 3D Camera Angle */}
+            {dataSource?.sceneView?.dimension === "3d" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.3rem" }}>
+                <label htmlFor="export-camera-view" style={{ fontSize: "0.85rem", color: "var(--muted, #9fac9f)" }}>
+                  {dict.views.exportCameraAngle}
+                </label>
+                <select
+                  id="export-camera-view"
+                  disabled={isRunning}
+                  value={cameraSelection}
+                  onChange={(e) => setCameraSelection(e.target.value)}
+                  style={{
+                    background: "var(--bg, #121815)",
+                    color: "#edf2ed",
+                    border: "1px solid var(--border, #33423a)",
+                    borderRadius: "0.4rem",
+                    padding: "0.4rem 0.6rem",
+                    fontSize: "0.85rem",
+                  }}
+                >
+                  <option value="live">{dict.views.exportCameraCurrent}</option>
+                  {CAMERA_PRESETS.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.label}
+                    </option>
+                  ))}
+                  {(dataSource.settings.customCameraViews?.length ?? 0) > 0 && (
+                    <optgroup label={dict.views.customViews}>
+                      {dataSource.settings.customCameraViews.map((view) => (
+                        <option key={view.id} value={`custom:${view.id}`}>
+                          {view.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+            )}
+
             {/* Video Format */}
             <div style={{ display: "flex", flexDirection: "column", gap: "0.3rem" }}>
               <label htmlFor="export-format-select" style={{ fontSize: "0.85rem", color: "var(--muted, #9fac9f)" }}>
@@ -565,9 +638,13 @@ export function VideoExportModal({ isOpen, onClose, dataSource }: VideoExportMod
                   {dataSource.viewport?.staff?.enabled && dataSource.viewport.staff.layout === "sheet"
                     ? `Sheet (${dataSource.viewport.staff.theme === "dark" ? "Dark" : "Paper"})`
                     : dataSource.sceneView.dimension === "3d"
-                      ? dataSource.sceneView.camera
-                        ? "3D (Current camera)"
-                        : `3D (${dataSource.sceneView.cameraPreset})`
+                      ? cameraSelection !== "live"
+                        ? cameraSelection.startsWith("custom:")
+                          ? `3D (${dataSource.settings.customCameraViews?.find((view) => view.id === cameraSelection.slice(7))?.name ?? "Custom"})`
+                          : `3D (${CAMERA_PRESETS.find((entry) => entry.id === cameraSelection)?.label ?? cameraSelection})`
+                        : dataSource.sceneView.camera
+                          ? "3D (Current camera)"
+                          : `3D (${dataSource.sceneView.cameraPreset})`
                       : "2D"}
                   {dataSource.viewport?.staff?.enabled && dataSource.viewport.staff.layout !== "sheet"
                     ? ` + Sheet ${dataSource.viewport.staff.layout === "split" ? "Split" : "Ribbon"}`

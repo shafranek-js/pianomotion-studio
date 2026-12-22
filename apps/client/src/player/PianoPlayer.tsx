@@ -96,6 +96,7 @@ import {
 import { normalizeStageAppearance, type StageAppearance } from "../settings/stageAppearance";
 import {
   createCustomCameraViewId,
+  DEFAULT_LEARN_CAMERA_VIEW,
   MAX_CUSTOM_CAMERA_VIEWS,
   normalizeCustomCameraName,
   type CustomCameraView,
@@ -542,7 +543,16 @@ export function PianoPlayer({
     const raw = sourceMusicXml ?? initialSession?.sourceMusicXml;
     return typeof raw === "string" && raw.length > 0 ? raw : undefined;
   }, [sourceMusicXml, initialSession?.sourceMusicXml]);
-  const defaultCameraPreset: Camera3DPreset = lessonMode ? "top_down" : "concert";
+  const settingsAtStart = getSettings();
+  const learnSavedCamera = lessonMode && !initialSession?.sceneView
+    ? settingsAtStart.learnCameraView
+    : null;
+  const learnMatchedCustom = learnSavedCamera?.customCameraId
+    ? settingsAtStart.customCameraViews.find((view) => view.id === learnSavedCamera.customCameraId) ?? null
+    : null;
+  const defaultCameraPreset: Camera3DPreset = lessonMode
+    ? (learnMatchedCustom?.view.preset ?? learnSavedCamera?.preset ?? "top_down")
+    : "concert";
   const latestStateRef = useRef({
     playbackOverrides: initialSession?.playbackOverrides,
     analysis: result,
@@ -558,8 +568,16 @@ export function PianoPlayer({
     sceneView: {
       dimension: initialSession?.sceneView?.dimension ?? "3d",
       cameraPreset: initialSession?.sceneView?.cameraPreset ?? defaultCameraPreset,
-      ...(initialSession?.sceneView?.customCameraId ? { customCameraId: initialSession.sceneView.customCameraId } : {}),
-      ...(initialSession?.sceneView?.customCamera ? { customCamera: initialSession.sceneView.customCamera } : {}),
+      ...(initialSession?.sceneView?.customCameraId
+        ? { customCameraId: initialSession.sceneView.customCameraId }
+        : learnMatchedCustom
+          ? { customCameraId: learnMatchedCustom.id }
+          : {}),
+      ...(initialSession?.sceneView?.customCamera
+        ? { customCamera: initialSession.sceneView.customCamera }
+        : learnMatchedCustom
+          ? { customCamera: learnMatchedCustom.view }
+          : {}),
     } as {
       dimension: "2d" | "3d";
       cameraPreset: Camera3DPreset;
@@ -575,7 +593,6 @@ export function PianoPlayer({
   useEffect(() => { onStatusChangeRef.current = onStatusChange; }, [onStatusChange]);
 
   const { dict, t } = useI18n();
-  const settingsAtStart = getSettings();
   const calculationEngineRef = useRef<CalculationEngine>(settingsAtStart.calculationEngine);
   const [activeCalculationEngine, setActiveCalculationEngine] = useState<CalculationEngine>(
     () => getM1AnalysisWorkerEngine(analysisWorker) ?? settingsAtStart.calculationEngine,
@@ -821,7 +838,7 @@ export function PianoPlayer({
     if (savedId && settingsAtStart.customCameraViews.some((view) => view.id === savedId)) {
       return savedId;
     }
-    return null;
+    return learnMatchedCustom?.id ?? null;
   });
   const is3DViewRef = useRef(is3DView);
   useEffect(() => { is3DViewRef.current = is3DView; }, [is3DView]);
@@ -829,6 +846,8 @@ export function PianoPlayer({
   useEffect(() => { camera3DPresetRef.current = camera3DPreset; }, [camera3DPreset]);
   const activeCustomCameraIdRef = useRef<string | null>(activeCustomCameraId);
   useEffect(() => { activeCustomCameraIdRef.current = activeCustomCameraId; }, [activeCustomCameraId]);
+  const autoFitActiveKeysRef = useRef<boolean>(settingsAtStart.autoFitActiveKeys);
+  useEffect(() => { autoFitActiveKeysRef.current = settings.autoFitActiveKeys; }, [settings.autoFitActiveKeys]);
   const initialCustomCameraViewRef = useRef<Camera3DViewState | null>(
     (() => {
       const savedId = initialSession?.sceneView?.customCameraId;
@@ -836,7 +855,7 @@ export function PianoPlayer({
         const matched = settingsAtStart.customCameraViews.find((view) => view.id === savedId);
         if (matched) return matched.view;
       }
-      return initialSession?.sceneView?.customCamera ?? null;
+      return initialSession?.sceneView?.customCamera ?? learnMatchedCustom?.view ?? null;
     })(),
   );
 
@@ -1876,6 +1895,7 @@ export function PianoPlayer({
         } else {
           scene.update(transport.getVisualTime());
         }
+        scene.setAutoFitActiveKeys(autoFitActiveKeysRef.current);
         if (initialCustomCameraViewRef.current) {
           scene.setCustomCamera3DView(initialCustomCameraViewRef.current);
         } else {
@@ -4281,6 +4301,15 @@ export function PianoPlayer({
     }
   }, [isPlaying, editorBridge, draftPlan, onViewModeChange, onStatusChange, poseEditActive]);
 
+  const persistLearnCamera = useCallback((preset: Camera3DPreset, customCameraId: string | null) => {
+    if (!lessonMode) return;
+    const learnCameraView = { preset, customCameraId };
+    setSettings((previous) => ({ ...previous, learnCameraView }));
+    void updateSettingsPersisted({ learnCameraView }).catch(() => {
+      // Non-fatal preference persistence failure; keep active view responsive.
+    });
+  }, [lessonMode]);
+
   const handleCamera3DPresetChange = useCallback((preset: Camera3DPreset) => {
     camera3DPresetRef.current = preset;
     activeCustomCameraIdRef.current = null;
@@ -4288,7 +4317,37 @@ export function PianoPlayer({
     setActiveCustomCameraId(null);
     setCamera3DPreset(preset);
     sceneRef.current?.setCamera3DPreset(preset);
-  }, []);
+    persistLearnCamera(preset, null);
+  }, [persistLearnCamera]);
+
+  const handleToggleAutoFitActiveKeys = useCallback((enabled: boolean) => {
+    autoFitActiveKeysRef.current = enabled;
+    setSettings((previous) => ({ ...previous, autoFitActiveKeys: enabled }));
+    if (enabled && activeCustomCameraIdRef.current !== null) {
+      activeCustomCameraIdRef.current = null;
+      initialCustomCameraViewRef.current = null;
+      setActiveCustomCameraId(null);
+      sceneRef.current?.setAutoFitActiveKeys(true);
+      sceneRef.current?.setCamera3DPreset(camera3DPresetRef.current);
+      persistLearnCamera(camera3DPresetRef.current, null);
+    } else {
+      sceneRef.current?.setAutoFitActiveKeys(enabled);
+    }
+    void updateSettingsPersisted({ autoFitActiveKeys: enabled }).catch(() => {
+      // Non-fatal preference persistence failure.
+    });
+  }, [persistLearnCamera]);
+
+  const handleResetLearnCamera = useCallback(() => {
+    const preset = DEFAULT_LEARN_CAMERA_VIEW.preset;
+    camera3DPresetRef.current = preset;
+    activeCustomCameraIdRef.current = null;
+    initialCustomCameraViewRef.current = null;
+    setActiveCustomCameraId(null);
+    setCamera3DPreset(preset);
+    sceneRef.current?.setCamera3DPreset(preset);
+    persistLearnCamera(preset, null);
+  }, [persistLearnCamera]);
 
   const handleSelectCustomCameraView = useCallback((id: string) => {
     const found = settings.customCameraViews.find((view) => view.id === id);
@@ -4299,7 +4358,8 @@ export function PianoPlayer({
     setCamera3DPreset(found.view.preset);
     setActiveCustomCameraId(found.id);
     sceneRef.current?.setCustomCamera3DView(found.view);
-  }, [settings.customCameraViews]);
+    persistLearnCamera(found.view.preset, found.id);
+  }, [settings.customCameraViews, persistLearnCamera]);
 
   const handleSaveCustomCameraView = useCallback((rawName: string) => {
     const liveView = sceneRef.current?.getCamera3DViewState();
@@ -4317,15 +4377,18 @@ export function PianoPlayer({
       },
     };
     const nextViews = [...existing, nextEntry];
-    setSettings((previous) => ({ ...previous, customCameraViews: nextViews }));
+    const learnPatch = lessonMode
+      ? { learnCameraView: { preset: nextEntry.view.preset, customCameraId: nextEntry.id } }
+      : {};
+    setSettings((previous) => ({ ...previous, customCameraViews: nextViews, ...learnPatch }));
     activeCustomCameraIdRef.current = nextEntry.id;
     initialCustomCameraViewRef.current = nextEntry.view;
     setActiveCustomCameraId(nextEntry.id);
     sceneRef.current?.setCustomCamera3DView(nextEntry.view);
-    void updateSettingsPersisted({ customCameraViews: nextViews }).catch((error) => {
+    void updateSettingsPersisted({ customCameraViews: nextViews, ...learnPatch }).catch((error) => {
       onStatusChange({ kind: "warning", message: `Custom view could not be saved: ${errorMessage(error)}` });
     });
-  }, [settings.customCameraViews, onStatusChange]);
+  }, [settings.customCameraViews, lessonMode, onStatusChange]);
 
   const handleUpdateCustomCameraView = useCallback((id: string) => {
     const liveView = sceneRef.current?.getCamera3DViewState();
@@ -4338,17 +4401,20 @@ export function PianoPlayer({
     const nextViews = settings.customCameraViews.map((entry) =>
       entry.id === id ? { ...entry, view: updatedView } : entry,
     );
-    setSettings((previous) => ({ ...previous, customCameraViews: nextViews }));
+    const learnPatch = lessonMode
+      ? { learnCameraView: { preset: updatedView.preset, customCameraId: id } }
+      : {};
+    setSettings((previous) => ({ ...previous, customCameraViews: nextViews, ...learnPatch }));
     camera3DPresetRef.current = updatedView.preset;
     activeCustomCameraIdRef.current = id;
     initialCustomCameraViewRef.current = updatedView;
     setCamera3DPreset(updatedView.preset);
     setActiveCustomCameraId(id);
     sceneRef.current?.setCustomCamera3DView(updatedView);
-    void updateSettingsPersisted({ customCameraViews: nextViews }).catch((error) => {
+    void updateSettingsPersisted({ customCameraViews: nextViews, ...learnPatch }).catch((error) => {
       onStatusChange({ kind: "warning", message: `Custom view could not be updated: ${errorMessage(error)}` });
     });
-  }, [settings.customCameraViews, onStatusChange]);
+  }, [settings.customCameraViews, lessonMode, onStatusChange]);
 
   const handleRenameCustomCameraView = useCallback((id: string, rawName: string) => {
     const name = normalizeCustomCameraName(rawName);
@@ -4364,16 +4430,19 @@ export function PianoPlayer({
 
   const handleDeleteCustomCameraView = useCallback((id: string) => {
     const nextViews = settings.customCameraViews.filter((entry) => entry.id !== id);
-    setSettings((previous) => ({ ...previous, customCameraViews: nextViews }));
+    const clearedLearn = lessonMode && settings.learnCameraView.customCameraId === id
+      ? { learnCameraView: { preset: camera3DPresetRef.current, customCameraId: null } }
+      : {};
+    setSettings((previous) => ({ ...previous, customCameraViews: nextViews, ...clearedLearn }));
     if (activeCustomCameraIdRef.current === id) {
       activeCustomCameraIdRef.current = null;
       initialCustomCameraViewRef.current = null;
       setActiveCustomCameraId(null);
     }
-    void updateSettingsPersisted({ customCameraViews: nextViews }).catch((error) => {
+    void updateSettingsPersisted({ customCameraViews: nextViews, ...clearedLearn }).catch((error) => {
       onStatusChange({ kind: "warning", message: `Custom view could not be deleted: ${errorMessage(error)}` });
     });
-  }, [settings.customCameraViews, onStatusChange]);
+  }, [settings.customCameraViews, settings.learnCameraView.customCameraId, lessonMode, onStatusChange]);
 
   const [countInEnabled, setCountInEnabled] = useState(false);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
@@ -5620,6 +5689,9 @@ export function PianoPlayer({
     onUpdateCustomCameraView={handleUpdateCustomCameraView}
     onRenameCustomCameraView={handleRenameCustomCameraView}
     onDeleteCustomCameraView={handleDeleteCustomCameraView}
+    autoFitActiveKeys={settings.autoFitActiveKeys}
+    onToggleAutoFitActiveKeys={handleToggleAutoFitActiveKeys}
+    onResetLearnCamera={lessonMode ? handleResetLearnCamera : undefined}
     status={status.kind === "error" ? status : needsReplan && rebuildMessage ? { kind: "calculating", message: rebuildMessage } : status}
     scoreDraftPending={scoreDraftPending}
     busy={busy || needsReplan}

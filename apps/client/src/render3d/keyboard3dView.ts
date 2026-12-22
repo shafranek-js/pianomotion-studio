@@ -32,6 +32,74 @@ const BLACK_OFFSETS: Record<number, number> = {
   10: 0.14,
 };
 
+const KEY_CENTER_X_BY_PITCH: ReadonlyMap<number, number> = (() => {
+  const map = new Map<number, number>();
+  let whiteIndex = 0;
+  for (let pitch = LOWEST_PIANO_KEY; pitch <= HIGHEST_PIANO_KEY; pitch += 1) {
+    if (!isBlackKey(pitch)) {
+      map.set(pitch, -KEYBOARD_WIDTH_IN * 0.5 + (whiteIndex + 0.5) * WHITE_KEY_WIDTH_IN);
+      whiteIndex += 1;
+    } else {
+      const offset = BLACK_OFFSETS[pitch % 12] ?? 0;
+      map.set(pitch, -KEYBOARD_WIDTH_IN * 0.5 + (whiteIndex + offset) * WHITE_KEY_WIDTH_IN);
+    }
+  }
+  return map;
+})();
+
+export interface ActiveKeysXBounds {
+  centerX: number;
+  halfWidth: number;
+}
+
+/**
+ * Computes horizontal world-X bounds covering a set of played MIDI pitches,
+ * padded by `marginWhiteKeys` on each side and clamped to a minimum span so
+ * narrow drills remain visually grounded on the keyboard.
+ */
+export function getKeyWorldXBounds(
+  pitches: readonly number[],
+  marginWhiteKeys = 2,
+  minSpanWhiteKeys = 14,
+): ActiveKeysXBounds | null {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const pitch of pitches) {
+    const x = KEY_CENTER_X_BY_PITCH.get(pitch);
+    if (x === undefined) continue;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX)) return null;
+
+  const fullHalf = KEYBOARD_WIDTH_IN * 0.5 + 1.2;
+  const margin = Math.max(0.5, marginWhiteKeys) * WHITE_KEY_WIDTH_IN;
+  let left = minX - margin;
+  let right = maxX + margin;
+
+  const minSpan = Math.min(fullHalf * 2, Math.max(4, minSpanWhiteKeys) * WHITE_KEY_WIDTH_IN);
+  const currentSpan = right - left;
+  if (currentSpan < minSpan) {
+    const mid = (left + right) * 0.5;
+    left = mid - minSpan * 0.5;
+    right = mid + minSpan * 0.5;
+  }
+
+  if (left < -fullHalf) {
+    right = Math.min(fullHalf, right + (-fullHalf - left));
+    left = -fullHalf;
+  }
+  if (right > fullHalf) {
+    left = Math.max(-fullHalf, left - (right - fullHalf));
+    right = fullHalf;
+  }
+
+  return {
+    centerX: (left + right) * 0.5,
+    halfWidth: Math.max(2, (right - left) * 0.5),
+  };
+}
+
 export interface Key3DMeshEntry {
   pitch: number;
   isBlack: boolean;

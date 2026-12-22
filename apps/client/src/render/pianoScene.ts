@@ -258,6 +258,7 @@ export class PianoScene {
   private mode3D = false;
   private camera3DPreset: Camera3DPreset = "concert";
   private customCamera3DView: Camera3DViewState | null = null;
+  private autoFitActiveKeys = false;
   private keyboardFocusRequested = false;
   private isDestroyed = false;
   private leadInDurationSeconds = 2;
@@ -569,6 +570,7 @@ export class PianoScene {
         candidate.setPlayAlongMode(this.playAlongMode);
         candidate.setPlayAlongTargetPitches(this.keyboardView.getTargetKeys());
         candidate.setLivePressedPitches(this.livePhysicalPitches);
+        candidate.setAutoFitActiveKeys(this.autoFitActiveKeys);
         if (this.customCamera3DView) {
           candidate.setCustomCameraView(this.customCamera3DView);
         } else {
@@ -609,6 +611,11 @@ export class PianoScene {
       target: [view.target[0], view.target[1], view.target[2]],
     };
     this.scene3D?.setCustomCameraView(this.customCamera3DView);
+  }
+
+  public setAutoFitActiveKeys(enabled: boolean): void {
+    this.autoFitActiveKeys = enabled;
+    this.scene3D?.setAutoFitActiveKeys(enabled);
   }
 
   public getCamera3DPreset(): Camera3DPreset {

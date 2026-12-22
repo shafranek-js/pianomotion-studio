@@ -6,7 +6,7 @@ import type { MotionPlan, MotionPose, Note, PerformancePlan } from "@handthesia/
 import { FallingNotes3DView } from "./fallingNotes3dView";
 import * as handRigBuilder from "./handRigBuilder";
 import { Hand3DMeshGroup } from "./handRigBuilder";
-import { Keyboard3DView } from "./keyboard3dView";
+import { getKeyWorldXBounds, Keyboard3DView } from "./keyboard3dView";
 import { IMPROVED_HAND_MODEL_ID, type HandModelId } from "./improvedHandRuntime";
 import {
   PianoScene3D,
@@ -686,6 +686,28 @@ describe("PianoScene3D fixed viewport", () => {
       expect(afterPreset.preset).toBe("top_down");
       expect(afterPreset.position[0]).toBeCloseTo(0, 4);
       expect(afterPreset.position[1]).toBeGreaterThan(25);
+
+      // Auto-Fit Active Keys narrows and centers the 3D camera onto the played octave range.
+      scene.setNotes([
+        sourceNote({ noteId: "hi1", pitch: 72, hand: "right" }),
+        sourceNote({ noteId: "hi2", pitch: 84, hand: "right" }),
+      ]);
+      const bounds = getKeyWorldXBounds([72, 84]);
+      expect(bounds).not.toBeNull();
+      expect(bounds!.centerX).toBeGreaterThan(4);
+      expect(bounds!.halfWidth).toBeLessThan(15);
+
+      scene.setAutoFitActiveKeys(true);
+      const fitted = scene.getCameraViewState();
+      expect(fitted.position[0]).toBeCloseTo(bounds!.centerX, 3);
+      expect(fitted.target[0]).toBeCloseTo(bounds!.centerX, 3);
+      expect(fitted.position[1]).toBeLessThan(afterPreset.position[1]);
+
+      // Turning Auto-Fit off restores full 88-key framing centered at X = 0.
+      scene.setAutoFitActiveKeys(false);
+      const restored = scene.getCameraViewState();
+      expect(restored.position[0]).toBeCloseTo(0, 4);
+      expect(restored.position[1]).toBeCloseTo(afterPreset.position[1], 4);
     } finally {
       scene.destroy();
     }

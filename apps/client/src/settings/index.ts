@@ -1,11 +1,14 @@
 export {
   MAX_CUSTOM_CAMERA_VIEWS,
   MAX_CUSTOM_CAMERA_NAME_LENGTH,
+  DEFAULT_LEARN_CAMERA_VIEW,
   normalizeCamera3DViewState,
   normalizeCustomCameraName,
   normalizeCustomCameraViews,
+  normalizeLearnCameraView,
   createCustomCameraViewId,
   type CustomCameraView,
+  type LearnCameraPreference,
 } from "./customCameraViews.ts";
 
 export {

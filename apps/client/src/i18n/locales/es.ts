@@ -101,6 +101,12 @@ export const es: TranslationDictionary = {
     renameCustomView: "Renombrar vista",
     customViewLimitReached: "Se alcanzó el máximo de {max} vistas personalizadas.",
     customViewDefaultPrefix: "Vista",
+    fitActiveKeys: "Ajustar a teclas activas",
+    fitActiveKeysShort: "Ajustar",
+    fitActiveKeysHint: "Acercar la cámara 3D a las octavas tocadas en esta pieza",
+    resetToTopDown: "Restablecer Learn (Top Down)",
+    exportCameraAngle: "Ángulo de cámara 3D",
+    exportCameraCurrent: "Vista actual",
   },
   playback: {
     play: "Reproducir",

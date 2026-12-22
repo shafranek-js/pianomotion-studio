@@ -101,6 +101,12 @@ export const cs: TranslationDictionary = {
     renameCustomView: "Přejmenovat pohled",
     customViewLimitReached: "Dosažen limit {max} vlastních pohledů.",
     customViewDefaultPrefix: "Pohled",
+    fitActiveKeys: "Přiblížit hrané klávesy",
+    fitActiveKeysShort: "Přiblížit",
+    fitActiveKeysHint: "Přiblížit 3D kameru na oktávy hrané v této skladbě",
+    resetToTopDown: "Obnovit výchozí pro Learn (Top Down)",
+    exportCameraAngle: "Úhel 3D kamery",
+    exportCameraCurrent: "Aktuální pohled",
   },
   playback: {
     play: "Přehrát",

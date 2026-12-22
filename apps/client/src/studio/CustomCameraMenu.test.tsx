@@ -66,6 +66,8 @@ describe("CustomCameraMenu", () => {
           activeCustomCameraId="cam-1"
           onSelectCustomCameraView={() => {}}
           onSaveCustomCameraView={() => {}}
+          autoFitActiveKeys
+          onToggleAutoFitActiveKeys={() => {}}
           status={{ kind: "saved", message: "Saved" }}
           onOpenMidi={() => {}}
           onOpenPackage={() => {}}

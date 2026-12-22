@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { Bookmark, Check, ChevronDown, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { Bookmark, Check, ChevronDown, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -24,6 +24,7 @@ export interface CustomCameraMenuProps {
   onUpdate?: (id: string) => void;
   onRename?: (id: string, name: string) => void;
   onDelete?: (id: string) => void;
+  onResetDefault?: () => void;
 }
 
 function stopHotkeyPropagation(event: ReactKeyboardEvent<HTMLInputElement>): void {
@@ -38,6 +39,7 @@ export function CustomCameraMenu({
   onUpdate,
   onRename,
   onDelete,
+  onResetDefault,
 }: CustomCameraMenuProps) {
   const { dict, t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -361,6 +363,20 @@ export function CustomCameraMenu({
                 })
               )}
             </div>
+            {onResetDefault && (
+              <button
+                type="button"
+                className="studio-custom-camera__reset-btn"
+                data-testid="custom-camera-reset-learn-btn"
+                onClick={() => {
+                  onResetDefault();
+                  closeMenu();
+                }}
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                <span>{dict.views.resetToTopDown}</span>
+              </button>
+            )}
           </div>,
           document.body,
         )}

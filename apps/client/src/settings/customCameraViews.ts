@@ -17,6 +17,36 @@ export interface CustomCameraView {
   view: Camera3DViewState;
 }
 
+export interface LearnCameraPreference {
+  preset: Camera3DPreset;
+  customCameraId: string | null;
+}
+
+export const DEFAULT_LEARN_CAMERA_VIEW: LearnCameraPreference = {
+  preset: "top_down",
+  customCameraId: null,
+};
+
+export function normalizeLearnCameraView(
+  input: unknown,
+  customCameraViews: readonly CustomCameraView[],
+): LearnCameraPreference {
+  if (!input || typeof input !== "object") {
+    return { ...DEFAULT_LEARN_CAMERA_VIEW };
+  }
+  const raw = input as Partial<LearnCameraPreference>;
+  const preset: Camera3DPreset =
+    typeof raw.preset === "string" && VALID_CAMERA_PRESETS.has(raw.preset as Camera3DPreset)
+      ? (raw.preset as Camera3DPreset)
+      : DEFAULT_LEARN_CAMERA_VIEW.preset;
+  const rawId = typeof raw.customCameraId === "string" ? raw.customCameraId.trim() : "";
+  const matched = rawId ? customCameraViews.find((view) => view.id === rawId) : undefined;
+  if (matched) {
+    return { preset: matched.view.preset, customCameraId: matched.id };
+  }
+  return { preset, customCameraId: null };
+}
+
 function isFiniteVec3(value: unknown): value is [number, number, number] {
   return (
     Array.isArray(value) &&
