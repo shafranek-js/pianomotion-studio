@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Camera3DPreset } from "../render";
+import type { CustomCameraView } from "../settings";
 import type { StaffQuantizationMode } from "../notation/staffNotationBuilder.ts";
 import type { ScaffoldingPresetId } from "./scaffoldingPresets.ts";
 
@@ -69,6 +70,7 @@ export const CAMERA_PRESETS: Array<{
   { id: "overhead", label: "Overhead", shortLabel: "Overhead", title: "Top-down perspective over the 88 keys" },
   { id: "pov", label: "Pianist POV", shortLabel: "POV", title: "First-person perspective from behind the hands" },
   { id: "side_arch", label: "Side Arch", shortLabel: "Side", title: "Close-up side profile of hand arch and knuckles" },
+  { id: "top_down", label: "Top Down", shortLabel: "Top", title: "Straight 90° top-down view over the 88 keys" },
 ];
 
 export interface StudioShellProps {
@@ -80,6 +82,13 @@ export interface StudioShellProps {
   onToggle3DView?: (enabled: boolean) => void;
   camera3DPreset?: Camera3DPreset;
   onCamera3DPresetChange?: (preset: Camera3DPreset) => void;
+  customCameraViews?: CustomCameraView[];
+  activeCustomCameraId?: string | null;
+  onSelectCustomCameraView?: (id: string) => void;
+  onSaveCustomCameraView?: (name: string) => void;
+  onUpdateCustomCameraView?: (id: string) => void;
+  onRenameCustomCameraView?: (id: string, name: string) => void;
+  onDeleteCustomCameraView?: (id: string) => void;
   status: StudioStatus;
   busy?: boolean;
   /** Focus is unavailable while a workspace interaction needs visible editing controls. */

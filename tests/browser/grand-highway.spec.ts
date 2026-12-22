@@ -14,7 +14,7 @@ type GrandHighwayEvidence = {
   rightCheek: { found: boolean; vertexCount: number; finiteUnitNormals: boolean };
 };
 
-type Preset = "concert" | "overhead" | "pov" | "side_arch";
+type Preset = "concert" | "overhead" | "pov" | "side_arch" | "top_down";
 
 declare global {
   interface Window {

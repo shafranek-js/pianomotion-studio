@@ -319,6 +319,7 @@ describe("PianoScene3D fixed viewport", () => {
       { name: "overhead", target: [0, 0, -5] },
       { name: "pov", target: [0, -0.5, -5.5] },
       { name: "side_arch", target: [-2, 1, -2.5] },
+      { name: "top_down", target: [0, 0, -5] },
     ];
 
     for (const preset of presets) {
@@ -667,6 +668,24 @@ describe("PianoScene3D fixed viewport", () => {
 
       // Wider export viewport preserves vertical FOV directly without zooming in or cropping.
       expect(calculateCustomCameraExportFov(38, 1000, 800, 1920, 1080)).toBeCloseTo(38, 5);
+
+      // Subsequent resize() must preserve the saved custom camera view instead of snapping back to preset fit.
+      scene.resize();
+      const afterResize = scene.getCameraViewState();
+      expect(afterResize.position[0]).toBeCloseTo(1.2, 5);
+      expect(afterResize.position[1]).toBeCloseTo(16.5, 5);
+      expect(afterResize.position[2]).toBeCloseTo(4.8, 5);
+      expect(afterResize.target[0]).toBeCloseTo(1.2, 5);
+      expect(afterResize.target[1]).toBeCloseTo(0.2, 5);
+      expect(afterResize.target[2]).toBeCloseTo(0.5, 5);
+      expect(afterResize.fov).toBeCloseTo(expectedFov, 5);
+
+      // Switching to a built-in preset clears the custom view and restores preset framing.
+      scene.setCameraPreset("top_down");
+      const afterPreset = scene.getCameraViewState();
+      expect(afterPreset.preset).toBe("top_down");
+      expect(afterPreset.position[0]).toBeCloseTo(0, 4);
+      expect(afterPreset.position[1]).toBeGreaterThan(25);
     } finally {
       scene.destroy();
     }

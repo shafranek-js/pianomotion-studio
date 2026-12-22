@@ -95,6 +95,12 @@ import {
 } from "../settings/types";
 import { normalizeStageAppearance, type StageAppearance } from "../settings/stageAppearance";
 import {
+  createCustomCameraViewId,
+  MAX_CUSTOM_CAMERA_VIEWS,
+  normalizeCustomCameraName,
+  type CustomCameraView,
+} from "../settings/customCameraViews";
+import {
   getSettings,
   subscribeSettings,
   updateSettingsPersisted,
@@ -551,7 +557,14 @@ export function PianoPlayer({
     sceneView: {
       dimension: initialSession?.sceneView?.dimension ?? "3d",
       cameraPreset: initialSession?.sceneView?.cameraPreset ?? "concert",
-    } as { dimension: "2d" | "3d"; cameraPreset: Camera3DPreset },
+      ...(initialSession?.sceneView?.customCameraId ? { customCameraId: initialSession.sceneView.customCameraId } : {}),
+      ...(initialSession?.sceneView?.customCamera ? { customCamera: initialSession.sceneView.customCamera } : {}),
+    } as {
+      dimension: "2d" | "3d";
+      cameraPreset: Camera3DPreset;
+      customCameraId?: string;
+      customCamera?: Camera3DViewState;
+    },
     practiceState: initialPractice.practiceState,
   });
   const dirtyRef = useRef(isDirty);
@@ -802,10 +815,29 @@ export function PianoPlayer({
   } | null>(null);
   const [is3DView, setIs3DView] = useState(initialSession?.sceneView?.dimension !== "2d");
   const [camera3DPreset, setCamera3DPreset] = useState<Camera3DPreset>(initialSession?.sceneView?.cameraPreset ?? "concert");
+  const [activeCustomCameraId, setActiveCustomCameraId] = useState<string | null>(() => {
+    const savedId = initialSession?.sceneView?.customCameraId;
+    if (savedId && settingsAtStart.customCameraViews.some((view) => view.id === savedId)) {
+      return savedId;
+    }
+    return null;
+  });
   const is3DViewRef = useRef(is3DView);
   useEffect(() => { is3DViewRef.current = is3DView; }, [is3DView]);
   const camera3DPresetRef = useRef<Camera3DPreset>(camera3DPreset);
   useEffect(() => { camera3DPresetRef.current = camera3DPreset; }, [camera3DPreset]);
+  const activeCustomCameraIdRef = useRef<string | null>(activeCustomCameraId);
+  useEffect(() => { activeCustomCameraIdRef.current = activeCustomCameraId; }, [activeCustomCameraId]);
+  const initialCustomCameraViewRef = useRef<Camera3DViewState | null>(
+    (() => {
+      const savedId = initialSession?.sceneView?.customCameraId;
+      if (savedId) {
+        const matched = settingsAtStart.customCameraViews.find((view) => view.id === savedId);
+        if (matched) return matched.view;
+      }
+      return initialSession?.sceneView?.customCamera ?? null;
+    })(),
+  );
 
   const [chordsEnabled, setChordsEnabled] = useState(false);
   const [staffEnabled, setStaffEnabled] = useState(false);
@@ -1285,10 +1317,17 @@ export function PianoPlayer({
   useEffect(() => { needsReplanRef.current = needsReplan; }, [needsReplan]);
   useEffect(() => { dirtyRef.current = isDirty; }, [isDirty]);
   useEffect(() => { sourceContextRef.current = sourceContext; }, [sourceContext]);
+  const activeCustomCamera = useMemo(
+    () => (activeCustomCameraId ? settings.customCameraViews.find((view) => view.id === activeCustomCameraId) ?? null : null),
+    [activeCustomCameraId, settings.customCameraViews],
+  );
   const currentSceneView = useMemo(() => ({
-    dimension: is3DView ? "3d" : "2d",
+    dimension: (is3DView ? "3d" : "2d") as "2d" | "3d",
     cameraPreset: camera3DPreset,
-  } as const), [is3DView, camera3DPreset]);
+    ...(activeCustomCamera
+      ? { customCameraId: activeCustomCamera.id, customCamera: activeCustomCamera.view }
+      : {}),
+  }), [is3DView, camera3DPreset, activeCustomCamera]);
   useLayoutEffect(() => {
     latestStateRef.current = {
       analysis,
@@ -1302,10 +1341,10 @@ export function PianoPlayer({
       sourceMusicXml: normalizedSourceMusicXml,
       playbackOverrides,
       viewMode,
-      sceneView: { dimension: is3DView ? "3d" : "2d", cameraPreset: camera3DPreset },
+      sceneView: currentSceneView,
       practiceState,
     };
-  }, [analysis, draftPlan, activeProfile, document, projectName, rawMidiBytes, keyStyle, sourceContext, normalizedSourceMusicXml, playbackOverrides, viewMode, is3DView, camera3DPreset, practiceState]);
+  }, [analysis, draftPlan, activeProfile, document, projectName, rawMidiBytes, keyStyle, sourceContext, normalizedSourceMusicXml, playbackOverrides, viewMode, currentSceneView, practiceState]);
 
   const markModified = useCallback((message = "Unsaved project changes.") => {
     editVersionRef.current += 1;
@@ -1836,7 +1875,11 @@ export function PianoPlayer({
         } else {
           scene.update(transport.getVisualTime());
         }
-        scene.setCamera3DPreset(camera3DPresetRef.current);
+        if (initialCustomCameraViewRef.current) {
+          scene.setCustomCamera3DView(initialCustomCameraViewRef.current);
+        } else {
+          scene.setCamera3DPreset(camera3DPresetRef.current);
+        }
         scene.setKeyboardFocus(keyboardFocusActiveRef.current);
         try {
           scene.set3DMode(is3DViewRef.current && viewModeRef.current !== "editor");
@@ -4238,9 +4281,97 @@ export function PianoPlayer({
 
   const handleCamera3DPresetChange = useCallback((preset: Camera3DPreset) => {
     camera3DPresetRef.current = preset;
+    activeCustomCameraIdRef.current = null;
+    initialCustomCameraViewRef.current = null;
+    setActiveCustomCameraId(null);
     setCamera3DPreset(preset);
     sceneRef.current?.setCamera3DPreset(preset);
   }, []);
+
+  const handleSelectCustomCameraView = useCallback((id: string) => {
+    const found = settings.customCameraViews.find((view) => view.id === id);
+    if (!found) return;
+    camera3DPresetRef.current = found.view.preset;
+    activeCustomCameraIdRef.current = found.id;
+    initialCustomCameraViewRef.current = found.view;
+    setCamera3DPreset(found.view.preset);
+    setActiveCustomCameraId(found.id);
+    sceneRef.current?.setCustomCamera3DView(found.view);
+  }, [settings.customCameraViews]);
+
+  const handleSaveCustomCameraView = useCallback((rawName: string) => {
+    const liveView = sceneRef.current?.getCamera3DViewState();
+    if (!liveView) return;
+    const existing = settings.customCameraViews;
+    if (existing.length >= MAX_CUSTOM_CAMERA_VIEWS) return;
+    const name = normalizeCustomCameraName(rawName) || `View ${existing.length + 1}`;
+    const nextEntry: CustomCameraView = {
+      id: createCustomCameraViewId(),
+      name,
+      view: {
+        ...liveView,
+        position: [liveView.position[0], liveView.position[1], liveView.position[2]],
+        target: [liveView.target[0], liveView.target[1], liveView.target[2]],
+      },
+    };
+    const nextViews = [...existing, nextEntry];
+    setSettings((previous) => ({ ...previous, customCameraViews: nextViews }));
+    activeCustomCameraIdRef.current = nextEntry.id;
+    initialCustomCameraViewRef.current = nextEntry.view;
+    setActiveCustomCameraId(nextEntry.id);
+    sceneRef.current?.setCustomCamera3DView(nextEntry.view);
+    void updateSettingsPersisted({ customCameraViews: nextViews }).catch((error) => {
+      onStatusChange({ kind: "warning", message: `Custom view could not be saved: ${errorMessage(error)}` });
+    });
+  }, [settings.customCameraViews, onStatusChange]);
+
+  const handleUpdateCustomCameraView = useCallback((id: string) => {
+    const liveView = sceneRef.current?.getCamera3DViewState();
+    if (!liveView) return;
+    const updatedView: Camera3DViewState = {
+      ...liveView,
+      position: [liveView.position[0], liveView.position[1], liveView.position[2]],
+      target: [liveView.target[0], liveView.target[1], liveView.target[2]],
+    };
+    const nextViews = settings.customCameraViews.map((entry) =>
+      entry.id === id ? { ...entry, view: updatedView } : entry,
+    );
+    setSettings((previous) => ({ ...previous, customCameraViews: nextViews }));
+    camera3DPresetRef.current = updatedView.preset;
+    activeCustomCameraIdRef.current = id;
+    initialCustomCameraViewRef.current = updatedView;
+    setCamera3DPreset(updatedView.preset);
+    setActiveCustomCameraId(id);
+    sceneRef.current?.setCustomCamera3DView(updatedView);
+    void updateSettingsPersisted({ customCameraViews: nextViews }).catch((error) => {
+      onStatusChange({ kind: "warning", message: `Custom view could not be updated: ${errorMessage(error)}` });
+    });
+  }, [settings.customCameraViews, onStatusChange]);
+
+  const handleRenameCustomCameraView = useCallback((id: string, rawName: string) => {
+    const name = normalizeCustomCameraName(rawName);
+    if (!name) return;
+    const nextViews = settings.customCameraViews.map((entry) =>
+      entry.id === id ? { ...entry, name } : entry,
+    );
+    setSettings((previous) => ({ ...previous, customCameraViews: nextViews }));
+    void updateSettingsPersisted({ customCameraViews: nextViews }).catch((error) => {
+      onStatusChange({ kind: "warning", message: `Custom view could not be renamed: ${errorMessage(error)}` });
+    });
+  }, [settings.customCameraViews, onStatusChange]);
+
+  const handleDeleteCustomCameraView = useCallback((id: string) => {
+    const nextViews = settings.customCameraViews.filter((entry) => entry.id !== id);
+    setSettings((previous) => ({ ...previous, customCameraViews: nextViews }));
+    if (activeCustomCameraIdRef.current === id) {
+      activeCustomCameraIdRef.current = null;
+      initialCustomCameraViewRef.current = null;
+      setActiveCustomCameraId(null);
+    }
+    void updateSettingsPersisted({ customCameraViews: nextViews }).catch((error) => {
+      onStatusChange({ kind: "warning", message: `Custom view could not be deleted: ${errorMessage(error)}` });
+    });
+  }, [settings.customCameraViews, onStatusChange]);
 
   const [countInEnabled, setCountInEnabled] = useState(false);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
@@ -5476,6 +5607,13 @@ export function PianoPlayer({
     onToggle3DView={handleToggle3DView}
     camera3DPreset={camera3DPreset}
     onCamera3DPresetChange={handleCamera3DPresetChange}
+    customCameraViews={settings.customCameraViews}
+    activeCustomCameraId={activeCustomCamera?.id ?? null}
+    onSelectCustomCameraView={handleSelectCustomCameraView}
+    onSaveCustomCameraView={handleSaveCustomCameraView}
+    onUpdateCustomCameraView={handleUpdateCustomCameraView}
+    onRenameCustomCameraView={handleRenameCustomCameraView}
+    onDeleteCustomCameraView={handleDeleteCustomCameraView}
     status={status.kind === "error" ? status : needsReplan && rebuildMessage ? { kind: "calculating", message: rebuildMessage } : status}
     scoreDraftPending={scoreDraftPending}
     busy={busy || needsReplan}

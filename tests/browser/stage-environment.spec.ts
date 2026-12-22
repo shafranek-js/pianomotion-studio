@@ -42,7 +42,7 @@ declare global {
       cameraView(): Camera3DViewState;
       keyboardBounds(): { x: number; y: number; width: number; height: number; insideViewport: boolean };
       setAppearance(appearance: StageAppearance): StageDiagnostics;
-      setView(view: "concert" | "overhead" | "pov" | "side_arch" | "overview" | "room"): void;
+      setView(view: "concert" | "overhead" | "pov" | "side_arch" | "top_down" | "overview" | "room"): void;
       capture(name: string, timeSeconds: number): void;
       compareFloor(first: string, second: string): FloorPixelStats;
       compareFadeEdge(): FadeStats;

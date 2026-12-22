@@ -8,7 +8,7 @@ import type {
   PracticeState,
   PlaybackOverrides,
 } from "@handthesia/contracts";
-import type { Camera3DPreset } from "../render";
+import type { Camera3DPreset, Camera3DViewState } from "../render";
 import type { SessionSnapshot } from "../storage";
 import type { StudioView } from "../studio/types";
 
@@ -23,7 +23,12 @@ export interface RecoverySnapshotInput {
   keyStyle: M1KeyStyle;
   sourceContext: ProjectSourceContext;
   viewMode: StudioView;
-  sceneView: { dimension: "2d" | "3d"; cameraPreset: Camera3DPreset };
+  sceneView: {
+    dimension: "2d" | "3d";
+    cameraPreset: Camera3DPreset;
+    customCameraId?: string;
+    customCamera?: Camera3DViewState;
+  };
   plansState: "valid" | "recompute-required";
   practiceState?: PracticeState;
   playbackOverrides?: PlaybackOverrides;

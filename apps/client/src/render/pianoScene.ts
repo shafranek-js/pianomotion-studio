@@ -257,6 +257,7 @@ export class PianoScene {
   private lessonHand: "left" | "right" | "both" = "both";
   private mode3D = false;
   private camera3DPreset: Camera3DPreset = "concert";
+  private customCamera3DView: Camera3DViewState | null = null;
   private keyboardFocusRequested = false;
   private isDestroyed = false;
   private leadInDurationSeconds = 2;
@@ -568,7 +569,11 @@ export class PianoScene {
         candidate.setPlayAlongMode(this.playAlongMode);
         candidate.setPlayAlongTargetPitches(this.keyboardView.getTargetKeys());
         candidate.setLivePressedPitches(this.livePhysicalPitches);
-        candidate.setCameraPreset(this.camera3DPreset);
+        if (this.customCamera3DView) {
+          candidate.setCustomCameraView(this.customCamera3DView);
+        } else {
+          candidate.setCameraPreset(this.camera3DPreset);
+        }
         candidate.setKeyInputHandlers({
         onKeyDown: (pitch) => this.onPianoKeyDown?.(pitch),
         onKeyUp: (pitch) => this.onPianoKeyUp?.(pitch),
@@ -592,7 +597,18 @@ export class PianoScene {
 
   public setCamera3DPreset(preset: Camera3DPreset): void {
     this.camera3DPreset = preset;
+    this.customCamera3DView = null;
     this.scene3D?.setCameraPreset(preset);
+  }
+
+  public setCustomCamera3DView(view: Camera3DViewState): void {
+    this.camera3DPreset = view.preset;
+    this.customCamera3DView = {
+      ...view,
+      position: [view.position[0], view.position[1], view.position[2]],
+      target: [view.target[0], view.target[1], view.target[2]],
+    };
+    this.scene3D?.setCustomCameraView(this.customCamera3DView);
   }
 
   public getCamera3DPreset(): Camera3DPreset {

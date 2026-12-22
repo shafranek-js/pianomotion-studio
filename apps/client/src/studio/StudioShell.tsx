@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import clientPackage from "../../package.json";
 import { applicationBuildId } from "../pwa/urls";
 import { formatStudioReleaseVersion } from "./releaseVersion";
+import { CustomCameraMenu } from "./CustomCameraMenu";
 import "./studio.css";
 import {
   Activity,
@@ -96,6 +97,13 @@ export function StudioShell(props: StudioShellProps) {
     onToggle3DView,
     camera3DPreset = "concert",
     onCamera3DPresetChange,
+    customCameraViews = [],
+    activeCustomCameraId = null,
+    onSelectCustomCameraView,
+    onSaveCustomCameraView,
+    onUpdateCustomCameraView,
+    onRenameCustomCameraView,
+    onDeleteCustomCameraView,
     status,
     busy = false,
     focusModeDisabled = false,
@@ -787,35 +795,61 @@ export function StudioShell(props: StudioShellProps) {
             </div>
             {is3DView && onCamera3DPresetChange && (
               <div className="studio-camera-hud__preset-group" role="group" aria-label="3D camera presets">
-                {CAMERA_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`studio-camera-hud__btn ${camera3DPreset === preset.id ? "is-active" : ""}`}
-                    aria-pressed={camera3DPreset === preset.id}
-                    onClick={() => onCamera3DPresetChange(preset.id)}
-                    title={preset.title}
-                  >
-                    <span className="studio-camera-hud__btn-full">{preset.label}</span>
-                    <span className="studio-camera-hud__btn-short">{preset.shortLabel}</span>
-                  </button>
-                ))}
+                {CAMERA_PRESETS.map((preset) => {
+                  const isActivePreset = !activeCustomCameraId && camera3DPreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`studio-camera-hud__btn ${isActivePreset ? "is-active" : ""}`}
+                      aria-pressed={isActivePreset}
+                      onClick={() => onCamera3DPresetChange(preset.id)}
+                      title={preset.title}
+                    >
+                      <span className="studio-camera-hud__btn-full">{preset.label}</span>
+                      <span className="studio-camera-hud__btn-short">{preset.shortLabel}</span>
+                    </button>
+                  );
+                })}
               </div>
+            )}
+            {is3DView && onSaveCustomCameraView && onSelectCustomCameraView && (
+              <CustomCameraMenu
+                views={customCameraViews}
+                activeViewId={activeCustomCameraId}
+                onSelect={onSelectCustomCameraView}
+                onSaveNew={onSaveCustomCameraView}
+                onUpdate={onUpdateCustomCameraView}
+                onRename={onRenameCustomCameraView}
+                onDelete={onDeleteCustomCameraView}
+              />
             )}
             {is3DView && onCamera3DPresetChange && (
               <label className="studio-camera-hud__mobile-preset">
                 <span className="studio-sr-only">3D camera preset</span>
                 <select
                   aria-label="3D camera preset"
-                  value={camera3DPreset}
+                  value={activeCustomCameraId ? `custom:${activeCustomCameraId}` : camera3DPreset}
                   onChange={(event) => {
-                    const preset = CAMERA_PRESETS.find(({ id }) => id === event.currentTarget.value)?.id;
+                    const raw = event.currentTarget.value;
+                    if (raw.startsWith("custom:")) {
+                      onSelectCustomCameraView?.(raw.slice(7));
+                      return;
+                    }
+                    const preset = CAMERA_PRESETS.find(({ id }) => id === raw)?.id;
                     if (preset) onCamera3DPresetChange(preset);
                   }}
                 >
                   {CAMERA_PRESETS.map((preset) => (
                     <option key={preset.id} value={preset.id}>{preset.label}</option>
                   ))}
+                  {customCameraViews.length > 0 && (
+                    <optgroup label={dict.views.customViews}>
+                      {customCameraViews.map((view) => (
+                        <option key={view.id} value={`custom:${view.id}`}>{view.name}</option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </label>
             )}

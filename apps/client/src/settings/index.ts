@@ -1,4 +1,14 @@
 export {
+  MAX_CUSTOM_CAMERA_VIEWS,
+  MAX_CUSTOM_CAMERA_NAME_LENGTH,
+  normalizeCamera3DViewState,
+  normalizeCustomCameraName,
+  normalizeCustomCameraViews,
+  createCustomCameraViewId,
+  type CustomCameraView,
+} from "./customCameraViews.ts";
+
+export {
   DEFAULT_SETTINGS,
   MIN_UI_SCALE,
   MAX_UI_SCALE,

@@ -28,6 +28,8 @@ import {
   wrapQuotaError,
 } from "./projectDb.ts";
 import { computeSha256Hex } from "./packageExporter.ts";
+import type { Camera3DViewState } from "../render";
+import { normalizeCamera3DViewState } from "../settings/customCameraViews.ts";
 import type { StudioView } from "../studio/types.ts";
 
 export const AUTOSAVE_SESSION_ID = "current_session";
@@ -57,7 +59,12 @@ export interface SessionSnapshot {
   fingeringPlan?: FingeringPlan | null;
   activeProfileId?: string;
   viewMode?: StudioView | "split";
-  sceneView?: { dimension: "2d" | "3d"; cameraPreset: "concert" | "overhead" | "pov" | "side_arch" };
+  sceneView?: {
+    dimension: "2d" | "3d";
+    cameraPreset: "concert" | "overhead" | "pov" | "side_arch" | "top_down";
+    customCameraId?: string;
+    customCamera?: Camera3DViewState;
+  };
   practiceState?: PracticeState;
   playbackOverrides?: PlaybackOverrides;
   /** Original MusicXML text when the session was imported from MusicXML/MXL. */
@@ -90,7 +97,12 @@ const SessionSnapshotBaseSchema = z.object({
   viewMode: z.enum(["performance", "editor", "split", "play_along", "score"]).optional(),
   sceneView: z.object({
     dimension: z.enum(["2d", "3d"]),
-    cameraPreset: z.enum(["concert", "overhead", "pov", "side_arch"]),
+    cameraPreset: z.enum(["concert", "overhead", "pov", "side_arch", "top_down"]),
+    customCameraId: z.string().trim().min(1).max(64).optional(),
+    customCamera: z
+      .unknown()
+      .transform((value) => (value === undefined ? undefined : normalizeCamera3DViewState(value) ?? undefined))
+      .optional(),
   }).optional(),
   practiceState: PracticeStateSchema.optional(),
   playbackOverrides: PlaybackOverridesSchema.optional(),

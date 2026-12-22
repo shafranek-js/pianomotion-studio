@@ -95,6 +95,16 @@ export interface ViewsTranslations {
   cameraSide: string;
   followingPlayhead: string;
   returnToPlayhead: string;
+  customViews: string;
+  customViewsShort: string;
+  customViewsHint: string;
+  customViewsEmpty: string;
+  customViewNamePlaceholder: string;
+  saveCurrentView: string;
+  updateCustomView: string;
+  renameCustomView: string;
+  customViewLimitReached: string;
+  customViewDefaultPrefix: string;
 }
 
 export interface PlaybackTranslations {

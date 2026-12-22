@@ -37,7 +37,7 @@ import { importRiggedHandPosePresetJson } from "./riggedHandPosePreset";
 
 export type { RiggedPoseEditTimepoint } from "./riggedPoseEditNavigation";
 
-export type Camera3DPreset = "concert" | "overhead" | "pov" | "side_arch";
+export type Camera3DPreset = "concert" | "overhead" | "pov" | "side_arch" | "top_down";
 
 export function filterLessonHandPoses(
   lessonHand: "left" | "right" | "both",
@@ -128,6 +128,7 @@ interface CameraStateSnapshot {
   fov: number;
   presetCameraDistance: number;
   lastViewportFitDistance: number | null;
+  customCameraView: Camera3DViewState | null;
 }
 
 /** Keeps the full keyboard in frame on narrow viewports while preserving each preset's view direction. */
@@ -137,6 +138,7 @@ export function calculatePianoCameraFit(
   baseFov: number,
   preferredDistance: number,
   fitToKeyboard = true,
+  topDownTight = false,
 ): PianoCameraFit {
   const aspect = Math.max(0.1, width) / Math.max(0.1, height);
   if (!fitToKeyboard) {
@@ -150,9 +152,10 @@ export function calculatePianoCameraFit(
   const fov = Math.min(65, baseFov * fovFactor);
 
   // Full 88-key piano keyboard width is 48 inches (±24 in from center).
-  // With cheeks and safe viewing margin (~8%), half-extent is ~27.2 in.
-  const halfWidthWithMargin = (KEYBOARD_WIDTH_IN * 0.5 + 1.2) * 1.08;
-  const frontKeyDepthOffset = 3.5;
+  // Angled presets add front-key depth margin; a straight top-down camera lies
+  // perpendicular to the key plane and frames the full 88-key span edge-to-edge.
+  const halfWidthWithMargin = (KEYBOARD_WIDTH_IN * 0.5 + 1.2) * (topDownTight ? 1.02 : 1.08);
+  const frontKeyDepthOffset = topDownTight ? 0 : 3.5;
 
   const halfHorizontalFov = Math.tan((fov * Math.PI) / 360) * aspect;
   const minDistance = halfWidthWithMargin / Math.max(1e-4, halfHorizontalFov) + frontKeyDepthOffset;
@@ -321,6 +324,11 @@ const CAMERA_PRESETS: Record<Camera3DPreset, CameraPose> = {
     target: [-2.0, 1.0, -2.5],
     fov: 36,
   },
+  top_down: {
+    position: [0, 20.0, -4.97],
+    target: [0, 0.0, -5.0],
+    fov: 36,
+  },
 };
 
 function poseEditFingerForBoneName(name: string): RiggedPoseEditFingerFilter | null {
@@ -439,6 +447,7 @@ export class PianoScene3D {
   private onPianoKeyDown?: (pitch: number) => void;
   private onPianoKeyUp?: (pitch: number) => void;
   private currentPreset: Camera3DPreset = "concert";
+  private customCameraView: Camera3DViewState | null = null;
   private presetCameraDistance = 0;
   private lastViewportFitDistance: number | null = null;
   private keyboardFocusActive = false;
@@ -567,6 +576,7 @@ export class PianoScene3D {
         };
         controls.addEventListener("change", () => {
           if (!this.isDestroyed && !this.isUpdatingControlsInternally && this.canvas.style.display !== "none") {
+            this.customCameraView = null;
             this.renderFrame();
           }
         });
@@ -648,6 +658,38 @@ export class PianoScene3D {
     // renderer size until ResizeObserver reports a real visible viewport.
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
     this.camera.aspect = width / height;
+    if (this.customCameraView && !this.keyboardFocusActive) {
+      const saved = this.customCameraView;
+      this.camera.position.set(saved.position[0], saved.position[1], saved.position[2]);
+      this.cameraTarget.set(saved.target[0], saved.target[1], saved.target[2]);
+      this.presetCameraDistance = this.camera.position.distanceTo(this.cameraTarget);
+      this.lastViewportFitDistance = null;
+      this.camera.fov = calculateCustomCameraExportFov(
+        saved.fov,
+        saved.viewportWidth,
+        saved.viewportHeight,
+        width,
+        height,
+      );
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(width, height);
+      this.stage3D?.setViewportWidth(width);
+      if (this.controls) {
+        this.controls.maxDistance = Math.max(180, this.presetCameraDistance * 1.5);
+        this.controls.target.copy(this.cameraTarget);
+        this.isUpdatingControlsInternally = true;
+        try {
+          this.controls.update();
+        } finally {
+          this.isUpdatingControlsInternally = false;
+        }
+      } else {
+        this.camera.lookAt(this.cameraTarget);
+        this.camera.updateMatrixWorld(true);
+      }
+      this.renderFrame();
+      return;
+    }
     const baseFov = CAMERA_PRESETS[this.currentPreset].fov;
     const target = this.controls?.target ?? this.cameraTarget;
     const offset = this.camera.position.clone().sub(target);
@@ -658,10 +700,11 @@ export class PianoScene3D {
     const alreadyFitted = this.lastViewportFitDistance !== null &&
       Math.abs(currentDistance - this.lastViewportFitDistance) < 0.05;
     const preferredDistance = alreadyFitted ? this.presetCameraDistance : currentDistance;
-    const fitToKeyboard = this.keyboardFocusActive || this.currentPreset === "concert" || this.currentPreset === "overhead";
+    const isTopDown = this.currentPreset === "top_down";
+    const fitToKeyboard = this.keyboardFocusActive || this.currentPreset === "concert" || this.currentPreset === "overhead" || isTopDown;
     const fit = this.keyboardFocusActive
       ? calculateKeyboardFocusCameraFit(width, height, baseFov, preferredDistance, direction, target)
-      : calculatePianoCameraFit(width, height, baseFov, preferredDistance, fitToKeyboard);
+      : calculatePianoCameraFit(width, height, baseFov, preferredDistance, fitToKeyboard, isTopDown);
     this.camera.position.copy(target).addScaledVector(direction, fit.distance);
     this.camera.fov = fit.fov;
     this.camera.updateProjectionMatrix();
@@ -708,6 +751,7 @@ export class PianoScene3D {
       this.keyboardFocusRestoreState = null;
     }
     this.currentPreset = preset;
+    this.customCameraView = null;
     const cfg = CAMERA_PRESETS[preset];
     this.camera.position.set(...cfg.position);
     this.cameraTarget.set(...cfg.target);
@@ -753,11 +797,25 @@ export class PianoScene3D {
       fov: this.camera.fov,
       presetCameraDistance: this.presetCameraDistance,
       lastViewportFitDistance: this.lastViewportFitDistance,
+      customCameraView: this.customCameraView
+        ? {
+            ...this.customCameraView,
+            position: [...this.customCameraView.position],
+            target: [...this.customCameraView.target],
+          }
+        : null,
     };
   }
 
   private restoreCameraState(state: CameraStateSnapshot): void {
     this.currentPreset = state.preset;
+    this.customCameraView = state.customCameraView
+      ? {
+          ...state.customCameraView,
+          position: [...state.customCameraView.position],
+          target: [...state.customCameraView.target],
+        }
+      : null;
     this.camera.position.copy(state.position);
     this.camera.fov = state.fov;
     this.cameraTarget.copy(state.target);
@@ -802,6 +860,11 @@ export class PianoScene3D {
     const width = this.fixedViewport?.width ?? Math.max(2, this.target.clientWidth || 960);
     const height = this.fixedViewport?.height ?? Math.max(2, this.target.clientHeight || 540);
     this.currentPreset = view.preset;
+    this.customCameraView = {
+      ...view,
+      position: [view.position[0], view.position[1], view.position[2]],
+      target: [view.target[0], view.target[1], view.target[2]],
+    };
     this.keyboardFocusActive = Boolean(view.keyboardFocus);
     this.keyboardFocusRestoreState = null;
     this.camera.position.set(view.position[0], view.position[1], view.position[2]);
@@ -820,6 +883,7 @@ export class PianoScene3D {
     this.renderer.setSize(width, height);
     this.stage3D?.setViewportWidth(width);
     if (this.controls) {
+      this.controls.maxDistance = Math.max(180, this.presetCameraDistance * 1.5);
       this.controls.target.copy(this.cameraTarget);
       this.isUpdatingControlsInternally = true;
       try {
