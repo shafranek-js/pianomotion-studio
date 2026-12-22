@@ -1,3 +1,4 @@
+import { equivalentVariant } from "../../apps/client/src/learn/variantEquivalence";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { parseCourse } from "../../apps/client/src/learn/data";
@@ -19,6 +20,12 @@ it("loads every published Blues exercise with the studio's MIDI and notation par
   expect(course.backing).toHaveLength(4);
   const variants = items.flatMap((e) => e.variants);
   expect(variants).toHaveLength(125);
+  for (const exercise of items) {
+    for (const v of exercise.variants) {
+      expect(equivalentVariant(files, exercise.variants[0]!, v), v.midi).toBe(true);
+    }
+  }
+  expect(equivalentVariant(files, items[0]!.variants[0]!, items[20]!.variants[0]!)).toBe(false);
   for (const text of [
     course.title,
     course.guide,

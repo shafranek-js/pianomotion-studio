@@ -929,6 +929,13 @@ export class Keyboard3DView {
     this.refreshKeyStates();
   }
 
+  private lessonCues: ReadonlyMap<number, number> = new Map();
+
+  public setLessonCues(cues: ReadonlyMap<number, number>): void {
+    this.lessonCues = cues;
+    this.refreshKeyStates();
+  }
+
   private refreshKeyStates(): void {
     for (const [pitch, entry] of this.keysByPitch.entries()) {
       const isPressed = this.activePitches.has(pitch);
@@ -983,6 +990,12 @@ export class Keyboard3DView {
         entry.material.color.setHex(entry.isBlack ? 0x111216 : 0xf2efe6);
         entry.material.emissive.setHex(0x000000);
         entry.material.emissiveIntensity = 0;
+      }
+      const cue = this.lessonCues.get(pitch);
+      if (cue !== undefined && !isWrong) {
+        entry.material.emissive.setHex(cue);
+        entry.material.emissiveIntensity = 0.6;
+        entry.material.color.multiplyScalar(0.55);
       }
     }
   }

@@ -1,0 +1,37 @@
+.learn-midi-shortcuts {
+  margin: 12px 0;
+}
+.learn-midi-shortcuts__body {
+  display: grid;
+  gap: 9px;
+  padding-top: 12px;
+}
+.learn-midi-shortcuts__toggle,
+.learn-midi-shortcuts__field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.learn-midi-shortcuts__field {
+  justify-content: space-between;
+}
+.learn-midi-shortcuts__field select {
+  max-width: 58%;
+}
+.learn-midi-shortcuts__mapping {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 7px 12px;
+}
+.learn-midi-shortcuts__pedal {
+  padding: 8px;
+  border: 1px solid #313d47;
+  border-radius: 8px;
+}
+.learn-midi-shortcuts__conflicts {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  font-size: 12px;
+}

@@ -16,5 +16,25 @@ const labels: Record<string, string> = {
   it: "I miei corsi|Continua|Apri|Importa cartella|Importa pacchetto|Installa|Lezioni|Piano di studio|Basi|Materiali|Progressi|Completa manualmente|Avanti|Indietro|Disponibile offline|Verifica accesso offline|Esercizi|Chiudi|Scarica|Ripeti|Lingua|Ripetizioni riuscite|Al corso|Guida|Anteprima|Annulla|moduli|Apri corso|Ascolta|Esercitati|Valuta|Seleziona ingresso MIDI|MIDI connesso|MIDI non connesso|Note|Ritmo|Obiettivo: note ≥90% · ritmo ≥80%|Superato|Riprova|Ascolto|Esercizio|Flow|Valutazione|Pronto|Collega una tastiera MIDI per esercitarti e valutare.|In modalità Esercitati il ritmo non viene valutato.|Tempo successivo|Lezione successiva|Corso completato|Comandi lezione|Suona tutte le note senza errori al tuo ritmo.|Esercizio completato",
   es: "Mis cursos|Continuar|Abrir|Importar carpeta|Importar paquete|Instalar|Lecciones|Plan de estudio|Pistas|Materiales|Progreso|Completar manualmente|Siguiente|Anterior|Disponible sin conexión|Comprobar acceso|Ejercicios|Cerrar|Descargar|Repetir|Idioma|Repeticiones correctas|Al curso|Guía|Vista previa|Cancelar|módulos|Abrir curso|Escuchar|Practicar|Evaluar|Seleccionar entrada MIDI|MIDI conectado|MIDI no conectado|Notas|Ritmo|Criterio: notas ≥90% · ritmo ≥80%|Superado|Inténtalo otra vez|Escuchando|Practicando|Flujo|Evaluando|Listo|Conecta un teclado MIDI para practicar y evaluar.|En Práctica no se evalúa el ritmo.|Siguiente tempo|Siguiente lección|Curso completado|Acciones de la lección|Toca todas las notas sin errores a tu ritmo.|Ejercicio completado",
 };
-export const words = (language: string) =>
-  (labels[language] ?? labels.en).split("|");
+const progressWords: Record<string, [string, string, string, string, string]> = {
+  en: ["Wait", "Flow", "Perform", "Practice only · no course credit", "Completed manually"],
+  ru: ["Ожидание", "Поток", "Исполнение", "Тренировка без зачёта", "Завершено вручную"],
+  cs: ["Čekání", "Plynule", "Provedení", "Cvičení bez zápočtu", "Dokončeno ručně"],
+  uk: ["Очікування", "Потік", "Виконання", "Тренування без заліку", "Завершено вручну"],
+  de: ["Warten", "Flow", "Spielen", "Üben ohne Wertung", "Manuell abgeschlossen"],
+  es: ["Espera", "Flujo", "Interpretación", "Práctica sin evaluación", "Completado manualmente"],
+  it: ["Attesa", "Flow", "Esecuzione", "Pratica senza valutazione", "Completato manualmente"],
+};
+
+export const words = (language: string) => {
+  const key = labels[language] ? language : "en";
+  const result = labels[key]!.split("|");
+  const [wait, flow, perform, practiceOnly, manualDone] =
+    progressWords[key] ?? progressWords.en!;
+  result[40] = wait;
+  result[41] = flow;
+  result[42] = perform;
+  result[52] = practiceOnly;
+  result[53] = manualDone;
+  return result;
+};

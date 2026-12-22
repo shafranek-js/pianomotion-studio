@@ -23,7 +23,11 @@ export interface LearnPassDetail {
   mode?: "wait" | "flow" | "perform";
   notes?: number;
   rhythm?: number;
+  /** Actual playback ratio used for this run (for example 0.75 or 1.25). */
+  speed: number;
   loop?: boolean;
+  /** True when a guided step intentionally covers only one hand. */
+  partial?: boolean;
 }
 
 export const LEARN_OPEN_EVENT = "learn-open";
@@ -78,29 +82,38 @@ export function emitLearnPosition(seconds: number, mode: string): void {
 
 export function emitLearnPass(
   success: boolean,
-  extra?: Omit<LearnPassDetail, "success">,
+  extra?: Omit<LearnPassDetail, "success" | "speed"> & { speed?: number },
 ): void {
   if (typeof window === "undefined") return;
+  const requestedSpeed = extra?.speed;
+  const speed = typeof requestedSpeed === "number" && Number.isFinite(requestedSpeed) && requestedSpeed > 0
+    ? requestedSpeed
+    : 1;
   window.dispatchEvent(
-    new CustomEvent<LearnPassDetail>(LEARN_PASS_EVENT, { detail: { ...extra, success } }),
+    new CustomEvent<LearnPassDetail>(LEARN_PASS_EVENT, { detail: { ...extra, speed, success } }),
   );
 }
 
-export type LearnAction = "listen" | "practice" | "assess" | "connect" | "repeat" | "success-cue" | "retry-cue";
+export type LearnAction = "listen" | "practice" | "assess" | "flow" | "drill" | "exit-drill" | "connect" | "repeat" | "success-cue" | "retry-cue";
 export interface LearnActionDetail {
   action: LearnAction;
+  hand?: LessonHand;
+  speed?: number;
+  measure?: number;
 }
 export interface LearnStatusDetail {
   mode: "listen" | "wait" | "flow" | "perform" | "other";
   midiConnected: boolean;
   completed: boolean;
+  speed?: number;
+  drilling?: boolean;
 }
 export const LEARN_ACTION_EVENT = "learn-action";
 export const LEARN_STATUS_EVENT = "learn-status";
 
-export function sendLearnAction(action: LearnAction): void {
+export function sendLearnAction(action: LearnAction, options: Omit<LearnActionDetail, "action"> = {}): void {
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent<LearnActionDetail>(LEARN_ACTION_EVENT, { detail: { action } }));
+    window.dispatchEvent(new CustomEvent<LearnActionDetail>(LEARN_ACTION_EVENT, { detail: { action, ...options } }));
   }
 }
 

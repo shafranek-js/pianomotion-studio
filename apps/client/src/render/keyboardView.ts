@@ -292,6 +292,13 @@ export class KeyboardView extends Container {
     return this.layout.getPitchAt(x, y);
   }
 
+  private lessonCues: ReadonlyMap<number, number> = new Map();
+
+  public setLessonCues(cues: ReadonlyMap<number, number>): void {
+    this.lessonCues = cues;
+    this.renderKeyboard();
+  }
+
   public setPlayAlongState(
     targets?: Map<number, KeyPressInfo> | null,
     wrongPitches?: Set<number> | null,
@@ -433,6 +440,13 @@ export class KeyboardView extends Container {
         }
       }
 
+      const cue = this.lessonCues.get(p);
+      if (cue !== undefined) {
+        this.whiteKeysGraphics
+          .roundRect(r.x + 1, r.y + this.layout.blackH, Math.max(2, r.width - 2),
+            Math.max(2, r.height - this.layout.blackH - 2), 2)
+          .stroke({ width: 3, color: cue });
+      }
       // Pressed or target badge with finger label
       if (press && !isWrong) {
         const badgeInfo = target ? { hand: target.hand, finger: target.finger ?? press.finger } : press;
@@ -496,6 +510,11 @@ export class KeyboardView extends Container {
             .roundRect(r.x + 3, r.y, r.width - 6, Math.max(2, bevelHeight - 3), 1)
             .fill(0x18181c);
         }
+      }
+      const cue = this.lessonCues.get(p);
+      if (cue !== undefined) {
+        this.blackKeysGraphics.roundRect(r.x, r.y, r.width, r.height, 2)
+          .stroke({ width: 2, color: cue });
       }
     }
   }

@@ -366,3 +366,64 @@ body:has(.studio-shell[data-focus-mode="on"]) .learn-panel {
 }
 .learn-panel .learn-controls button,
 .learn-panel .learn-connect { overflow-wrap: anywhere; }
+
+.learn-panel fieldset[hidden] { display: none; }
+.learn-panel .learn-status { flex-wrap: wrap; }
+.learn-panel .learn-status > span:last-child { min-width: 0; }
+.learn-panel .learn-status > strong { margin-right: auto; }
+
+.learn-panel .learn-coach-details { padding: 0; margin: 0; border: 0; }
+.learn-panel .lesson-review__bar { padding: 7px; gap: 5px; }
+.learn-panel .lesson-review__bar ul { padding-left: 4px; }
+.learn-panel .learn-midi-shortcuts { padding: 8px; }
+.learn-panel .learn-coach-steps button { min-height: 28px; font-size: 11px; padding: 3px 6px; }
+.learn-panel .learn-controls { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.learn-progress {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0;
+}
+.learn-progress-row,
+.learn-progress-tempo {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #313d47;
+  border-radius: 7px;
+  background: #1b222a;
+  color: #c5d0da;
+  font-size: 11px;
+}
+.learn-progress-row {
+  grid-template-columns: auto auto minmax(40px, 1fr);
+}
+.learn-progress-row progress { margin: 0; }
+.learn-progress-unmatched {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border: 1px dashed #46525b;
+  border-radius: 7px;
+  color: #a7bac8;
+  font-size: 11px;
+}
+.learn-progress-tempo {
+  grid-template-columns: auto 1fr 1fr;
+}
+.learn-progress-tempo button { min-height: 29px; padding: 3px 8px; }
+.learn-progress-tempo button[aria-pressed="true"] {
+  color: #09241e;
+  border-color: #75d4bf;
+  background: #75d4bf;
+}
+.learn-progress-tempo span { min-width: 0; overflow-wrap: anywhere; }
+.learn-progress-tempo b { white-space: nowrap; }
+.learn-panel .learn-controls button { overflow-wrap: anywhere; }
+.learn-manual-done { color: #91e5cb !important; font-weight: 700; }
+@media (max-width: 650px) {
+  .learn-panel .learn-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .learn-progress-tempo { grid-template-columns: auto 1fr; }
+  .learn-progress-tempo span:last-child { grid-column: 2; }
+}

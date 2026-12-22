@@ -22,6 +22,9 @@ async function installLessonMidi(page: import("@playwright/test").Page) {
       value: async () => access,
     });
     Object.assign(window, {
+      lessonPedal: (value: number) => input.onmidimessage?.({
+        data: new Uint8Array([176, 64, value]), timeStamp: performance.now(),
+      }),
       lessonKey: (pitch: number) => {
         for (const status of [144, 128])
           input.onmidimessage?.({
@@ -56,12 +59,7 @@ test("Blues Piano downloads on demand and resumes a manually completed Swing les
   await dialog.locator(".learn-entry").nth(2).click();
   const panel = page.locator("aside.learn-panel");
   await expect(panel).toBeVisible({ timeout: 60000 });
-  await panel.getByText("60 BPM", { exact: true }).click();
-  await expect(panel.getByText("60 BPM", { exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-    { timeout: 60000 },
-  );
+  await expect(panel.getByText("60 BPM", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Focus mode", exact: true }).click();
   await expect(panel).toBeHidden();
   await page.keyboard.press("Escape");
@@ -86,28 +84,16 @@ test("Blues Piano downloads on demand and resumes a manually completed Swing les
   await play(true);
   await expect(panel.getByText("1 / 3", { exact: true })).toBeVisible();
   await panel.getByText("Complete manually").click();
-  await expect(panel.getByText("3 / 3", { exact: true })).toBeVisible();
-  const advance = panel.locator(".learn-advance");
-  await expect(advance).toContainText("80 BPM");
-  await advance.click();
-  await expect(panel.getByText("80 BPM", { exact: true })).toHaveAttribute("aria-pressed", "true", { timeout: 60000 });
-  await expect(panel.getByText("0 / 3", { exact: true })).toBeVisible();
-  await expect(advance).toHaveCount(0);
-  await panel.getByText("60 BPM", { exact: true }).click();
-  await expect(panel.getByText("3 / 3", { exact: true })).toBeVisible({ timeout: 60000 });
-  await panel.locator("select").selectOption("ru");
+  await expect(panel.getByText("1 / 3", { exact: true })).toBeVisible();
+  await expect(panel).toContainText("✓*");
+  await panel.getByRole("combobox", { name: "Language", exact: true }).selectOption("ru");
   await panel.getByText("Закрыть", { exact: true }).click();
   await expect(panel).toBeHidden();
   await page.reload();
   await learn.click({ timeout: 120000 });
   await dialog.getByText("Продолжить", { exact: true }).click();
-  await expect(panel.getByText("3 / 3", { exact: true })).toBeVisible({
-    timeout: 60000,
-  });
-  await expect(panel.getByText("60 BPM", { exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(panel.getByText("1 / 3", { exact: true })).toBeVisible({timeout:60000});
+  await expect(panel).toContainText("✓*");
   expect(downloads).toBe(1);
 });
 test("Blues Piano assigns Scale Patterns, bass and coordination to the intended hands", async ({
@@ -174,15 +160,16 @@ test("Learn actions play the demo, teach in Wait and grade Perform and Flow usin
   const panel = page.locator("aside.learn-panel");
   await expect(panel).toBeVisible({ timeout: 60000 });
   const action = (name: string) => panel.getByRole("button", { name, exact: true });
+  await page.getByTestId("practice-mode-flow").click();
   await action("80 BPM").click();
   await expect(action("80 BPM")).toHaveAttribute("aria-pressed", "true", { timeout: 60000 });
   await button("2D").click();
   await action("Listen").click();
   await expect.poll(() => page.evaluate(() => window.__playerSnapshot?.viewMode)).toBe("performance");
   await expect.poll(() => page.evaluate(() => window.__playerSnapshot?.currentTimeSeconds), { timeout: 30000 }).toBeGreaterThan(0);
-  await action("Practice").click();
+  await action("Wait").click();
   await expect(page.getByTestId("practice-mode-wait")).toHaveAttribute("aria-pressed", "true");
-  await expect(panel.getByText("0 / 3", { exact: true })).toBeVisible();
+  await expect(panel.getByTestId("learn-attempt-count")).toHaveText("0 / 3");
   await panel.locator(".learn-connect").click();
   await expect(panel.locator(".learn-connect")).toHaveCount(0);
   const epoch = new Date(await page.evaluate(() => Date.now()));
@@ -223,7 +210,7 @@ test("Learn actions play the demo, teach in Wait and grade Perform and Flow usin
   const key = () => page.evaluate(() =>
     (window as unknown as { lessonKey: (pitch: number) => void }).lessonKey(60));
   for (const mode of ["perform", "flow"]) {
-    if (mode === "perform") await action("Assess").click();
+    if (mode === "perform") await action("Perform").click();
     else {
       await page.getByTestId("practice-mode-flow").click();
       await page.getByTestId("play-along-realtime-play").click();
@@ -235,19 +222,260 @@ test("Learn actions play the demo, teach in Wait and grade Perform and Flow usin
     await expect(countdown).toContainText("2");
     await page.clock.fastForward(2000);
     await expect(page.getByTestId("play-along-realtime-status")).toHaveClass(/count-in/);
-    // Four count-in beats, followed by 32 quarter notes at 80 BPM.
-    await page.clock.fastForward(3000);
-    for (let beat = 0; beat < 32; beat++) {
-      await key();
-      await page.clock.fastForward(750);
+    // Each mode starts at zero despite the earlier successful Wait run.
+    await expect(panel.getByTestId("learn-attempt-count")).toHaveText("0 / 3");
+    for (let pass = 1; pass <= (mode === "perform" ? 3 : 1); pass++) {
+      await page.clock.fastForward(3000);
+      for (let beat = 0; beat < 32; beat++) {
+        await key();
+        await page.clock.fastForward(750);
+      }
+      await page.clock.fastForward(1000);
+      await expect(panel.getByTestId("learn-attempt-count")).toHaveText(pass + " / 3");
+      await expect(panel.locator(".learn-result-metrics b")).toHaveText(["100%", "100%"]);
+      if (pass === 3) {
+        await expect(countdown).toHaveCount(0);
+        await expect(panel.locator(".learn-advance")).toBeVisible();
+      } else {
+        await expect(countdown).toContainText("2");
+        if (mode === "perform") await page.clock.fastForward(2000);
+      }
     }
-    await page.clock.fastForward(1000);
-    await expect(panel.getByText(mode === "perform" ? "2 / 3" : "3 / 3", { exact: true })).toBeVisible({ timeout: 10000 });
+  }
+});
+
+test("Learn hands-free controls, Focus and drill recovery", async ({ page }) => {
+  test.setTimeout(240000);
+  await page.clock.install();
+  await installLessonMidi(page);
+  await page.goto("/");
+  const button = (name: string) => page.getByRole("button", { name, exact: true }).first();
+  await button("Learn").click({ timeout: 120000 });
+  const catalog = page.locator("dialog.learn");
+  await catalog.getByText("Download", { exact: true }).click();
+  await catalog.locator(".learn-entry").first().click({ timeout: 60000 });
+  const panel = page.locator("aside.learn-panel");
+  await expect(panel).toBeVisible({ timeout: 60000 });
+  await button("2D").click();
+  await panel.locator(".learn-connect").click();
+  await panel.getByRole("checkbox", { name: "Auto Repeat" }).uncheck();
+  await panel.locator(".learn-midi-shortcuts summary").click();
+  const enable = panel.getByRole("checkbox", { name: "Enable MIDI shortcuts" });
+  await expect(enable).not.toBeChecked();
+  await enable.check();
+  await page.getByTestId("midi-shortcut-keyboard-size").selectOption("61");
+  await expect(page.getByTestId("midi-shortcut-restart")).toHaveValue("36");
+  await page.getByTestId("midi-shortcut-keyboard-size").selectOption("88");
+  await page.getByTestId("midi-shortcut-next").selectOption("60");
+  await panel.getByRole("checkbox", { name: "Use a pedal shortcut" }).check();
+  await panel.locator(".learn-midi-shortcuts summary").click();
+  const play = (pitches: number[]) => page.evaluate((notes) => {
+    const key = (window as unknown as {lessonKey: (pitch: number) => void}).lessonKey;
+    notes.forEach(key);
+  }, pitches);
+  await play([23]);
+  await expect(panel.locator(".learn-controls button").first()).toHaveAttribute("aria-pressed", "true");
+  await play([24]);
+  await expect(page.getByTestId("practice-mode-wait")).toHaveAttribute("aria-pressed", "true");
+  await button("Focus mode").click();
+  const hud = page.getByTestId("lesson-hud");
+  await expect(hud).toContainText("Quarter Notes");
+  await expect(hud).not.toContainText("BPM");
+  await play([61]);
+  await expect(hud).toContainText("C♯4");
+  await play(Array(32).fill(60));
+  await expect(hud).toContainText("Try again");
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeVisible();
+  await expect(panel.getByTestId("learn-attempt-count")).toHaveText("0 / 3");
+  const review = page.getByTestId("lesson-review");
+  await expect(review).toContainText("C♯4");
+  await expect(review).toContainText("C4");
+  const epoch = new Date(await page.evaluate(() => Date.now()));
+  await page.clock.pauseAt(new Date(epoch.getTime() + 2000));
+  await review.getByRole("button", { name: "Drill bar 1", exact: true }).click();
+  await expect(page.getByTestId("practice-mode-flow")).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.locator(".learn-status")).toContainText("30");
+  await page.clock.fastForward(8000);
+  for (let i = 0; i < 8; i++) {
+    await play([60]);
+    await page.clock.fastForward(2000);
+  }
+  await expect(page.getByTestId("practice-mode-wait")).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.getByTestId("learn-attempt-count")).toHaveText("0 / 3");
+  await play([26]);
+  await expect(page.getByTestId("practice-mode-perform")).toHaveAttribute("aria-pressed", "true");
+  await play([24]);
+  await play([60, 21]);
+  await play(Array(32).fill(60));
+  await expect(panel.getByText("1 / 3", { exact: true })).toBeVisible();
+  await page.clock.resume();
+  await page.evaluate(() => {
+    const pedal = (window as unknown as {lessonPedal: (value:number) => void}).lessonPedal;
+    pedal(127);
+    pedal(0);
+  });
+  await expect(panel.locator("h2")).toContainText("Straight Eighths", {timeout: 60000});
+});
+
+test("Learn adaptive tempo advances by 5 BPM, stops at goal and separates hand steps", async ({ page }) => {
+  test.setTimeout(300000);
+  await page.clock.install();
+  await installLessonMidi(page);
+  await page.goto("/");
+  const button = (name: string) => page.getByRole("button", { name, exact: true }).first();
+  await button("Learn").click({ timeout: 120000 });
+  const catalog = page.locator("dialog.learn");
+  await catalog.getByText("Download", { exact: true }).click();
+  await catalog.locator(".learn-entry").first().click({ timeout: 60000 });
+  const panel = page.locator("aside.learn-panel");
+  await expect(panel).toBeVisible({ timeout: 60000 });
+  await button("2D").click();
+  await panel.locator(".learn-connect").click();
+  const coach = panel.locator(".learn-coach");
+  await coach.locator("summary").click();
+  const steps = coach.locator("li");
+  await expect(steps).toHaveCount(4);
+  await expect(coach.getByRole("checkbox")).toHaveCount(0);
+  await page.getByTestId("practice-mode-flow").click();
+  await coach.getByRole("checkbox").check();
+  await coach.getByRole("spinbutton", { name: "Goal" }).fill("45");
+  await coach.getByRole("spinbutton", { name: "Goal" }).blur();
+  const epoch = new Date(await page.evaluate(() => Date.now()));
+  await page.clock.pauseAt(new Date(epoch.getTime() + 2000));
+  await steps.nth(2).getByRole("button").click();
+  const rt = page.getByTestId("play-along-realtime-status");
+  await expect(rt).toHaveClass(/count-in/);
+  const playRun = async (bpm: number) => {
+    await expect(panel.locator(".learn-status")).toContainText(String(bpm));
+    const beat = 60000 / bpm;
+    await page.clock.fastForward(Math.ceil(4 * beat));
+    for (let i = 0; i < 32; i++) {
+      await page.evaluate(() => (window as unknown as { lessonKey: (p: number) => void }).lessonKey(60));
+      await page.clock.fastForward(Math.round(beat));
+    }
+    await page.clock.fastForward(1100);
     await expect(panel.locator(".learn-result-metrics b")).toHaveText(["100%", "100%"]);
-    if (mode === "flow") {
-      await page.clock.fastForward(4000);
-      await expect(countdown).toHaveCount(0);
-      await expect(page.getByTestId("play-along-realtime-status")).toHaveClass(/completed/);
-    }
+  };
+  const manualRestart = () => page.evaluate(() => window.dispatchEvent(
+    new CustomEvent("lesson-shortcut", { detail: "restart" }),
+  ));
+  await playRun(40);
+  await page.clock.fastForward(2100);
+  await playRun(40);
+  await panel.getByRole("checkbox", { name: "Auto Repeat" }).uncheck();
+  await manualRestart();
+  await expect(rt).toHaveClass(/count-in/);
+  await playRun(40);
+  await manualRestart();
+  await expect(rt).toHaveClass(/count-in/);
+  await expect(panel.locator(".learn-status")).toContainText("45");
+  await playRun(45);
+  await manualRestart();
+  await playRun(45);
+  await manualRestart();
+  await playRun(45);
+  await expect(rt).toHaveClass(/completed/);
+  await expect(panel.locator(".learn-progress-unmatched")).toContainText("Practice only");
+  const tempos = panel.locator(".learn-progress-tempo");
+  await expect(tempos.first().locator("b")).toHaveText(["3 / 3", "0 / 3"]);
+  await expect(tempos.nth(1).locator("b")).toHaveText(["0 / 3", "0 / 3"]);
+  await page.clock.resume();
+  await panel.getByText("Back to course", { exact: true }).click();
+  await catalog.locator(".learn-entry").nth(5).click();
+  await expect(panel.locator("h2")).toContainText("Rhythm Coordination", { timeout: 60000 });
+  await coach.locator("summary").click();
+  await expect(steps).toHaveCount(6);
+  for (const [i, name] of [[1, "Right hand"], [2, "Left hand"], [3, "Both hands"]] as const) {
+    await steps.nth(i).getByRole("button").click();
+    await expect(page.getByRole("group", {name: "Hand practice mode"}).getByRole("button", {name, exact:true})).toHaveAttribute("aria-pressed", "true");
+  }
+});
+
+test("C Minor Blues Scale separates untimed Wait from Flow and Perform", async ({ page }) => {
+  test.setTimeout(300000);
+  await installLessonMidi(page);
+  await page.goto("/");
+  const button = (name: string) => page.getByRole("button", { name, exact: true }).first();
+  await button("Learn").click({ timeout: 120000 });
+  const catalog = page.locator("dialog.learn");
+  await catalog.getByText("Download", { exact: true }).click();
+  const scales = catalog.locator("details").nth(3);
+  await scales.waitFor({ timeout: 60000 });
+  if (!(await scales.evaluate(el => el.hasAttribute("open")))) await scales.locator("summary").click();
+  await scales.locator(".learn-entry").first().click();
+  const panel = page.locator("aside.learn-panel");
+  await expect(panel.locator("h2")).toContainText("C Minor Blues Scale", { timeout: 60000 });
+  await button("2D").click();
+  await panel.locator(".learn-connect").click();
+  await expect(panel.getByText("40 BPM", { exact: true })).toHaveCount(0);
+  await panel.getByRole("checkbox", { name: "Auto Repeat" }).uncheck();
+  for (let n = 1; n <= 3; n++) {
+    if (n > 1) await button("Restart from beginning").click();
+    await page.evaluate(async delay => {
+      const key = (window as unknown as { lessonKey(pitch: number): void }).lessonKey;
+      const scale = [60, 63, 65, 66, 67, 70, 72];
+      for (let i = 0; i < 2; i++) {
+        scale.forEach(key);
+        await new Promise(resolve => setTimeout(resolve, delay));
+        [...scale].reverse().forEach(key);
+      }
+    }, n * 90);
+    await expect(panel.getByText(n + " / 3", {exact:true})).toBeVisible();
+  }
+  const advance = panel.locator(".learn-advance");
+  await expect(advance).toContainText("Flow");
+  await advance.click();
+  await expect(page.getByTestId("practice-mode-flow")).toHaveAttribute("aria-pressed","true");
+  await expect(panel.getByTestId("learn-attempt-count")).toHaveText("0 / 3");
+  await panel.getByText("60 BPM", {exact:true}).click();
+  await expect(panel.getByText("60 BPM", {exact:true})).toHaveAttribute("aria-pressed","true", {timeout:60000});
+  await page.getByTestId("practice-mode-perform").click();
+  await expect(panel.getByTestId("learn-attempt-count")).toHaveText("0 / 3");
+  await page.getByTestId("practice-mode-wait").click();
+  await expect(panel.getByText("3 / 3", {exact:true})).toBeVisible();
+  await expect(panel.getByText("60 BPM", {exact:true})).toHaveCount(0);
+});
+
+test("Learn migrates legacy BPM attempts only once and keeps manual completion separate", async ({page}) => {
+  test.setTimeout(180000);
+  await page.goto("/");
+  const learn = page.getByRole("button", {name:"Learn",exact:true}).first();
+  await learn.waitFor({timeout:120000});
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open("pianomotion-learn-progress", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("journal");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction("journal", "readwrite");
+        tx.objectStore("journal").put({ courses: { [JSON.stringify("blues")]: {
+          attempts: {
+            [JSON.stringify(["m01-e01",40])]: { count: 2 },
+            [JSON.stringify(["m01-e01",60])]: { count: 1 },
+            [JSON.stringify(["m01-e02",80])]: { count: 3, method: "manual" },
+          },
+        } } }, "local");
+        tx.oncomplete = () => {open.result.close(); resolve();};
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+  });
+  for (let i=0;i<2;i++) {
+    await page.reload();
+    await learn.click({timeout:60000});
+    await expect(page.locator("dialog.learn")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => new Promise(resolve => {
+      const open = indexedDB.open("pianomotion-learn-progress");
+      open.onsuccess = () => {
+        const read = open.result.transaction("journal").objectStore("journal").get("local");
+        read.onsuccess = () => {
+          open.result.close();
+          const progress = read.result.courses[JSON.stringify("blues")];
+          resolve([read.result.version,progress.attempts[JSON.stringify(["m01-e01","wait"])]?.count,
+            progress.manual?.[JSON.stringify("m01-e02")],Object.keys(progress.attempts).length]);
+        };
+      };
+    }))).toEqual([2,2,true,4]);
   }
 });

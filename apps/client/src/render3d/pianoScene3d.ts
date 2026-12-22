@@ -1612,6 +1612,10 @@ export class PianoScene3D {
     this.update(this.currentTransportTime, this.lastActiveNotes);
   }
 
+  public setLessonCues(cues: ReadonlyMap<number, number>): void {
+    this.keyboard3D.setLessonCues(cues);
+  }
+
   public setPlayAlongTargetPitches(
     targets: ReadonlyMap<number, KeyPressInfo> | null,
     wrong?: ReadonlySet<number> | null,

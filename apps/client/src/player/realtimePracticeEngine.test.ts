@@ -627,6 +627,11 @@ describe("Learn full-tempo eligibility", () => {
     });
     engine.start();
     expect(engine.isFullTempoPass(2)).toBe(true);
+    engine.pause();
+    engine.resume();
+    expect(engine.isFullTempoPass(2)).toBe(false);
+    engine.start();
+    expect(engine.isFullTempoPass(2)).toBe(true);
     expect(engine.isFullTempoPass(1)).toBe(false);
     engine.seek(0.5);
     expect(engine.isFullTempoPass(2)).toBe(false);
@@ -642,6 +647,8 @@ describe("Learn full-tempo eligibility", () => {
     expect(engine.isFullTempoPass(2)).toBe(false);
     engine.start();
     expect(engine.isFullTempoPass(2)).toBe(true);
+    engine.setLoopRange({ startSeconds: 0, endSeconds: 2 });
+    expect(engine.isFullTempoPass(2)).toBe(false);
     engine.dispose();
   });
 });

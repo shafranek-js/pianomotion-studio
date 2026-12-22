@@ -53,7 +53,8 @@ export interface RealtimePracticeEngineOptions {
     grades: ReadonlyMap<string, GradedNoteEvent>,
     wrongByMeasure: ReadonlyMap<number, number>,
   ) => void;
-  onWrongNote?: (pitch: number, timeSeconds: number, measureNumber: number) => void;
+  lessonHints?: boolean;
+  onWrongNote?: (pitch: number, timeSeconds: number, measureNumber: number, expectedPitch?: number) => void;
   onLoopPassComplete?: (result: RealtimePracticeLoopPassResult) => void;
   onRunComplete?: (summary: PracticeRunSummary) => void;
   onActiveTargetsChange?: (targets: Map<number, { hand: "left" | "right"; finger: number | null }>) => void;
@@ -156,8 +157,8 @@ export class RealtimePracticeEngine {
   // Separate transport edits from playing errors, which are graded by the lesson.
   private passInterrupted = false;
 
-  public isFullTempoPass(expected: number): boolean {
-    return !this.passInterrupted && this.speed === 1 &&
+  public isFullTempoPass(expected: number, requestedSpeed = 1): boolean {
+    return !this.passInterrupted && !this.loopRange && this.speed === requestedSpeed &&
       expected > 0 && expected === this.targetNotes.length;
   }
 
@@ -322,7 +323,7 @@ export class RealtimePracticeEngine {
 
     this.currentTime = startTime;
     this.runStartTime = startTime;
-    this.passInterrupted = this.speed !== 1 || startTime > (this.targetNotes[0]?.startSeconds ?? 0) + 1e-6;
+    this.passInterrupted = startTime > (this.targetNotes[0]?.startSeconds ?? 0) + 1e-6;
     this.passStartTime = this.loopRange ? this.loopRange.startSeconds : startTime;
     this.passDirty = !!this.loopRange && Math.abs(startTime - this.loopRange.startSeconds) > 1e-6;
     this.lastTickMs = this.now();
@@ -361,6 +362,9 @@ export class RealtimePracticeEngine {
     if (this.state !== "playing" && this.state !== "count_in") return;
     this.tick(this.now());
     if (this.state !== "playing" && this.state !== "count_in") return;
+    // Pausing breaks the continuous pass required for Learn assessment. A fresh
+    // start resets this flag and can be assessed normally.
+    this.passInterrupted = true;
     const wasCountIn = this.state === "count_in";
     this.cancelRaf();
     this.stopCompanionVoices();
@@ -680,7 +684,7 @@ export class RealtimePracticeEngine {
       const loopDuration = activeLoop.endSeconds - activeLoop.startSeconds;
       const overflow = Math.max(0, nextTime - loopEnd);
       this.currentTime = activeLoop.startSeconds + (loopDuration > 0 ? overflow % loopDuration : 0);
-      this.passInterrupted = this.speed !== 1;
+      this.passInterrupted = false;
       this.passStartTime = activeLoop.startSeconds;
 
       this.lastMetronomeBeatIndex = this.beatIndexBefore(activeLoop.startSeconds);
@@ -824,7 +828,13 @@ export class RealtimePracticeEngine {
     this.passDirty = true;
     this.wrongInputEvents.push({ timeSeconds: evalTime, measureNumber });
     this.wrongByMeasure.set(measureNumber, (this.wrongByMeasure.get(measureNumber) ?? 0) + 1);
-    this.options.onWrongNote?.(pitch, evalTime, measureNumber);
+    const nearest = this.options.lessonHints
+      ? this.targetNotes.reduce<PlayAlongNote | undefined>((best, n) =>
+          !this.gradedNotes.has(n.noteId) && (!best ||
+            Math.abs(n.startSeconds - evalTime) < Math.abs(best.startSeconds - evalTime)) ? n : best,
+        undefined)
+      : undefined;
+    this.options.onWrongNote?.(pitch, evalTime, measureNumber, nearest?.pitch);
   }
 
   public noteOff(pitch: number): void {

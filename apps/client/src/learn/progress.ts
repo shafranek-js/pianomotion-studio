@@ -1,22 +1,45 @@
 import { applicationBuildId } from "../pwa/urls";
 
 export type Attempt = { count: number; method?: "manual" | "play" };
+export type LearnMode = "wait" | "flow" | "perform";
 export type Progress = {
   current?: string;
   bpm?: number;
   seconds?: number;
   mode?: string;
   attempts: Record<string, Attempt>;
+  manual?: Record<string, boolean>;
 };
 export type Journal = {
+  version?: number;
   last?: string;
   courses: Record<string, Progress>;
   language?: string;
   autoRepeat?: boolean;
   soundCues?: boolean;
 };
-export const attemptKey = (id: string, bpm: number) =>
-  JSON.stringify([id, bpm]);
+export function attemptKey(id: string, mode: LearnMode, bpm?: number): string {
+  if (mode === "wait") return JSON.stringify([id, mode]);
+  if (typeof bpm !== "number" || !Number.isFinite(bpm)) {
+    throw new TypeError(`${mode} progress requires an exact BPM`);
+  }
+  return JSON.stringify([id, mode, bpm]);
+}
+
+export type LessonExerciseProgress = {
+  id: string;
+  variants: readonly { bpm: number }[];
+  repeats: number;
+  manual?: boolean;
+};
+
+export function lessonDone(p: Progress, e: LessonExerciseProgress): boolean {
+  if (p.manual?.[JSON.stringify(e.id)] === true) return true;
+  if (e.manual || e.variants.length === 0) return false;
+  const highestBpm = Math.max(...e.variants.map((variant) => variant.bpm));
+  const attempt = p.attempts[attemptKey(e.id, "perform", highestBpm)];
+  return attempt?.method === "play" && attempt.count >= e.repeats;
+}
 export function credit(
   previous: Attempt | undefined,
   target: number,
@@ -31,6 +54,79 @@ export function credit(
     : { count: count + 1 };
 }
 
+const JOURNAL_VERSION = 2;
+
+function legacyAttemptKey(key: string): { id: string } | undefined {
+  try {
+    const parsed: unknown = JSON.parse(key);
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === "string" &&
+      typeof parsed[1] === "number" &&
+      Number.isFinite(parsed[1])
+    ) {
+      return { id: parsed[0] };
+    }
+  } catch {
+    // Unknown keys are retained as-is and are not part of the legacy format.
+  }
+  return undefined;
+}
+
+function validCount(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
+  return Math.trunc(value);
+}
+
+/** Convert the old `[exerciseId, bpm]` journal keys once while retaining them. */
+export function migrateJournal(input: Journal): Journal {
+  if (input.version === JOURNAL_VERSION) return input;
+
+  const courses: Journal["courses"] = {};
+  for (const [courseId, source] of Object.entries(input.courses ?? {})) {
+    const attempts = { ...(source?.attempts ?? {}) };
+    const manual = { ...(source?.manual ?? {}) };
+    const maxima = new Map<string, { count: number; completed: boolean }>();
+
+    for (const [key, rawAttempt] of Object.entries(attempts)) {
+      const oldKey = legacyAttemptKey(key);
+      if (!oldKey || !rawAttempt || typeof rawAttempt !== "object") continue;
+      const attempt = rawAttempt as Attempt;
+      const count = validCount(attempt.count);
+      const lessonIdKey = JSON.stringify(oldKey.id);
+      if (attempt.method === "manual") {
+        manual[lessonIdKey] = true;
+        continue;
+      }
+      if (count === undefined) continue;
+      const prior = maxima.get(oldKey.id);
+      maxima.set(oldKey.id, {
+        count: Math.max(prior?.count ?? 0, count),
+        completed: prior?.completed === true || attempt.method === "play",
+      });
+    }
+
+    for (const [id, migrated] of maxima) {
+      const key = attemptKey(id, "wait");
+      const existing = attempts[key];
+      if (existing?.method === "manual") manual[JSON.stringify(id)] = true;
+      const existingCount = existing?.method === "manual" ? 0 : validCount(existing?.count) ?? 0;
+      const count = Math.max(existingCount, migrated.count);
+      const completed = existing?.method === "play" || migrated.completed;
+      attempts[key] = completed ? { count, method: "play" } : { count };
+    }
+
+    courses[courseId] = {
+      ...source,
+      attempts,
+      ...(Object.keys(manual).length ? { manual } : {}),
+    };
+  }
+
+  return { ...input, version: JOURNAL_VERSION, courses };
+}
+
 let db: Promise<IDBDatabase> | undefined;
 function database() {
   return (db ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -43,11 +139,23 @@ function database() {
 export async function journal(value?: Journal): Promise<Journal> {
   const handle = await database();
   return new Promise((resolve, reject) => {
-    const tx = handle.transaction("journal", value ? "readwrite" : "readonly");
+    const tx = handle.transaction("journal", "readwrite");
     const store = tx.objectStore("journal");
-    const req = value ? store.put(value, "local") : store.get("local");
-    tx.oncomplete = () => resolve(value ?? req.result ?? { courses: {} });
+    let result: Journal = { version: JOURNAL_VERSION, courses: {} };
+    if (value) {
+      result = migrateJournal(value);
+      store.put(result, "local");
+    } else {
+      const req = store.get("local");
+      req.onsuccess = () => {
+        const stored = req.result as Journal | undefined;
+        result = stored ? migrateJournal(stored) : { version: JOURNAL_VERSION, courses: {} };
+        if (stored && stored.version !== JOURNAL_VERSION) store.put(result, "local");
+      };
+    }
+    tx.oncomplete = () => resolve(result);
     tx.onabort = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error);
   });
 }
 

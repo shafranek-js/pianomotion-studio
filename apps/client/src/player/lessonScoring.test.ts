@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildPracticeRunSummary, type GradedNoteEvent, type NoteTimingGrade } from "./practiceScoring";
-import { scoreLessonRun } from "./lessonScoring";
+import { getLessonPassThresholds, scoreLessonRun } from "./lessonScoring";
 
 function run(grades: NoteTimingGrade[], wrong = 0, mode: "perform" | "flow" = "perform") {
   const events = grades.map((grade, i): GradedNoteEvent => ({
@@ -19,9 +19,22 @@ function run(grades: NoteTimingGrade[], wrong = 0, mode: "perform" | "flow" = "p
 const exact = (n: number): NoteTimingGrade[] => Array<NoteTimingGrade>(n).fill("exact");
 
 describe("scoreLessonRun", () => {
-  it.each(["perform", "flow"] as const)("accepts both thresholds in %s", (mode) => {
-    expect(run([...exact(7), "early", "late", "missed"], 0, mode))
+  it("exposes the inclusive Wait, Flow, and Perform criteria for the Learn interface", () => {
+    expect(getLessonPassThresholds("wait")).toEqual({ notes: 100, rhythm: null });
+    expect(getLessonPassThresholds("flow")).toEqual({ notes: 90, rhythm: 80 });
+    expect(getLessonPassThresholds("perform")).toEqual({ notes: 95, rhythm: 90 });
+  });
+
+  it("accepts the inclusive Flow thresholds", () => {
+    expect(run([...exact(7), "early", "late", "missed"], 0, "flow"))
       .toEqual({ success: true, notes: 90, rhythm: 80 });
+  });
+
+  it("accepts the inclusive Perform thresholds", () => {
+    expect(run([...exact(17), "missed"], 0, "perform"))
+      .toEqual({ success: false, notes: 94, rhythm: 94 });
+    expect(run([...exact(19), "missed"], 0, "perform"))
+      .toEqual({ success: true, notes: 95, rhythm: 95 });
   });
 
   it("counts extra notes against pitch accuracy", () => {

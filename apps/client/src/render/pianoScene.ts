@@ -727,6 +727,11 @@ export class PianoScene {
     });
   }
 
+  public setLessonCues(cues: ReadonlyMap<number, number>): void {
+    this.keyboardView.setLessonCues(cues);
+    this.scene3D?.setLessonCues(cues);
+  }
+
   public setPlayAlongState(
     targets?: Map<number, KeyPressInfo> | null,
     wrongPitches?: Set<number> | null,

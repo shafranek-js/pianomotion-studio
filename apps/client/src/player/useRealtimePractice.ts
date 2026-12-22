@@ -15,7 +15,7 @@ import { RealtimePracticeEngine, type RealtimePracticeEngineOptions, type Realti
 const ACTIVE_TEMPO_RAMP_CONFIG = { ...DEFAULT_TEMPO_RAMP_CONFIG, enabled: true };
 
 type RuntimeCallbacks = Pick<RealtimePracticeEngineOptions,
-  "onTimeChange" | "onPlayNote" | "onStopNote" | "onActiveTargetsChange" | "onMetronomeBeat" | "onWrongNote"> & {
+  "onTimeChange" | "onPlayNote" | "onStopNote" | "onActiveTargetsChange" | "onMetronomeBeat" | "onWrongNote" | "onNoteGraded"> & {
     onLessonPassComplete?: (summary: PracticeRunSummary) => void;
   };
 
@@ -103,16 +103,18 @@ export function useRealtimePractice(
       onStopNote: (...args) => callbackRef.current.onStopNote?.(...args),
       onActiveTargetsChange: (targets) => callbackRef.current.onActiveTargetsChange?.(targets),
       onMetronomeBeat: (...args) => callbackRef.current.onMetronomeBeat?.(...args),
+      lessonHints: !!callbackRef.current.onLessonPassComplete,
       onNoteGraded: (grade) => {
+        callbackRef.current.onNoteGraded?.(grade);
         setGrades((old) => new Map(old).set(grade.noteId, grade));
       },
       onGradesReset: (nextGrades, nextWrongByMeasure) => {
         setGrades(nextGrades);
         setWrongByMeasure(nextWrongByMeasure);
       },
-      onWrongNote: (pitch, time, measure) => {
+      onWrongNote: (pitch, time, measure, expected) => {
         setWrongByMeasure((old) => new Map(old).set(measure, (old.get(measure) ?? 0) + 1));
-        callbackRef.current.onWrongNote?.(pitch, time, measure);
+        callbackRef.current.onWrongNote?.(pitch, time, measure, expected);
       },
       onLoopPassComplete: (result) => {
         callbackRef.current.onLessonPassComplete?.(
