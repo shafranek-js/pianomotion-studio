@@ -191,4 +191,25 @@ describe("learn course data", () => {
     expect(await listCourses()).toEqual([archiveCourse]);
     expect(await loadCourse("sample-course")).toEqual(pkg);
   });
+
+  it("rejects a ZIP archive whose actual decompressed stream exceeds the per-file limit despite forged headers", async () => {
+    // 33 MiB of zeroes compresses to ~33 KiB, exceeding MAX_FILE_BYTES (32 MiB) when decompressed.
+    const huge = new Uint8Array(33 * 1024 * 1024);
+    const zipped = zipSync({
+      "course.json": new TextEncoder().encode(JSON.stringify(archiveCourse)),
+      "module-one/exercise_40BPM.mid": huge,
+    });
+    // Forge both local-header and central-directory uncompressed sizes to 10 bytes to simulate a zip-bomb header lie.
+    const view = new DataView(zipped.buffer, zipped.byteOffset, zipped.byteLength);
+    for (let offset = 0; offset + 30 <= zipped.byteLength; offset++) {
+      const sig = view.getUint32(offset, true);
+      if (sig === 0x04034b50 && view.getUint32(offset + 22, true) === huge.byteLength) {
+        view.setUint32(offset + 22, 10, true);
+      } else if (sig === 0x02014b50 && view.getUint32(offset + 24, true) === huge.byteLength) {
+        view.setUint32(offset + 24, 10, true);
+      }
+    }
+    const forged = new File([zipped.slice().buffer as ArrayBuffer], "bomb.pmcourse", { type: "application/zip" });
+    await expect(parseCourse([forged])).rejects.toThrow(/exceeds maximum uncompressed/);
+  });
 });

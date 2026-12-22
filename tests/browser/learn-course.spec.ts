@@ -291,25 +291,21 @@ test("Learn hands-free controls, Focus and drill recovery", async ({ page }) => 
   const review = page.getByTestId("lesson-review");
   await expect(review).toContainText("C♯4");
   await expect(review).toContainText("C4");
-  const epoch = new Date(await page.evaluate(() => Date.now()));
-  await page.clock.pauseAt(new Date(epoch.getTime() + 2000));
   await review.getByRole("button", { name: "Drill bar 1", exact: true }).click();
-  await expect(page.getByTestId("practice-mode-flow")).toHaveAttribute("aria-pressed", "true");
-  await expect(panel.locator(".learn-status")).toContainText("30");
-  await page.clock.fastForward(8000);
-  for (let i = 0; i < 8; i++) {
-    await play([60]);
-    await page.clock.fastForward(2000);
-  }
+  await expect(page.getByTestId("practice-mode-wait")).toHaveAttribute("aria-pressed", "true");
+  await expect(review.getByRole("button", { name: "Stop drill", exact: true })).toBeVisible();
+  await play(Array(8).fill(60));
+  await expect(review.getByRole("button", { name: "Stop drill", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("practice-mode-wait")).toHaveAttribute("aria-pressed", "true");
   await expect(panel.getByTestId("learn-attempt-count")).toHaveText("0 / 3");
+  await play([25]);
+  await expect(page.getByTestId("practice-mode-flow")).toHaveAttribute("aria-pressed", "true");
   await play([26]);
   await expect(page.getByTestId("practice-mode-perform")).toHaveAttribute("aria-pressed", "true");
   await play([24]);
   await play([60, 21]);
   await play(Array(32).fill(60));
   await expect(panel.getByText("1 / 3", { exact: true })).toBeVisible();
-  await page.clock.resume();
   await page.evaluate(() => {
     const pedal = (window as unknown as {lessonPedal: (value:number) => void}).lessonPedal;
     pedal(127);
@@ -336,8 +332,7 @@ test("Learn adaptive tempo advances by 5 BPM, stops at goal and separates hand s
   await coach.locator("summary").click();
   const steps = coach.locator("li");
   await expect(steps).toHaveCount(4);
-  await expect(coach.getByRole("checkbox")).toHaveCount(0);
-  await page.getByTestId("practice-mode-flow").click();
+  await expect(coach.getByRole("checkbox")).toHaveCount(1);
   await coach.getByRole("checkbox").check();
   await coach.getByRole("spinbutton", { name: "Goal" }).fill("45");
   await coach.getByRole("spinbutton", { name: "Goal" }).blur();
@@ -380,6 +375,7 @@ test("Learn adaptive tempo advances by 5 BPM, stops at goal and separates hand s
   const tempos = panel.locator(".learn-progress-tempo");
   await expect(tempos.first().locator("b")).toHaveText(["3 / 3", "0 / 3"]);
   await expect(tempos.nth(1).locator("b")).toHaveText(["0 / 3", "0 / 3"]);
+  await expect(steps.nth(2)).toHaveAttribute("data-done", "true");
   await page.clock.resume();
   await panel.getByText("Back to course", { exact: true }).click();
   await catalog.locator(".learn-entry").nth(5).click();

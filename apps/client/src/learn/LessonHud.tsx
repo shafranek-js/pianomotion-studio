@@ -111,7 +111,7 @@ const copy: Record<string, Copy> = {
     drill: "Procvičit takt",
     exit: "Zavřít rozbor",
     stopDrill: "Ukončit procvičování",
-    wait: "Wait",
+    wait: "Čekání",
   },
   uk: {
     lesson: "Урок",
@@ -137,7 +137,7 @@ const copy: Record<string, Copy> = {
     drill: "Розібрати такт",
     exit: "Закрити розбір",
     stopDrill: "Завершити розбір",
-    wait: "Wait",
+    wait: "Очікування",
   },
   de: {
     lesson: "Lektion",
@@ -163,7 +163,7 @@ const copy: Record<string, Copy> = {
     drill: "Takt üben",
     exit: "Ansicht schließen",
     stopDrill: "Üben beenden",
-    wait: "Wait",
+    wait: "Warten",
   },
   es: {
     lesson: "Lección",
@@ -189,7 +189,7 @@ const copy: Record<string, Copy> = {
     drill: "Practicar compás",
     exit: "Cerrar revisión",
     stopDrill: "Terminar práctica",
-    wait: "Wait",
+    wait: "Espera",
   },
   it: {
     lesson: "Lezione",
@@ -215,7 +215,7 @@ const copy: Record<string, Copy> = {
     drill: "Esercitati sulla battuta",
     exit: "Chiudi revisione",
     stopDrill: "Termina esercizio",
-    wait: "Wait",
+    wait: "Attesa",
   },
   ru: {
     lesson: "Урок",
@@ -241,7 +241,7 @@ const copy: Record<string, Copy> = {
     drill: "Разобрать такт",
     exit: "Закрыть разбор",
     stopDrill: "Завершить разбор",
-    wait: "Wait",
+    wait: "Ожидание",
   },
 };
 
@@ -401,13 +401,23 @@ export type LessonReviewProps = {
   onDrill: (measure: number) => void;
   onExit: () => void;
   drilling: boolean;
+  modeKey?: string;
 };
 
-export function LessonReview({ lang, onDrill, onExit, drilling }: LessonReviewProps) {
+export function LessonReview({ lang, onDrill, onExit, drilling, modeKey }: LessonReviewProps) {
   const [hits, setHits] = useState<HitRecord[]>([]);
   const [visible, setVisible] = useState(false);
+  const [trackedModeKey, setTrackedModeKey] = useState(modeKey);
   const nextId = useRef(0);
   const ledger = useRef(createReviewLedger<HitRecord>());
+
+  if (modeKey !== trackedModeKey) {
+    setTrackedModeKey(modeKey);
+    if (!drilling) {
+      setVisible(false);
+      setHits([]);
+    }
+  }
 
   useEffect(() => {
     const onHit = (event: Event) => {

@@ -26,7 +26,11 @@ export function getLessonPassThresholds(mode: LessonScoredMode): LessonPassThres
 }
 
 /** Scores a completed Learn run against the lesson's note and timing criteria. */
-export function scoreLessonRun(summary: PracticeRunSummary): LessonRunScore {
+export function scoreLessonRun(
+  summary: Pick<PracticeRunSummary, "totalExpected" | "pitchAccuracyPercent" | "rhythmAccuracyPercent"> & {
+    mode: LessonScoredMode;
+  },
+): LessonRunScore {
   const notes = summary.pitchAccuracyPercent;
   const rhythm = summary.rhythmAccuracyPercent;
   const thresholds = getLessonPassThresholds(summary.mode);
@@ -35,7 +39,7 @@ export function scoreLessonRun(summary: PracticeRunSummary): LessonRunScore {
     success:
       summary.totalExpected > 0 &&
       notes >= thresholds.notes &&
-      thresholds.rhythm !== null && rhythm >= thresholds.rhythm,
+      (thresholds.rhythm === null || rhythm >= thresholds.rhythm),
     notes,
     rhythm,
   };

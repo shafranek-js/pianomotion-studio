@@ -31,19 +31,20 @@ export type LessonCoachHandle = {
     success: boolean,
     mode: "wait" | "flow" | "perform",
     completes: boolean,
+    tracksJournal?: boolean,
   ) => CoachPassResult | null;
   shift: (delta: number) => boolean;
   reset: () => void;
 };
 
 export type LessonCoachProps = {
-  mode: CoachRunMode;
   completedModes: readonly CoachScoredMode[];
   id: string;
   lang: string;
   bpm: number;
   hand: LessonHand;
   onStart: (mode: CoachRunMode, hand: LessonHand, bpm: number) => void;
+  onStop?: () => void;
 };
 
 const messages: Record<string, {
@@ -60,6 +61,7 @@ const messages: Record<string, {
   next: string;
   startStep: string;
   restartStep: string;
+  stopStep: string;
   running: string;
   markListen: string;
   listen: string;
@@ -79,7 +81,7 @@ const messages: Record<string, {
     enabled: "Enable adaptive tempo", start: "Start", goal: "Goal", current: "Current",
     successCount: "Clean passes at this tempo", errors: "Consecutive errors",
     begin: "Start guided route", next: "Start next step", running: "Step in progress",
-    startStep: "Start step", restartStep: "Restart step",
+    startStep: "Start step", restartStep: "Restart step", stopStep: "Stop step",
     markListen: "I finished listening", listen: "Listen to the exercise",
     right: "Right hand with left part", left: "Left hand with right part",
     wait: "Both hands · Wait", waitGeneric: "Wait", flow: "Both hands · Flow", flowGeneric: "Flow", perform: "Full performance",
@@ -91,7 +93,7 @@ const messages: Record<string, {
     enabled: "Включить адаптивный темп", start: "Начало", goal: "Цель", current: "Сейчас",
     successCount: "Чистые повторы в этом темпе", errors: "Ошибки подряд",
     begin: "Начать маршрут", next: "Начать следующий шаг", running: "Шаг выполняется",
-    startStep: "Начать шаг", restartStep: "Повторить шаг",
+    startStep: "Начать шаг", restartStep: "Повторить шаг", stopStep: "Остановить шаг",
     markListen: "Я прослушал", listen: "Прослушать упражнение",
     right: "Правая рука с партией левой", left: "Левая рука с партией правой",
     wait: "Обе руки · Ожидание", waitGeneric: "Ожидание", flow: "Обе руки · Поток", flowGeneric: "Поток", perform: "Полное исполнение",
@@ -103,7 +105,7 @@ const messages: Record<string, {
     enabled: "Zapnout adaptivní tempo", start: "Začátek", goal: "Cíl", current: "Nyní",
     successCount: "Čisté průchody v tomto tempu", errors: "Chyby za sebou",
     begin: "Spustit plán", next: "Spustit další krok", running: "Krok probíhá",
-    startStep: "Spustit krok", restartStep: "Opakovat krok",
+    startStep: "Spustit krok", restartStep: "Opakovat krok", stopStep: "Zastavit krok",
     markListen: "Poslech dokončen", listen: "Poslechnout cvičení",
     right: "Pravá ruka s levou linkou", left: "Levá ruka s pravou linkou",
     wait: "Obě ruce · Čekání", waitGeneric: "Čekání", flow: "Obě ruce · Plynule", flowGeneric: "Plynule", perform: "Celé provedení",
@@ -115,7 +117,7 @@ const messages: Record<string, {
     enabled: "Увімкнути адаптивний темп", start: "Початок", goal: "Ціль", current: "Зараз",
     successCount: "Чисті проходи в цьому темпі", errors: "Помилки поспіль",
     begin: "Почати маршрут", next: "Почати наступний крок", running: "Крок триває",
-    startStep: "Почати крок", restartStep: "Повторити крок",
+    startStep: "Почати крок", restartStep: "Повторити крок", stopStep: "Зупинити крок",
     markListen: "Прослуховування завершено", listen: "Прослухати вправу",
     right: "Права рука з партією лівої", left: "Ліва рука з партією правої",
     wait: "Обидві руки · Очікування", waitGeneric: "Очікування", flow: "Обидві руки · Потік", flowGeneric: "Потік", perform: "Повне виконання",
@@ -127,7 +129,7 @@ const messages: Record<string, {
     enabled: "Adaptives Tempo aktivieren", start: "Start", goal: "Ziel", current: "Aktuell",
     successCount: "Fehlerfreie Durchgänge bei diesem Tempo", errors: "Fehler in Folge",
     begin: "Lernroute starten", next: "Nächsten Schritt starten", running: "Schritt läuft",
-    startStep: "Schritt starten", restartStep: "Schritt wiederholen",
+    startStep: "Schritt starten", restartStep: "Schritt wiederholen", stopStep: "Schritt stoppen",
     markListen: "Anhören abgeschlossen", listen: "Übung anhören",
     right: "Rechte Hand mit linker Stimme", left: "Linke Hand mit rechter Stimme",
     wait: "Beide Hände · Warten", waitGeneric: "Warten", flow: "Beide Hände · Flow", flowGeneric: "Flow", perform: "Vollständiges Spiel",
@@ -139,7 +141,7 @@ const messages: Record<string, {
     enabled: "Activar tempo adaptable", start: "Inicio", goal: "Objetivo", current: "Actual",
     successCount: "Pasadas limpias a este tempo", errors: "Errores seguidos",
     begin: "Iniciar ruta", next: "Iniciar siguiente paso", running: "Paso en curso",
-    startStep: "Iniciar paso", restartStep: "Repetir paso",
+    startStep: "Iniciar paso", restartStep: "Repetir paso", stopStep: "Detener paso",
     markListen: "He terminado de escuchar", listen: "Escuchar el ejercicio",
     right: "Mano derecha con parte izquierda", left: "Mano izquierda con parte derecha",
     wait: "Ambas manos · Espera", waitGeneric: "Espera", flow: "Ambas manos · Flujo", flowGeneric: "Flujo", perform: "Interpretación completa",
@@ -151,7 +153,7 @@ const messages: Record<string, {
     enabled: "Attiva il tempo adattivo", start: "Inizio", goal: "Obiettivo", current: "Attuale",
     successCount: "Passaggi puliti a questo tempo", errors: "Errori consecutivi",
     begin: "Avvia il percorso", next: "Avvia il passo successivo", running: "Passo in corso",
-    startStep: "Avvia passo", restartStep: "Ripeti passo",
+    startStep: "Avvia passo", restartStep: "Ripeti passo", stopStep: "Ferma passo",
     markListen: "Ascolto completato", listen: "Ascolta l'esercizio",
     right: "Mano destra con parte sinistra", left: "Mano sinistra con parte destra",
     wait: "Entrambe · Attesa", waitGeneric: "Attesa", flow: "Entrambe · Flow", flowGeneric: "Flow", perform: "Esecuzione completa",
@@ -187,7 +189,7 @@ function stageText(step: CoachStep, text: (key: string) => string) {
 }
 
 export const LessonCoach = forwardRef<LessonCoachHandle, LessonCoachProps>(
-  function LessonCoach({ id, lang, bpm, hand, onStart, mode, completedModes }, ref) {
+  function LessonCoach({ id, lang, bpm, hand, onStart, onStop, completedModes }, ref) {
     const labels = messages[lang] ?? messages.en;
     const steps = useMemo(() => buildGuidedSteps(hand), [hand]);
     // Learn keys the component by course, exercise and source tempo.
@@ -231,9 +233,14 @@ export const LessonCoach = forwardRef<LessonCoachHandle, LessonCoachProps>(
     };
 
     useImperativeHandle(ref, () => ({
-      pass(success: boolean, passMode: CoachScoredMode, completes: boolean): CoachPassResult | null {
+      pass(
+        success: boolean,
+        passMode: CoachScoredMode,
+        completes: boolean,
+        tracksJournal = false,
+      ): CoachPassResult | null {
 
-        const processed = coachPass(latest.current, steps, bpm, success, passMode, completes);
+        const processed = coachPass(latest.current, steps, bpm, success, passMode, completes, tracksJournal);
         if (processed.result) commit(processed.state);
         return processed.result;
       },
@@ -307,10 +314,20 @@ export const LessonCoach = forwardRef<LessonCoachHandle, LessonCoachProps>(
             )}
             {activeStep && (
               <div className="learn-coach-running" role="status">
-                {labels.running}: {stageText(activeStep, text)}
+                <span>{labels.running}: {stageText(activeStep, text)}</span>
+                <button
+                  type="button"
+                  className="learn-coach-secondary"
+                  onClick={() => {
+                    commit({ ...latest.current, activeStep: undefined });
+                    onStop?.();
+                  }}
+                >
+                  {labels.stopStep}
+                </button>
               </div>
             )}
-            {(mode === "flow" || mode === "perform") && <div className="learn-coach-adaptive">
+            <div className="learn-coach-adaptive">
           <div className="learn-coach-adaptive-head">
             <strong>{labels.adaptive}</strong>
             <label>
@@ -369,7 +386,7 @@ export const LessonCoach = forwardRef<LessonCoachHandle, LessonCoachProps>(
               </>
             )}
           </div>
-            </div>}
+            </div>
           </div>
         </details>
       </section>

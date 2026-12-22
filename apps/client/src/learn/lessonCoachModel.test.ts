@@ -151,4 +151,20 @@ describe("adaptive tempo model", () => {
     expect(restored.completed).toEqual(["listen"]);
     expect(restored.activeStep).toBeUndefined();
   });
+
+  it("aligns adaptive goal completion with journal target when goal matches an exercise variant", () => {
+    let state = flow(setAdaptiveTempo(createLessonCoachState(80), 80, {
+      enabled: true, startBpm: 80, goalBpm: 80,
+    }));
+    // With repeats = 5 (completes = false for the first 4 passes), coach keeps repeating past 3 passes.
+    for (let i = 0; i < 4; i++) {
+      const res = coachPass(state, steps, 80, true, "flow", false, true);
+      expect(res.result).toEqual({ repeat: true, bpm: 80 });
+      expect(res.state.activeStep).toBe("flow");
+      state = res.state;
+    }
+    const final = coachPass(state, steps, 80, true, "flow", true, true);
+    expect(final.result).toEqual({ repeat: false, bpm: 80 });
+    expect(final.state.activeStep).toBeUndefined();
+  });
 });

@@ -695,8 +695,9 @@ export function PianoPlayer({
   }, [lessonMode, suspended, viewMode]);
   const lessonSpeed = useRef(1);
   const guidedWaitHand = useRef<PlayAlongHandMode | null>(null);
+  const drillRef = useRef<{startSeconds: number; endSeconds: number} | null>(null);
   const lessonBars = useRef<readonly { measureNumber: number; startSeconds: number }[]>([]);
-  const lastLessonBar = useRef(0);
+  const lastLessonBar = useRef({ bar: 0, total: 0 });
   const lessonBarAt = useCallback((time: number) => {
     const bars = lessonBars.current;
     let lo = 0, hi = bars.length;
@@ -706,8 +707,8 @@ export function PianoPlayer({
       else hi = mid;
     }
     const bar = bars[Math.max(0, lo - 1)]?.measureNumber ?? 1;
-    if (lastLessonBar.current !== bar && bars.length) {
-      lastLessonBar.current = bar;
+    if ((lastLessonBar.current.bar !== bar || lastLessonBar.current.total !== bars.length) && bars.length) {
+      lastLessonBar.current = { bar, total: bars.length };
       window.dispatchEvent(new CustomEvent("lesson-bar", { detail: { bar, total: bars.length } }));
     }
     return bar;
@@ -2416,9 +2417,19 @@ export function PianoPlayer({
       onStepChange: (step, state) => {
         const nextStepIndex = step?.index ?? null;
         if (lessonMode) {
-          const passResult = learnPassTrackerRef.current.stepChanged(lastNotifiedStepIndex, nextStepIndex, state);
+          const isWaitDrill = Boolean(drillRef.current && practiceModeRef.current === "wait");
+          const passResult = learnPassTrackerRef.current.stepChanged(
+            lastNotifiedStepIndex,
+            nextStepIndex,
+            state,
+            isWaitDrill,
+          );
           if (step) lessonBarAt(step.timeSeconds);
-          if (passResult !== null && !engine.getLoopRange() && (guidedWaitHand.current ?? lessonHand ?? "both") === playAlongHandMode) {
+          if (isWaitDrill) {
+            if (passResult === true) {
+              queueMicrotask(() => sendLearnAction("exit-drill"));
+            }
+          } else if (passResult !== null && !engine.getLoopRange() && (guidedWaitHand.current ?? lessonHand ?? "both") === playAlongHandMode) {
             emitLearnPass(passResult, {
               mode: "wait",
               speed: 1,
@@ -2572,14 +2583,6 @@ export function PianoPlayer({
       clearStaffWrongNote();
     };
   }, [viewMode, libraryOpen, clearStaffWrongNote]);
-
-  useEffect(() => {
-    const engine = playAlongEngineRef.current;
-    if (!engine) return;
-    learnPassTrackerRef.current.configure(engine.getSteps(), activePlayAlongLoop);
-    engine.setLoopRange(activePlayAlongLoop);
-    setPlayAlongLoopAvailable(engine.hasEligibleLoopSteps());
-  }, [activePlayAlongLoop]);
 
   useEffect(() => {
     if (viewMode === "play_along") {
@@ -4311,7 +4314,15 @@ export function PianoPlayer({
   }, [lessonMode, lessonHand, playAlongHandMode, viewMode, sceneRevision]);
   const [drill, setDrill] = useState<{startSeconds: number; endSeconds: number} | null>(null);
   const drillReturn = useRef<LearnActionDetail | null>(null);
-  const realtimeLoop = drill ?? weakRange ?? activePlayAlongLoop;
+  const realtimeLoop = (drill && practiceMode !== "wait" ? drill : null) ?? weakRange ?? activePlayAlongLoop;
+  const effectiveWaitLoop = (drill && practiceMode === "wait" ? drill : null) ?? activePlayAlongLoop;
+  useEffect(() => {
+    const engine = playAlongEngineRef.current;
+    if (!engine) return;
+    learnPassTrackerRef.current.configure(engine.getSteps(), effectiveWaitLoop);
+    engine.setLoopRange(effectiveWaitLoop);
+    setPlayAlongLoopAvailable(engine.hasEligibleLoopSteps());
+  }, [effectiveWaitLoop]);
   const realtime = useRealtimePractice(realtimeEngineRef, {
     projectId: analysis.projectId,
     enabled: !suspended && isRealtimePractice && !libraryOpen && !needsReplan,
@@ -4436,7 +4447,12 @@ export function PianoPlayer({
     setPracticeMode(mode);
   };
   const startRealtimePractice = (time?: number) => {
-    if (lessonMode) window.dispatchEvent(new Event("lesson-clear"));
+    if (lessonMode) {
+      if (!drillRef.current) {
+        lessonSpeed.current = realtimeEngineRef.current?.getSpeed() ?? realtime.speed;
+      }
+      window.dispatchEvent(new Event("lesson-clear"));
+    }
     realtimePrefetchTimeRef.current = -Infinity;
     void resumeAudioContext().catch(() => undefined);
     realtime.start(time);
@@ -4675,8 +4691,16 @@ export function PianoPlayer({
     if (action === "listen" && viewMode === "performance") {
       void togglePlay(true);
     } else if (action === "practice" && viewMode === "play_along") {
-      learnPassTrackerRef.current.reset();
-      playAlongEngineRef.current?.seekToStep(0);
+      const engine = playAlongEngineRef.current;
+      if (engine) {
+        const targetRange = drill ?? activePlayAlongLoop;
+        engine.setLoopRange(targetRange);
+        learnPassTrackerRef.current.configure(engine.getSteps(), targetRange);
+        if (!targetRange) engine.seekToStep(0);
+        if (engine.getState() === "idle" || engine.getState() === "completed") {
+          engine.start();
+        }
+      }
     } else if (viewMode === "play_along" && practiceMode !== "wait") {
       startRealtimePractice(drill?.startSeconds ?? 0);
     }
@@ -4690,7 +4714,7 @@ export function PianoPlayer({
       : viewMode === "play_along" ? practiceMode : "other";
     const midiConnected = midiInputStatus?.permission === "granted" &&
       midiInputStatus.devices.some(device => device.state === "connected");
-    const completed = !libraryOpen && !realtimeLoop && mode === practiceMode &&
+    const completed = !libraryOpen && !realtimeLoop && !drill && mode === practiceMode &&
       (practiceMode === "wait" ? playAlongState : realtime.state) === "completed";
     emitLearnStatus({ mode, midiConnected, completed, drilling: !!drill, speed: isRealtimePractice ? realtime.speed : 1 });
   }, [lessonMode, suspended, viewMode, practiceMode, midiInputStatus, libraryOpen,
@@ -4732,6 +4756,7 @@ export function PianoPlayer({
       return;
     }
     let range = null;
+    const drillInWait = action === "drill" && practiceMode === "wait";
     if (action === "drill") {
       const index = practiceMeasures.findIndex(m => m.measureNumber === detail.measure);
       if (index < 0 || drill) return;
@@ -4741,16 +4766,17 @@ export function PianoPlayer({
       range = { startSeconds, endSeconds };
       drillReturn.current = {
         action: practiceMode === "wait" ? "practice" : practiceMode === "flow" ? "flow" : "assess",
-        hand: playAlongHandMode, speed: realtime.speed,
+        hand: playAlongHandMode, speed: practiceMode === "wait" ? 1 : realtime.speed,
       };
     } else {
       drillReturn.current = null;
     }
-    guidedWaitHand.current = action === "practice"
-      ? detail.hand ?? lessonHand ?? "both"
+    guidedWaitHand.current = action === "practice" || drillInWait
+      ? (drillInWait ? playAlongHandMode : detail.hand ?? lessonHand ?? "both")
       : null;
+    drillRef.current = range;
     setDrill(range);
-    lessonSpeed.current = range ? Math.max(0.25, realtime.speed * 0.75) : detail.speed ?? 1;
+    lessonSpeed.current = range && !drillInWait ? Math.max(0.25, realtime.speed * 0.75) : detail.speed ?? 1;
     window.dispatchEvent(new Event("lesson-clear"));
 
     const alreadyWaiting = viewModeRef.current === "play_along" && practiceModeRef.current === "wait";
@@ -4775,12 +4801,12 @@ export function PianoPlayer({
       handleViewModeChange("performance");
       handleSeek(0);
       lessonStartRef.current = "listen";
-    } else if (action === "practice") {
+    } else if (action === "practice" || drillInWait) {
       learnPassTrackerRef.current.reset();
       selectPracticeMode("wait");
-      playAlongEngineRef.current?.seekToStep(0);
+      if (!range) playAlongEngineRef.current?.seekToStep(0);
       handleViewModeChange("play_along");
-      if (alreadyWaiting) playAlongEngineRef.current?.start();
+      if (alreadyWaiting && !range) playAlongEngineRef.current?.start();
       lessonStartRef.current = "practice";
     } else {
       const nextMode = action === "assess" ? "perform" : "flow";
@@ -5106,6 +5132,7 @@ export function PianoPlayer({
       practiceMode={practiceMode}
       onPracticeModeChange={(mode) => {
         if (lessonMode && mode !== practiceMode) {
+          drillRef.current = null;
           setDrill(null);
           drillReturn.current = null;
           lessonSpeed.current = 1;
@@ -5127,7 +5154,16 @@ export function PianoPlayer({
       extraHeldPitches={extraHeldPitches}
       realtimeState={realtime.state}
       realtimeSpeed={realtime.speed}
-      onRealtimeSpeedChange={realtime.changeSpeed}
+      onRealtimeSpeedChange={(nextSpeed) => {
+        realtime.changeSpeed(nextSpeed);
+        if (lessonMode) {
+          const state = realtimeEngineRef.current?.getState();
+          if (!state || state === "idle" || state === "completed") {
+            lessonSpeed.current = nextSpeed;
+          }
+          window.dispatchEvent(new Event("lesson-manual-mode"));
+        }
+      }}
       onToggleRealtimePlay={toggleRealtimePractice}
       onStopRealtime={() => {
         realtimeEngineRef.current?.stop();

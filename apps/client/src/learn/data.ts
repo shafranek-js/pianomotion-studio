@@ -1,5 +1,5 @@
 import { scoreHand } from "./scoreHand";
-import { unzipSync } from "fflate";
+import { unzipArchiveEntries } from "../import/xmlDom";
 import type { Course, Exercise, Package, Variant } from "./types";
 
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -226,7 +226,16 @@ async function parseZip(file: File): Promise<Package> {
     if (foldedNames.has(folded)) fail(`duplicate ZIP entry "${name}"`);
     foldedNames.add(folded);
   }
-  const unpacked = unzipSync(bytes, { filter: entry => !entry.name.endsWith("/") });
+  let unpacked: Record<string, Uint8Array>;
+  try {
+    unpacked = unzipArchiveEntries(bytes, MAX_TOTAL_BYTES, {
+      maxEntries: MAX_FILES + 1,
+      maxEntryBytes: MAX_FILE_BYTES,
+      filter: entryName => !entryName.endsWith("/"),
+    });
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
   const original: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
   for (const [rawPath, data] of Object.entries(unpacked)) {
     const path = normalizePath(rawPath);

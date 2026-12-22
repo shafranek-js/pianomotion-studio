@@ -31,6 +31,7 @@ const defaults: LessonShortcutSettings = {
     restart: 21,
     listen: 23,
     practice: 24,
+    flow: 25,
     assess: 26,
     slower: 105,
     faster: 107,
@@ -54,13 +55,14 @@ describe("lesson MIDI shortcuts", () => {
     expect(shortcuts.note(21, true)).toBe(true);
     expect(shortcuts.note(21, true)).toBe(true);
     expect(shortcuts.note(21, false)).toBe(true);
+    expect(shortcuts.note(25, true)).toBe(true);
     expect(shortcuts.note(105, true)).toBe(true);
-    expect(send.mock.calls).toEqual([["restart"], ["slower"]]);
+    expect(send.mock.calls).toEqual([["restart"], ["flow"], ["slower"]]);
     shortcuts.dispose();
   });
 
-  it("loads distinct lower-key restart defaults for every keyboard preset", () => {
-    for (const [preset, pitch] of [[49, 48], [61, 36], [76, 28], [88, 21]] as const) {
+  it("loads in-range lower-key and upper-key defaults for every keyboard preset", () => {
+    for (const [preset, lowPitch, highPitch] of [[49, 36, 84], [61, 36, 96], [76, 28, 103], [88, 21, 108]] as const) {
       browser.localStorage.setItem(
         LESSON_SHORTCUTS_STORAGE_KEY,
         JSON.stringify({ ...defaults, preset, mappings: undefined }),
@@ -68,8 +70,9 @@ describe("lesson MIDI shortcuts", () => {
       const send = vi.fn();
       const shortcuts = createLessonShortcuts([], false, send);
 
-      expect(shortcuts.note(pitch, true)).toBe(true);
-      expect(send).toHaveBeenCalledWith("restart");
+      expect(shortcuts.note(lowPitch, true)).toBe(true);
+      expect(shortcuts.note(highPitch, true)).toBe(true);
+      expect(send.mock.calls).toEqual([["restart"], ["next"]]);
       shortcuts.dispose();
     }
   });

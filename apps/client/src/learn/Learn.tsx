@@ -110,8 +110,16 @@ export function Learn() {
       if (!status.completed) cancelRepeat();
       setLearnStatus(status);
     };
+    const onClear = () => {
+      cancelRepeat();
+      setPassResult(undefined);
+    };
     window.addEventListener(LEARN_STATUS_EVENT, onStatus);
-    return () => window.removeEventListener(LEARN_STATUS_EVENT, onStatus);
+    window.addEventListener("lesson-clear", onClear);
+    return () => {
+      window.removeEventListener(LEARN_STATUS_EVENT, onStatus);
+      window.removeEventListener("lesson-clear", onClear);
+    };
   }, []);
 
   const tr = (o: Texts) => o[lang] || o.en || Object.values(o)[0] || "";
@@ -151,14 +159,16 @@ export function Learn() {
     const manual = latest.current.courses[JSON.stringify(course.id)]?.manual ?? {};
     update(course, { manual: { ...manual, [JSON.stringify(ex.id)]: true } });
   }
-  async function run(task: () => Promise<void>) {
+  async function run(task: () => Promise<void>): Promise<boolean> {
     setBusy(true);
     setError("");
     try {
       await task();
+      return true;
     } catch (e) {
       setError(errorText(e));
       setShow(true);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -233,8 +243,9 @@ export function Learn() {
     const previous = key ? attempts[key] : undefined;
     const completesTarget = canCredit &&
       ((previous?.count ?? 0) >= ex.repeats || (previous?.count ?? 0) + 1 >= ex.repeats);
+    const tracksJournal = mode === "wait" || !!exactVariant;
     const result = detail.mode && coached.current?.mode === detail.mode
-      ? coach.current?.pass(detail.success, detail.mode, completesTarget) : null;
+      ? coach.current?.pass(detail.success, detail.mode, completesTarget, tracksJournal) : null;
     if (result && coached.current) {
       if (result.repeat) coached.current.bpm = result.bpm;
       else coached.current = null;
@@ -305,7 +316,9 @@ export function Learn() {
     if (!variant) return;
     setPassResult(undefined);
     return run(async () => {
-      exit();
+      coached.current = null;
+      cancelRepeat();
+      if (course && ex) update(course, position.current);
       await openLesson(
         localFile(p, variant.midi),
         e?.score ? localFile(p, e.score) : undefined,
@@ -320,6 +333,7 @@ export function Learn() {
       setPkg(p);
       setSession({ exercise: e, variant });
       setShow(false);
+      collapse(false);
       if (!e) restoreLesson(0, "performance");
       else if (resume && pos.mode) restoreLesson(pos.seconds, pos.mode);
     });
@@ -394,6 +408,10 @@ export function Learn() {
   const next = (c: Course) =>
     all(c).find((e) => e.id === progress(c).current) ?? all(c)[0];
   const last = courses.find((c) => c.id === record.last);
+  const lastItem = last ? next(last) : undefined;
+  const lastNextUnfinished = last && lastItem && complete(progress(last), lastItem)
+    ? all(last).find((item) => !complete(progress(last), item))
+    : undefined;
   const resume = (c: Course) =>
     run(async () => {
       const p = await loadCourse(c.id);
@@ -437,16 +455,14 @@ export function Learn() {
   const resultMode = scoredMode(passResult?.mode ?? learnStatus.mode);
   const resultThresholds = resultMode ? getLessonPassThresholds(resultMode) : undefined;
   const waitAttempt = ex ? attempt(activeProgress, ex, "wait") : undefined;
+  const variantFlowAttempt = ex && session ? attempt(activeProgress, ex, "flow", session.variant) : undefined;
+  const variantPerformAttempt = ex && session ? attempt(activeProgress, ex, "perform", session.variant) : undefined;
   const manuallyComplete = !!(ex && activeProgress.manual?.[JSON.stringify(ex.id)]);
   const lessonComplete = !!(course && ex && lessonDone(progress(course), ex));
   const completedModes = ex ? [
     ...(waitAttempt && waitAttempt.count >= ex.repeats ? ["wait" as const] : []),
-    ...(sortedVariants.length > 0 && sortedVariants.every((variant) =>
-      (attempt(activeProgress, ex, "flow", variant)?.count ?? 0) >= ex.repeats,
-    ) ? ["flow" as const] : []),
-    ...(ex.variants.length > 0 &&
-      (attempt(activeProgress, ex, "perform", [...ex.variants].sort((a, b) => b.bpm - a.bpm)[0])?.method === "play")
-      ? ["perform" as const] : []),
+    ...(variantFlowAttempt && variantFlowAttempt.count >= ex.repeats ? ["flow" as const] : []),
+    ...(variantPerformAttempt && variantPerformAttempt.count >= ex.repeats ? ["perform" as const] : []),
   ] : [];
   const canAdvanceTarget = !!ex && !lessonComplete && (current?.count ?? 0) >= ex.repeats;
   const courseComplete =
@@ -483,15 +499,15 @@ export function Learn() {
     if (!pkg || !ex || learnStatus.mode === "wait") return;
     const selectedMode = learnStatus.mode;
     resetCoach();
-    void start(pkg, ex, variant)?.then(() => {
-      if (selectedMode !== "other") sendLearnAction(actionFor(selectedMode), { speed: 1 });
+    void start(pkg, ex, variant)?.then((opened) => {
+      if (opened && selectedMode !== "other") sendLearnAction(actionFor(selectedMode), { speed: 1 });
     });
   }
   function startTarget(mode: "flow" | "perform", variant: Variant) {
     if (!pkg || !ex) return;
     resetCoach();
-    void start(pkg, ex, variant)?.then(() => {
-      sendLearnAction(actionFor(mode), { speed: 1 });
+    void start(pkg, ex, variant)?.then((opened) => {
+      if (opened) sendLearnAction(actionFor(mode), { speed: 1 });
     });
   }
   const shortcut = useEffectEvent((command: string) => {
@@ -507,15 +523,17 @@ export function Learn() {
       if (variant) {
         const selectedMode = learnStatus.mode;
         resetCoach();
-        void start(pkg, ex, variant)?.then(() => {
-          if (selectedMode !== "other") sendLearnAction(actionFor(selectedMode), { speed: 1 });
+        void start(pkg, ex, variant)?.then((opened) => {
+          if (opened && selectedMode !== "other") sendLearnAction(actionFor(selectedMode), { speed: 1 });
         });
       }
     } else if (command === "restart") {
       const active = coached.current;
-      launch(active?.mode ?? learnStatus.mode, active?.hand, active?.bpm);
-    } else if (command === "listen" || command === "practice" || command === "assess") {
-      choose(command === "assess" ? "perform" : command);
+      const targetMode = active?.mode ?? learnStatus.mode;
+      if (targetMode === "other") return;
+      launch(targetMode, active?.hand, active?.bpm);
+    } else if (command === "listen" || command === "practice" || command === "flow" || command === "assess") {
+      choose(command === "assess" ? "perform" : command === "practice" ? "wait" : command);
     }
   });
   const manualMode = useEffectEvent(resetCoach);
@@ -654,13 +672,28 @@ export function Learn() {
                 {picker(true)}
                 {picker(false)}
               </div>
-              {last && (
+              {last && lastItem && (
                 <section className="learn-hero">
                   <small>{tr(last.title)}</small>
-                  <h2>{tr(next(last).title)}</h2>
-                  <button className="primary" onClick={() => void resume(last)}>
-                    {w[1]} <ChevronRight size={16} />
-                  </button>
+                  <h2>{tr(lastItem.title)}</h2>
+                  <div className="learn-row">
+                    <button className="primary" onClick={() => void resume(last)}>
+                      {w[1]} <ChevronRight size={16} />
+                    </button>
+                    {lastNextUnfinished && (
+                      <button
+                        onClick={() =>
+                          void run(async () => {
+                            const loaded = await loadCourse(last.id);
+                            const target = all(loaded.course).find((item) => item.id === lastNextUnfinished.id);
+                            if (target) await start(loaded, target);
+                          })
+                        }
+                      >
+                        {w[47]} · {tr(lastNextUnfinished.title)} <ChevronRight size={16} />
+                      </button>
+                    )}
+                  </div>
                 </section>
               )}
               <div className="learn-cards">
@@ -933,8 +966,11 @@ export function Learn() {
                     </div>
                   )}
                   {!ex.manual && (
-                    <LessonReview key={"review:" + session.variant.midi} lang={lang}
+                    <LessonReview
+                      key={`review:${course.id}:${ex.id}:${session.variant.midi}`}
+                      lang={lang}
                       drilling={!!learnStatus.drilling}
+                      modeKey={learnStatus.drilling ? "drill" : (activeMode ?? "none")}
                       onDrill={measure => {
                         cancelRepeat();
                         sendLearnAction("drill", { measure });
@@ -1034,6 +1070,9 @@ export function Learn() {
                         <strong>{displayBpm} BPM</strong>
                       </div>
                     )}
+                    {!ex.manual && !lessonComplete && ex.variants.length > 0 && (
+                      <small className="learn-criteria">{w[54]}</small>
+                    )}
                   </section>
                   {canAdvanceTarget && nextTargetMode && nextTargetVariant && (
                     <button
@@ -1061,12 +1100,12 @@ export function Learn() {
                       lang={lang}
                       bpm={session.variant.bpm}
                       hand={exerciseHand(course, ex) ?? "both"}
-                      mode={learnStatus.mode === "other" ? "listen" : learnStatus.mode}
                       completedModes={completedModes}
                       onStart={(mode, hand, bpm) => {
                         coached.current = { mode, hand, bpm };
                         launch(mode, hand, bpm);
                       }}
+                      onStop={resetCoach}
                     />
                   )}
                   <MidiShortcuts lang={lang} />

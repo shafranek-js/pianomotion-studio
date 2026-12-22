@@ -206,6 +206,7 @@ export function coachPass(
   success: boolean,
   mode: CoachScoredMode,
   completes = true,
+  tracksJournal = false,
 ): { state: LessonCoachState; result: CoachPassResult | null } {
   const step = steps.find((candidate) => candidate.id === state.activeStep);
   if (!step) return { state, result: null };
@@ -242,15 +243,15 @@ export function coachPass(
 
   if (step.adaptive && state.adaptive.enabled) {
     const successStreak = state.adaptive.successStreak + 1;
-    if (successStreak < ADAPTIVE_CLEAN_PASSES) {
-      const next = {
-        ...state,
-        adaptive: { ...state.adaptive, successStreak, errorStreak: 0 },
-      };
-      return { state: next, result: { repeat: true, bpm } };
-    }
     const atGoal = state.adaptive.currentBpm >= state.adaptive.goalBpm;
     if (!atGoal) {
+      if (successStreak < ADAPTIVE_CLEAN_PASSES) {
+        const next = {
+          ...state,
+          adaptive: { ...state.adaptive, successStreak, errorStreak: 0 },
+        };
+        return { state: next, result: { repeat: true, bpm } };
+      }
       const nextBpm = Math.min(
         state.adaptive.goalBpm,
         clampTempo(state.adaptive.currentBpm + ADAPTIVE_BPM_STEP, originalBpm),
@@ -265,6 +266,17 @@ export function coachPass(
         },
       };
       return { state: next, result: { repeat: true, bpm: nextBpm } };
+    }
+    if (tracksJournal ? !completes : successStreak < ADAPTIVE_CLEAN_PASSES) {
+      const next = {
+        ...state,
+        adaptive: {
+          ...state.adaptive,
+          successStreak: Math.min(ADAPTIVE_CLEAN_PASSES - 1, successStreak),
+          errorStreak: 0,
+        },
+      };
+      return { state: next, result: { repeat: true, bpm } };
     }
   }
 

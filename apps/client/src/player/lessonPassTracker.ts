@@ -29,13 +29,18 @@ export class LessonPassTracker {
     this.attempt.skipped = true;
   }
 
-  stepChanged(previousIndex: number | null, nextIndex: number | null, state: PlayAlongState): boolean | null {
+  stepChanged(
+    previousIndex: number | null,
+    nextIndex: number | null,
+    state: PlayAlongState,
+    allowPartialRange = false,
+  ): boolean | null {
     const loopCompleted = Boolean(this.range) && previousIndex === this.lastEligibleIndex &&
       nextIndex === this.firstEligibleIndex;
     const songCompleted = !this.range && state === "completed" && nextIndex === null;
     if (!loopCompleted && !songCompleted) return null;
 
-    const result = this.attempt.started && !this.attempt.skipped && this.fullRange
+    const result = this.attempt.started && !this.attempt.skipped && (allowPartialRange || this.fullRange)
       ? this.attempt.clean
       : null;
     this.reset();

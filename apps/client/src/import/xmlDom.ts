@@ -7,6 +7,8 @@ export const MAX_XML_DEPTH = 256;
 export interface UnzipArchiveOptions {
   /** Maximum number of ZIP directory entries allowed before rejecting the archive. */
   maxEntries?: number;
+  /** Maximum uncompressed byte size allowed for any single entry. */
+  maxEntryBytes?: number;
   /** Optional predicate to select which archive entries to decompress. */
   filter?: (entryName: string) => boolean;
 }
@@ -420,6 +422,7 @@ export function unzipArchiveEntries(
   options: UnzipArchiveOptions = {},
 ): Record<string, Uint8Array> {
   const maxEntries = options.maxEntries ?? MAX_ARCHIVE_ENTRIES;
+  const maxEntryBytes = options.maxEntryBytes;
   const filter = options.filter;
   const entries: Record<string, Uint8Array> = {};
   let entryCount = 0;
@@ -429,6 +432,10 @@ export function unzipArchiveEntries(
   const sizeLimitError = () =>
     new Error(
       `Compressed score archive exceeds maximum uncompressed size limit (${Math.round(maxBytes / (1024 * 1024))} MiB).`,
+    );
+  const entrySizeLimitError = (name: string) =>
+    new Error(
+      `Archive entry "${name}" exceeds maximum uncompressed file size limit (${Math.round((maxEntryBytes ?? maxBytes) / (1024 * 1024))} MiB).`,
     );
 
   const unzipper = new Unzip((file) => {
@@ -453,6 +460,10 @@ export function unzipArchiveEntries(
       abortError = sizeLimitError();
       return;
     }
+    if (typeof file.originalSize === "number" && maxEntryBytes !== undefined && file.originalSize > maxEntryBytes) {
+      abortError = entrySizeLimitError(file.name);
+      return;
+    }
 
     if (file.compression !== 0 && file.compression !== 8) {
       abortError = new Error(
@@ -474,6 +485,12 @@ export function unzipArchiveEntries(
       if (chunk && chunk.byteLength > 0) {
         actualTotal += chunk.byteLength;
         fileBytes += chunk.byteLength;
+        if (maxEntryBytes !== undefined && fileBytes > maxEntryBytes) {
+          abortError = entrySizeLimitError(file.name);
+          chunks.length = 0;
+          file.terminate();
+          return;
+        }
         if (actualTotal > maxBytes) {
           abortError = sizeLimitError();
           chunks.length = 0;
