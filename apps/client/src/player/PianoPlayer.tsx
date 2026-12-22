@@ -196,7 +196,7 @@ import { LessonHud } from "../learn/LessonHud";
 import { createLessonShortcuts } from "../learn/MidiShortcuts";
 import { sendLearnAction } from "../learn/bridge";
 import { playLessonFeedback } from "../audio/lessonFeedback";
-import { playMetronomeClick } from "../audio/metronomeAudio";
+import { computeEffectiveMetronomeVolume, playMetronomeClick, type MetronomeTimbre } from "../audio/metronomeAudio";
 import { canUsePlaybackInput, isPlaybackToggleKey, PLAYBACK_CONTROL_SELECTOR, PLAYBACK_DIALOG_SELECTOR, shouldStartFromMidi } from "./playbackInput";
 import { createPlaybackClock, usePlaybackTime, type PlaybackClock } from "./playbackClock";
 import { emitLearnPass, emitLearnPosition, emitLearnStatus, LEARN_ACTION_EVENT, LEARN_RESTORE_EVENT, type LearnActionDetail, type LearnRestoreRequest, type LearnStatusDetail } from "../learn/bridge";
@@ -2818,12 +2818,22 @@ export function PianoPlayer({
   }, [viewMode, playPracticeInput, suspended, lessonMode]);
 
   const renderCapFpsRef = useRef(settings.renderCapFps);
-  const metronomeConfigRef = useRef({
+  const metronomeConfigRef = useRef<{
+    isPlaying: boolean;
+    enabled: boolean;
+    beatSeconds: number;
+    beatsPerBar: number;
+    volume: number;
+    metronomeVolume: number;
+    metronomeTimbre: MetronomeTimbre;
+  }>({
     isPlaying: false,
     enabled: false,
     beatSeconds: 0.5,
     beatsPerBar: 4,
     volume: 0.8,
+    metronomeVolume: 0.65,
+    metronomeTimbre: "classic",
   });
   const realtimeStateRef = useRef<string>("idle");
   useEffect(() => {
@@ -2897,7 +2907,11 @@ export function PianoPlayer({
         const beatIndex = Math.floor(beatTime / metro.beatSeconds);
         if (beatIndex !== lastMetronomeBeatRef.current) {
           lastMetronomeBeatRef.current = beatIndex;
-          playMetronomeClick({ accent: beatIndex % metro.beatsPerBar === 0, volume: metro.volume * 0.35 });
+          playMetronomeClick({
+            accent: beatIndex % metro.beatsPerBar === 0,
+            volume: computeEffectiveMetronomeVolume(metro.volume, metro.metronomeVolume),
+            timbre: metro.metronomeTimbre,
+          });
         }
       } else if (!metro.isPlaying || !metro.enabled || beatTime < 0) {
         lastMetronomeBeatRef.current = null;
@@ -4583,7 +4597,11 @@ export function PianoPlayer({
         );
       },
       onMetronomeBeat: (accent) => {
-        playMetronomeClick({ accent, volume: volume * 0.35 });
+        playMetronomeClick({
+          accent,
+          volume: computeEffectiveMetronomeVolume(volume, settings.metronomeVolume),
+          timbre: settings.metronomeTimbre,
+        });
         micInputRef.current?.notifyMetronomeClick();
       },
       onPlayNote: (pitch, velocity, id) => {
@@ -4830,9 +4848,11 @@ export function PianoPlayer({
       beatSeconds: metronomeBeatSeconds,
       beatsPerBar: pieceBeatsPerBar,
       volume,
+      metronomeVolume: settings.metronomeVolume,
+      metronomeTimbre: settings.metronomeTimbre,
     };
     wakeRenderLoopRef.current?.(isPlaying && metronomeEnabled ? 120 : 0);
-  }, [isPlaying, metronomeEnabled, metronomeBeatSeconds, pieceBeatsPerBar, volume]);
+  }, [isPlaying, metronomeEnabled, metronomeBeatSeconds, pieceBeatsPerBar, volume, settings.metronomeVolume, settings.metronomeTimbre]);
 
   const handleTogglePlayWithCountIn = useCallback(() => {
     if (countInTimerRef.current !== null) {
@@ -4840,15 +4860,17 @@ export function PianoPlayer({
       return;
     }
     if (!isPlaying && !isBuffering && !playIntentRef.current && !bufferingPausedRef.current && countInEnabled) {
+      const clickVol = computeEffectiveMetronomeVolume(volume, settings.metronomeVolume);
+      const clickTimbre = settings.metronomeTimbre;
       let beat = 1;
       setCountInBeat(beat);
-      playMetronomeClick({ accent: true, volume: volume * 0.35 });
+      playMetronomeClick({ accent: true, volume: clickVol, timbre: clickTimbre });
       const beatIntervalMs = Math.max(120, Math.round((metronomeBeatSeconds * 1000) / Math.max(0.25, speed)));
       countInTimerRef.current = window.setInterval(() => {
         beat += 1;
         if (beat <= pieceBeatsPerBar) {
           setCountInBeat(beat);
-          playMetronomeClick({ accent: false, volume: volume * 0.35 });
+          playMetronomeClick({ accent: false, volume: clickVol, timbre: clickTimbre });
         } else {
           cancelCountIn();
           void togglePlay();
@@ -4857,7 +4879,7 @@ export function PianoPlayer({
       return;
     }
     void togglePlay();
-  }, [cancelCountIn, isPlaying, isBuffering, countInEnabled, volume, metronomeBeatSeconds, speed, pieceBeatsPerBar, togglePlay]);
+  }, [cancelCountIn, isPlaying, isBuffering, countInEnabled, volume, settings.metronomeVolume, settings.metronomeTimbre, metronomeBeatSeconds, speed, pieceBeatsPerBar, togglePlay]);
 
   const playbackInputBlocked = useCallback(() => !canUsePlaybackInput(viewModeRef.current,
     suspendedRef.current || libraryOpenRef.current || busy || needsReplan || poseEditActive || transportBlocker !== null ||

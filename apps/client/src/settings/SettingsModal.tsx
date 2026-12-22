@@ -33,6 +33,7 @@ import {
   type Sf2Progress,
 } from "../audio/soundfont/index.ts";
 import { BUILTIN_SOUNDFONT_ID, BUILTIN_SOUNDFONT_NAME } from "../audio/soundfont/builtinSoundfont.ts";
+import { computeEffectiveMetronomeVolume, playMetronomeClick, type MetronomeTimbre } from "../audio/metronomeAudio.ts";
 import { releaseAssetUrl } from "../pwa/urls";
 import { WebMidiOutputManager, getSharedWebMidiOutputManager } from "../midi/webMidiOutput.ts";
 import { LuneBankControls } from "../audio/lune/LuneBankControls.tsx";
@@ -600,6 +601,72 @@ export function SettingsModal({ isOpen, onClose, onSettingsChanged, presentation
                   onChange={event => void handleChange("continuousPedal", event.currentTarget.checked)} />
                 <span style={{ fontSize: "0.8rem", color: "var(--muted, #9fac9f)" }}>Continuous sustain pedal depth</span>
               </label>
+
+              <div style={{ display: "grid", gap: "0.35rem", alignContent: "start" }}>
+                <label htmlFor="settings-metronome-timbre" style={{ fontSize: "0.8rem", color: "var(--muted, #9fac9f)" }}>
+                  Metronome &amp; count-in sound:
+                </label>
+                <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+                  <select
+                    id="settings-metronome-timbre"
+                    value={settings.metronomeTimbre}
+                    onChange={(event) => void handleChange("metronomeTimbre", event.currentTarget.value as MetronomeTimbre)}
+                    style={{
+                      flex: 1,
+                      background: "#19211d",
+                      color: "#edf2ed",
+                      border: "1px solid var(--border, #33423a)",
+                      borderRadius: "0.35rem",
+                      padding: "0.4rem 0.6rem",
+                      fontSize: "0.85rem",
+                    }}
+                  >
+                    <option value="classic">Classic click</option>
+                    <option value="woodblock">Woodblock</option>
+                    <option value="soft">Soft pulse</option>
+                    <option value="hihat">Hi-hat (swing)</option>
+                  </select>
+                  <button
+                    type="button"
+                    data-testid="settings-metronome-test"
+                    onClick={() => {
+                      const vol = computeEffectiveMetronomeVolume(settings.masterVolume, settings.metronomeVolume);
+                      playMetronomeClick({ accent: true, volume: Math.max(0.12, vol), timbre: settings.metronomeTimbre });
+                      window.setTimeout(() => {
+                        playMetronomeClick({ accent: false, volume: Math.max(0.12, vol), timbre: settings.metronomeTimbre });
+                      }, 320);
+                    }}
+                    style={{
+                      background: "#202b25",
+                      border: "1px solid var(--border, #33423a)",
+                      color: "var(--mint, #a9d3bb)",
+                      borderRadius: "0.35rem",
+                      padding: "0.4rem 0.65rem",
+                      fontSize: "0.8rem",
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Test
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gap: "0.35rem", alignContent: "start" }}>
+                <label htmlFor="settings-metronome-volume" style={{ fontSize: "0.8rem", color: "var(--muted, #9fac9f)" }}>
+                  Metronome volume: {Math.round(settings.metronomeVolume * 100)}%
+                </label>
+                <input
+                  id="settings-metronome-volume"
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={settings.metronomeVolume}
+                  onChange={(event) => void handleChange("metronomeVolume", parseFloat(event.currentTarget.value))}
+                  style={{ width: "100%", accentColor: "var(--mint, #a9d3bb)" }}
+                />
+              </div>
 
               {settings.soundOutput === "synth" && (
                 <div>

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_AUDIO_SYNC, sanitizeAudioSync, type AudioSync } from "../audio/audioSync.ts";
+import { METRONOME_TIMBRES, type MetronomeTimbre } from "../audio/metronomeAudio.ts";
 import { BUILTIN_SOUNDFONT_ID } from "../audio/soundfont/builtinSoundfont.ts";
 import { HammerVoicingSchema, M1KeyStyleSchema, type HammerVoicing, type M1KeyStyle, type PlaybackOverrides } from "@handthesia/contracts";
 import { normalizeStageAppearance, type StageAppearance } from "./stageAppearance";
@@ -30,6 +31,9 @@ export type KeyStyle = M1KeyStyle;
 
 export const SoundTimbreSchema = z.enum(["acoustic", "bright", "warm"]);
 export type SoundTimbre = z.infer<typeof SoundTimbreSchema>;
+
+export const MetronomeTimbreSchema = z.enum(METRONOME_TIMBRES);
+export type { MetronomeTimbre };
 
 export const RenderCapFpsSchema = z.union([
   z.literal(0),
@@ -158,6 +162,10 @@ export interface Settings {
   learnCameraView: LearnCameraPreference;
   /** Automatically frame the 3D camera horizontally around the active piece's played keys. */
   autoFitActiveKeys: boolean;
+  /** Independent metronome & count-in click volume (0..1). */
+  metronomeVolume: number;
+  /** Synthesized metronome & count-in click sound timbre. */
+  metronomeTimbre: MetronomeTimbre;
 }
 export type AppSettings = Settings;
 
@@ -216,6 +224,8 @@ export const SettingsSchema = z.object({
   customCameraViews: z.unknown().transform(normalizeCustomCameraViews).default([]),
   learnCameraView: z.unknown().transform((value) => normalizeLearnCameraView(value, [])).default(() => ({ ...DEFAULT_LEARN_CAMERA_VIEW })),
   autoFitActiveKeys: z.boolean().default(false),
+  metronomeVolume: z.number().min(0).max(1).default(0.65),
+  metronomeTimbre: MetronomeTimbreSchema.default("classic"),
 });
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -258,6 +268,8 @@ export const DEFAULT_SETTINGS: Settings = {
   customCameraViews: [],
   learnCameraView: { ...DEFAULT_LEARN_CAMERA_VIEW },
   autoFitActiveKeys: false,
+  metronomeVolume: 0.65,
+  metronomeTimbre: "classic",
 };
 
 export type SettingsListener = (settings: Settings) => void;
@@ -273,6 +285,8 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
       customCameraViews: [],
       learnCameraView: { ...DEFAULT_LEARN_CAMERA_VIEW },
       autoFitActiveKeys: false,
+      metronomeVolume: DEFAULT_SETTINGS.metronomeVolume,
+      metronomeTimbre: DEFAULT_SETTINGS.metronomeTimbre,
     };
   }
   const raw = input as Partial<Settings>;
@@ -395,6 +409,12 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
   const customCameraViews = normalizeCustomCameraViews(raw.customCameraViews);
   const learnCameraView = normalizeLearnCameraView(raw.learnCameraView, customCameraViews);
   const autoFitActiveKeys = raw.autoFitActiveKeys === true;
+  const metronomeVolume =
+    typeof raw.metronomeVolume === "number" && Number.isFinite(raw.metronomeVolume)
+      ? Math.min(1, Math.max(0, raw.metronomeVolume))
+      : DEFAULT_SETTINGS.metronomeVolume;
+  const metronomeTimbre: MetronomeTimbre =
+    MetronomeTimbreSchema.safeParse(raw.metronomeTimbre).data ?? DEFAULT_SETTINGS.metronomeTimbre;
 
   return {
     stageAppearance: normalizeStageAppearance(raw.stageAppearance),
@@ -454,5 +474,7 @@ export function sanitizeSettings(input: Partial<Settings> | unknown): Settings {
     customCameraViews,
     learnCameraView,
     autoFitActiveKeys,
+    metronomeVolume,
+    metronomeTimbre,
   };
 }

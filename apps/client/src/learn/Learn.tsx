@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useState,
   useRef,
   useEffect,
@@ -13,6 +15,7 @@ import {
   FolderOpen,
   PackageOpen,
   Music2,
+  Plus,
 } from "lucide-react";
 import { MidiShortcuts } from "./MidiShortcuts";
 import { LessonCoach, type LessonCoachHandle } from "./LessonCoach";
@@ -32,6 +35,7 @@ import {
   type LearnStatusDetail,
 } from "./bridge";
 import {
+  appendHistoryEntry,
   journal,
   credit,
   attemptKey,
@@ -40,6 +44,16 @@ import {
   type Journal,
   type Progress,
 } from "./progress";
+import {
+  computeDailyPractice,
+  computeRecentSummary,
+  computeStreakDays,
+  computeWeakExercises,
+} from "./analytics";
+
+const LazyCourseBuilderModal = lazy(() =>
+  import("./CourseBuilderModal").then((mod) => ({ default: mod.CourseBuilderModal })),
+);
 import { equivalentVariant } from "./variantEquivalence";
 import { getLessonPassThresholds } from "../player/lessonScoring";
 import type { Course, Exercise, Package, Texts, Variant } from "./types";
@@ -73,6 +87,8 @@ export function Learn() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [pkg, setPkg] = useState<Package>(),
     [preview, setPreview] = useState<Package>();
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [analyticsNowMs, setAnalyticsNowMs] = useState(() => Date.now());
   const [tab, setTab] = useState(6),
     [collapsed, collapse] = useState(false);
   const [session, setSession] = useState<{
@@ -251,6 +267,20 @@ export function Learn() {
       else coached.current = null;
     }
     if (canCredit && mode) markSuccess(mode, mode === "wait" ? undefined : exactVariant);
+    if (mode) {
+      const nowMs = Date.now();
+      setAnalyticsNowMs(nowMs);
+      save(appendHistoryEntry(latest.current, {
+        at: nowMs,
+        courseId: course.id,
+        exerciseId: ex.id,
+        mode,
+        bpm: Math.round(actualBpm),
+        success: Boolean(detail.success),
+        ...(detail.notes !== undefined ? { notesPercent: detail.notes } : {}),
+        ...(detail.rhythm !== undefined ? { rhythmPercent: detail.rhythm } : {}),
+      }));
+    }
     const j = latest.current;
     if (j.soundCues !== false) sendLearnAction(detail.success ? "success-cue" : "retry-cue");
     const saved = key ? j.courses[JSON.stringify(course.id)]?.attempts[key] : undefined;
@@ -565,9 +595,17 @@ export function Learn() {
     if (!busy) {
       setShow(false);
       setPreview(undefined);
+      setBuilderOpen(false);
       setError("");
     }
   };
+  const allHistory = record.history ?? [];
+  const courseHistory = course ? allHistory.filter((entry) => entry.courseId === course.id) : [];
+  const streakDays = computeStreakDays(allHistory, analyticsNowMs);
+  const recentSummary = computeRecentSummary(courseHistory, 7, analyticsNowMs);
+  const dailyActivity = computeDailyPractice(courseHistory, 14, analyticsNowMs);
+  const maxDailyPasses = Math.max(1, ...dailyActivity.map((d) => d.passes));
+  const weakItems = course ? computeWeakExercises(courseHistory, course, progress(course)) : [];
   return (
     <>
       <dialog
@@ -592,7 +630,18 @@ export function Learn() {
         {busy && <progress aria-label="Loading" />}
         {error && <p role="alert">{error}</p>}
         <fieldset disabled={busy}>
-          {preview ? (
+          {builderOpen ? (
+            <Suspense fallback={<progress aria-label="Loading" />}>
+              <LazyCourseBuilderModal
+                language={lang}
+                onCancel={() => setBuilderOpen(false)}
+                onInstall={async (builtPkg) => {
+                  await install(builtPkg);
+                  setBuilderOpen(false);
+                }}
+              />
+            </Suspense>
+          ) : preview ? (
             <>
               <h2>
                 {w[24]} · {tr(preview.course.title)}
@@ -669,6 +718,13 @@ export function Learn() {
             <>
               <div className="learn-row">
                 <h2>{w[0]}</h2>
+                <button
+                  type="button"
+                  data-testid="learn-create-course-btn"
+                  onClick={() => setBuilderOpen(true)}
+                >
+                  <Plus size={16} /> Create course
+                </button>
                 {picker(true)}
                 {picker(false)}
               </div>
@@ -844,20 +900,107 @@ export function Learn() {
                   ))}
                 </>
               )}
-              {tab === 10 &&
-                items.map((e) => (
-                  <div key={e.id} className="learn-row">
-                    <strong>{tr(e.title)}</strong>
-                    <small>
-                      {progress(course).manual?.[JSON.stringify(e.id)] ? "✓* · " : ""}
-                      {w[40]} {attempt(progress(course), e, "wait")?.count ?? 0}/{e.repeats}
-                      {e.variants.map((v) => (
-                        <span key={v.midi}> · {v.bpm} BPM: {w[41]} {attempt(progress(course), e, "flow", v)?.count ?? 0}/{e.repeats}, {w[42]} {attempt(progress(course), e, "perform", v)?.count ?? 0}/{e.repeats}</span>
-                      ))}
-                    </small>
+              {tab === 10 && (
+                <div className="learn-analytics" data-testid="learn-analytics">
+                  <div className="learn-kpi-grid">
+                    <div className="learn-kpi-card">
+                      <small>Streak</small>
+                      <strong>{streakDays}d</strong>
+                    </div>
+                    <div className="learn-kpi-card">
+                      <small>Passes (7d)</small>
+                      <strong>{recentSummary.totalPasses}</strong>
+                    </div>
+                    <div className="learn-kpi-card">
+                      <small>Pass rate (7d)</small>
+                      <strong>{recentSummary.passRatePercent !== null ? `${recentSummary.passRatePercent}%` : "—"}</strong>
+                    </div>
+                    <div className="learn-kpi-card">
+                      <small>Avg rhythm (7d)</small>
+                      <strong>{recentSummary.avgRhythmPercent !== null ? `${recentSummary.avgRhythmPercent}%` : "—"}</strong>
+                    </div>
                   </div>
-                ))}
-              {tab === 10 && <small>✓* {w[11]}</small>}
+
+                  <div className="learn-chart-box">
+                    <small>Last 14 days activity ({courseHistory.length} recorded passes)</small>
+                    <svg
+                      viewBox="0 0 280 68"
+                      className="learn-activity-chart"
+                      role="img"
+                      aria-label="14 day practice activity"
+                    >
+                      {dailyActivity.map((bucket, idx) => {
+                        const x = idx * 20 + 3;
+                        const totalH = bucket.passes > 0 ? Math.max(4, Math.round((bucket.passes / maxDailyPasses) * 44)) : 2;
+                        const passH = bucket.passed > 0 ? Math.max(3, Math.round((bucket.passed / maxDailyPasses) * 44)) : 0;
+                        return (
+                          <g key={bucket.dateKey}>
+                            <title>{`${bucket.label}: ${bucket.passed}/${bucket.passes} passed${bucket.avgRhythm !== null ? ` · ${bucket.avgRhythm}% rhythm` : ""}`}</title>
+                            <rect
+                              x={x}
+                              y={48 - totalH}
+                              width={13}
+                              height={totalH}
+                              rx={2}
+                              fill={bucket.passes > 0 ? "#3c4d5b" : "#222b33"}
+                            />
+                            {passH > 0 && (
+                              <rect
+                                x={x}
+                                y={48 - passH}
+                                width={13}
+                                height={passH}
+                                rx={2}
+                                fill="#70d2bc"
+                              />
+                            )}
+                            {idx % 3 === 0 && (
+                              <text x={x + 6.5} y={62} textAnchor="middle" fontSize="7.5" fill="#8999a8">
+                                {bucket.label}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  </div>
+
+                  {weakItems.length > 0 && (
+                    <div className="learn-weak-box">
+                      <small>Focus next</small>
+                      {weakItems.map((item) => (
+                        <div key={item.exercise.id} className="learn-row">
+                          <span>
+                            <strong>{tr(item.exercise.title)}</strong>
+                            {" · "}
+                            <small>
+                              {item.passRatePercent}% pass ({item.attempts})
+                              {item.avgRhythmPercent !== null ? ` · ${item.avgRhythmPercent}% rhythm` : ""}
+                            </small>
+                          </span>
+                          <button type="button" onClick={() => void start(pkg, item.exercise)}>
+                            {w[2]}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {items.map((e) => (
+                    <div key={e.id} className="learn-row">
+                      <strong>{tr(e.title)}</strong>
+                      <small>
+                        {progress(course).manual?.[JSON.stringify(e.id)] ? "✓* · " : ""}
+                        {w[40]} {attempt(progress(course), e, "wait")?.count ?? 0}/{e.repeats}
+                        {e.variants.map((v) => (
+                          <span key={v.midi}> · {v.bpm} BPM: {w[41]} {attempt(progress(course), e, "flow", v)?.count ?? 0}/{e.repeats}, {w[42]} {attempt(progress(course), e, "perform", v)?.count ?? 0}/{e.repeats}</span>
+                        ))}
+                      </small>
+                    </div>
+                  ))}
+                  <small>✓* {w[11]}</small>
+                </div>
+              )}
             </>
           )}
         </fieldset>

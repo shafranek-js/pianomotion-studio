@@ -57,7 +57,7 @@ describe("lesson progress", () => {
 
     const migrated = migrateJournal(legacy);
     const progress = migrated.courses['"blues"']!;
-    expect(migrated.version).toBe(2);
+    expect(migrated.version).toBe(3);
     expect(progress.attempts[attemptKey("scale", "wait")]).toEqual({ count: 3, method: "play" });
     expect(progress.manual).toEqual({ [JSON.stringify("manual-scale")]: true });
     expect(progress.attempts[low]).toEqual({ count: 2 });

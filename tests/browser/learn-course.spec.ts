@@ -472,6 +472,6 @@ test("Learn migrates legacy BPM attempts only once and keeps manual completion s
             progress.manual?.[JSON.stringify("m01-e02")],Object.keys(progress.attempts).length]);
         };
       };
-    }))).toEqual([2,2,true,4]);
+    }))).toEqual([3,2,true,4]);
   }
 });

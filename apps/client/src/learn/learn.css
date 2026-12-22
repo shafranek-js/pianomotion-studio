@@ -427,3 +427,119 @@ body:has(.studio-shell[data-focus-mode="on"]) .learn-panel {
   .learn-progress-tempo { grid-template-columns: auto 1fr; }
   .learn-progress-tempo span:last-child { grid-column: 2; }
 }
+
+.learn-analytics {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+.learn-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+.learn-kpi-card {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid #2e3843;
+  background: #1b222a;
+}
+.learn-kpi-card strong {
+  font-size: 20px;
+  color: #79dbc6;
+  font-variant-numeric: tabular-nums;
+}
+.learn-chart-box,
+.learn-weak-box {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 9px;
+  border: 1px solid #2e3843;
+  background: #1a2028;
+}
+.learn-activity-chart {
+  width: 100%;
+  height: auto;
+  max-height: 110px;
+  display: block;
+}
+.learn-builder {
+  display: grid;
+  gap: 12px;
+}
+.learn-builder input[type="text"],
+.learn-builder input[type="number"],
+.learn-builder textarea {
+  font: inherit;
+  color: inherit;
+  background: #12161c;
+  border: 1px solid #35414d;
+  border-radius: 6px;
+  padding: 6px 9px;
+  min-width: 0;
+}
+.learn-builder-meta {
+  display: grid;
+  gap: 10px;
+}
+.learn-builder-meta label {
+  display: grid;
+  gap: 4px;
+}
+.learn-builder-module {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #2f3a45;
+  background: #1a2028;
+}
+.learn-builder-exercise {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid #29333d;
+  background: #141920;
+}
+.learn-builder-ex-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.learn-builder-ex-grid > input[type="text"] {
+  flex: 1 1 180px;
+}
+.learn-builder-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.learn-builder-inline input[type="number"] {
+  width: 64px;
+}
+.learn-builder-variants {
+  display: grid;
+  gap: 6px;
+}
+.learn-builder-variant {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #1b222a;
+}
+.learn-builder-variant > span {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.learn-builder-variant > input[type="number"] {
+  width: 74px;
+}

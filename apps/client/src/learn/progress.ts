@@ -10,14 +10,74 @@ export type Progress = {
   attempts: Record<string, Attempt>;
   manual?: Record<string, boolean>;
 };
+export type PracticeHistoryEntry = {
+  at: number;
+  courseId: string;
+  exerciseId: string;
+  mode: LearnMode;
+  bpm: number;
+  success: boolean;
+  notesPercent?: number;
+  rhythmPercent?: number;
+};
 export type Journal = {
   version?: number;
   last?: string;
   courses: Record<string, Progress>;
+  history?: PracticeHistoryEntry[];
   language?: string;
   autoRepeat?: boolean;
   soundCues?: boolean;
 };
+
+export const MAX_HISTORY_ENTRIES = 500;
+
+export function sanitizeHistory(input: unknown): PracticeHistoryEntry[] {
+  if (!Array.isArray(input)) return [];
+  const valid: PracticeHistoryEntry[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Partial<PracticeHistoryEntry>;
+    if (
+      typeof item.at !== "number" ||
+      !Number.isFinite(item.at) ||
+      typeof item.courseId !== "string" ||
+      !item.courseId ||
+      typeof item.exerciseId !== "string" ||
+      !item.exerciseId ||
+      (item.mode !== "wait" && item.mode !== "flow" && item.mode !== "perform") ||
+      typeof item.bpm !== "number" ||
+      !Number.isFinite(item.bpm) ||
+      typeof item.success !== "boolean"
+    ) {
+      continue;
+    }
+    valid.push({
+      at: Math.round(item.at),
+      courseId: item.courseId,
+      exerciseId: item.exerciseId,
+      mode: item.mode,
+      bpm: Math.round(item.bpm),
+      success: item.success,
+      ...(typeof item.notesPercent === "number" && Number.isFinite(item.notesPercent)
+        ? { notesPercent: Math.max(0, Math.min(100, Math.round(item.notesPercent))) }
+        : {}),
+      ...(typeof item.rhythmPercent === "number" && Number.isFinite(item.rhythmPercent)
+        ? { rhythmPercent: Math.max(0, Math.min(100, Math.round(item.rhythmPercent))) }
+        : {}),
+    });
+  }
+  return valid.slice(-MAX_HISTORY_ENTRIES);
+}
+
+export function appendHistoryEntry(
+  current: Journal,
+  entry: PracticeHistoryEntry,
+): Journal {
+  const existing = sanitizeHistory(current.history);
+  const next = [...existing, ...sanitizeHistory([entry])].slice(-MAX_HISTORY_ENTRIES);
+  return { ...current, history: next };
+}
 export function attemptKey(id: string, mode: LearnMode, bpm?: number): string {
   if (mode === "wait") return JSON.stringify([id, mode]);
   if (typeof bpm !== "number" || !Number.isFinite(bpm)) {
@@ -54,7 +114,7 @@ export function credit(
     : { count: count + 1 };
 }
 
-const JOURNAL_VERSION = 2;
+const JOURNAL_VERSION = 3;
 
 function legacyAttemptKey(key: string): { id: string } | undefined {
   try {
@@ -82,6 +142,15 @@ function validCount(value: unknown): number | undefined {
 /** Convert the old `[exerciseId, bpm]` journal keys once while retaining them. */
 export function migrateJournal(input: Journal): Journal {
   if (input.version === JOURNAL_VERSION) return input;
+
+  if (input.version === 2) {
+    const history = sanitizeHistory(input.history);
+    return {
+      ...input,
+      version: JOURNAL_VERSION,
+      ...(history.length ? { history } : {}),
+    };
+  }
 
   const courses: Journal["courses"] = {};
   for (const [courseId, source] of Object.entries(input.courses ?? {})) {
@@ -124,7 +193,13 @@ export function migrateJournal(input: Journal): Journal {
     };
   }
 
-  return { ...input, version: JOURNAL_VERSION, courses };
+  const history = sanitizeHistory(input.history);
+  return {
+    ...input,
+    version: JOURNAL_VERSION,
+    courses,
+    ...(history.length ? { history } : {}),
+  };
 }
 
 let db: Promise<IDBDatabase> | undefined;
